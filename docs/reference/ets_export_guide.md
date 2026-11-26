@@ -426,6 +426,17 @@ its two groups have to be the `LoadStateMachine` and `Offset` of the segment
 they name, or ETS fails Download(All) with `ID '..._RS-0000' is not a valid id
 ID` — after the product has imported and linked perfectly well.
 
+Application numbers and hardware serial numbers have to be unique across every
+product of one manufacturer id, not only within one firmware. ETS keeps one
+catalogue per manufacturer: a second product that reuses a hardware serial
+(`M-00FA_H-0001-1`) with different content is refused on import ("the product
+has a different hash than the existing product"), even when it comes from
+another firmware or project. With the example id 0x00FA, which other community
+projects use as well, choose numbers no other product on the integrator's ETS
+is likely to have, and keep a list of the ones in use. The hardware serial is
+also what the device reports as its hardware type, which ETS checks before a
+download, so changing it changes the firmware as well as the product file.
+
 The application number is a 16-bit field: four hex digits, never more. The
 trailing `0000` is a placeholder the ETS signer replaces with the hash it
 computes over the program — that is also how a re-imported product is

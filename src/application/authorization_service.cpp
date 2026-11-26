@@ -238,10 +238,18 @@ void AuthorizationService::removeExpiredAuthorizations_(uint32_t now)
     }
 }
 
+// With one partner slot (CONFIG_KNX_AUTHORIZED_PARTNERS=1, as on a small
+// target) the loops below never run, but GCC cannot see that _authorizedCount
+// stays at most 1 and warns that [i + 1] and [1] are past the array
+// (-Warray-bounds). `if constexpr` leaves them out of such a build.
 void AuthorizationService::removeAuthorizedDeviceAt_(size_t index)
 {
-    for (size_t i = index; i + 1 < _authorizedCount; ++i) {
-        _authorizedDevices[i] = _authorizedDevices[i + 1];
+    if constexpr (kMaxAuthorizedPartners > 1) {
+        for (size_t i = index; i + 1 < _authorizedCount; ++i) {
+            _authorizedDevices[i] = _authorizedDevices[i + 1];
+        }
+    } else {
+        (void)index;
     }
     if (_authorizedCount > 0) {
         --_authorizedCount;
@@ -252,9 +260,11 @@ void AuthorizationService::removeAuthorizedDeviceAt_(size_t index)
 size_t AuthorizationService::oldestAuthorizationIndex_() const
 {
     size_t oldestIndex = 0;
-    for (size_t i = 1; i < _authorizedCount; ++i) {
-        if (_authorizedDevices[i].timestamp < _authorizedDevices[oldestIndex].timestamp) {
-            oldestIndex = i;
+    if constexpr (kMaxAuthorizedPartners > 1) {
+        for (size_t i = 1; i < _authorizedCount; ++i) {
+            if (_authorizedDevices[i].timestamp < _authorizedDevices[oldestIndex].timestamp) {
+                oldestIndex = i;
+            }
         }
     }
     return oldestIndex;
