@@ -12,6 +12,7 @@ Product/runtime authoring model:
 - a `constexpr` `EndpointDefinition`, wrapped by `makeCommissionedProduct()`, is the one declarative product source
 - `startCommissionedProduct()` assembles the stack and returns a `CommissionedProductRuntime`, the live runtime boundary
 - exporter metadata is derived from the same definition source rather than duplicated in handwritten runtime code
+- the device's programming button and LED are `ProgrammingControls` (`knx/product/programming_controls.hpp`): pure logic shared by every product, fed with the button level and programming mode, returning what to set (programming mode on or off, factory reset) and the LED level; a factory reset from the button or from ETS reaches the product through its `onFactoryReset` binding
 
 The commissioned product layer is table-driven. An endpoint definition compiles to one `constexpr`
 port table (`kPortTable`, in `knx/product/impl/model/port_table.hpp`): a 14-byte descriptor per port, slot

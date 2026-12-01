@@ -49,67 +49,13 @@ void test_programming_mode_activation(void) {
     // Device must support physical button or bus-triggered programming mode
     
     DeviceObject device;
-    TEST_ASSERT_FALSE(device.isProgrammingMode());
+    TEST_ASSERT_FALSE(device.getProgMode());
     
-    device.enterProgrammingMode();
-    TEST_ASSERT_TRUE(device.isProgrammingMode());
+    device.setProgMode(knx::Toggle::Enable);
+    TEST_ASSERT_TRUE(device.getProgMode());
     
-    device.exitProgrammingMode();
-    TEST_ASSERT_FALSE(device.isProgrammingMode());
-}
-
-void test_programming_mode_led_indication(void) {
-    // Per KNX Spec: Programming mode must provide visual indication
-    // (LED blinking at specific rate)
-    
-    DeviceObject device;
-    bool ledState = false;
-    bool callbackCalled = false;
-    
-        device.setLedCallback([&](knx::Toggle state) {
-            ledState = (state == knx::Toggle::Enable);
-        callbackCalled = true;
-    });
-    
-    // Enter programming mode - LED should turn on
-    device.enterProgrammingMode();
-    TEST_ASSERT_TRUE(callbackCalled);
-    TEST_ASSERT_TRUE(ledState);
-    
-    // Exit programming mode - LED should turn off
-    callbackCalled = false;
-    device.exitProgrammingMode();
-    TEST_ASSERT_TRUE(callbackCalled);
-    TEST_ASSERT_FALSE(ledState);
-}
-
-void test_programming_mode_timeout(void) {
-    // Programming mode should timeout after configured period
-    // Default: 60 seconds
-    
-    DeviceObject device;
-    bool timerStarted = false;
-    std::function<void()> storedCallback;
-    
-    // Set up timer callback to capture the timeout callback
-    device.setTimerCallback([&](uint32_t durationMs, std::function<void()> callback) {
-        timerStarted = true;
-        storedCallback = callback;
-        TEST_ASSERT_EQUAL(60000, durationMs);  // Default 60s
-    });
-    
-    // Enter programming mode - should start timer
-    device.enterProgrammingMode();
-    TEST_ASSERT_TRUE(timerStarted);
-    TEST_ASSERT_TRUE(device.isProgrammingMode());
-    
-    // Simulate timer expiration
-    if (storedCallback) {
-        storedCallback();
-    }
-    
-    // Programming mode should be auto-exited
-    TEST_ASSERT_FALSE(device.isProgrammingMode());
+    device.setProgMode(knx::Toggle::Disable);
+    TEST_ASSERT_FALSE(device.getProgMode());
 }
 
 // ============================
@@ -121,7 +67,7 @@ void test_individual_address_write_in_prog_mode(void) {
     // Device in programming mode must accept individual address write
     
     DeviceObject device;
-    device.enterProgrammingMode();
+    device.setProgMode(knx::Toggle::Enable);
     
     IndividualAddress newAddr(1, 2, 3);
     auto result = device.writeIndividualAddress(newAddr);
@@ -133,7 +79,7 @@ void test_individual_address_write_rejected_when_not_in_prog_mode(void) {
     // Address write should be rejected when not in programming mode
     
     DeviceObject device;
-    device.exitProgrammingMode();  // Ensure not in programming mode
+    device.setProgMode(knx::Toggle::Disable);  // Ensure not in programming mode
     
     IndividualAddress newAddr(1, 2, 3);
     auto result = device.writeIndividualAddress(newAddr);
@@ -147,9 +93,9 @@ void test_individual_address_read(void) {
     IndividualAddress testAddr(1, 2, 3);
     
     // Set address in programming mode
-    device.enterProgrammingMode();
+    device.setProgMode(knx::Toggle::Enable);
     TEST_ASSERT_TRUE(device.writeIndividualAddress(testAddr).isOk());
-    device.exitProgrammingMode();
+    device.setProgMode(knx::Toggle::Disable);
     
     // Read should work even when not in programming mode
     IndividualAddress readAddr = device.readIndividualAddress();
@@ -540,7 +486,7 @@ void test_property_value_write_programming_mode(void) {
     // Alternative to physical button
 
     DeviceObjectBackend backend;
-    TEST_ASSERT_FALSE(backend.manager.deviceObject().isProgrammingMode());
+    TEST_ASSERT_FALSE(backend.manager.deviceObject().getProgMode());
 
     PropertyValueWriteRequest request;
     request.objectIndex = InterfaceObjectIndex(0);
@@ -555,7 +501,7 @@ void test_property_value_write_programming_mode(void) {
     TEST_ASSERT_TRUE(result.isOk());
 
     // Verify value was written
-    TEST_ASSERT_TRUE(backend.manager.deviceObject().isProgrammingMode());
+    TEST_ASSERT_TRUE(backend.manager.deviceObject().getProgMode());
 }
 
 void test_property_description_read(void) {
@@ -962,8 +908,8 @@ void test_complete_programming_sequence(void) {
     RestartService restartService;
     
     // Step 1: Enable programming mode
-    device.enterProgrammingMode();
-    TEST_ASSERT_TRUE(device.isProgrammingMode());
+    device.setProgMode(knx::Toggle::Enable);
+    TEST_ASSERT_TRUE(device.getProgMode());
     
     // Step 2: Read device descriptor (ETS would do this first)
     IndividualAddress source(1, 1, 1);
@@ -995,8 +941,8 @@ void test_complete_programming_sequence(void) {
     TEST_ASSERT_TRUE(memoryWritten);
     
     // Step 5: Exit programming mode
-    device.exitProgrammingMode();
-    TEST_ASSERT_FALSE(device.isProgrammingMode());
+    device.setProgMode(knx::Toggle::Disable);
+    TEST_ASSERT_FALSE(device.getProgMode());
     
     // Step 6: Restart device
     bool restarted = false;
@@ -1029,8 +975,8 @@ void test_ets_download_simulation(void) {
     IndividualAddress source(1, 1, 1);
     
     // Step 1: Enter programming mode
-    device.enterProgrammingMode();
-    TEST_ASSERT_TRUE(device.isProgrammingMode());
+    device.setProgMode(knx::Toggle::Enable);
+    TEST_ASSERT_TRUE(device.getProgMode());
     
     // Step 2: Write individual address
     IndividualAddress deviceAddr(1, 2, 3);
@@ -1079,8 +1025,8 @@ void test_ets_download_simulation(void) {
     TEST_ASSERT_TRUE(memoryReadback);
     
     // Step 6: Exit programming mode
-    device.exitProgrammingMode();
-    TEST_ASSERT_FALSE(device.isProgrammingMode());
+    device.setProgMode(knx::Toggle::Disable);
+    TEST_ASSERT_FALSE(device.getProgMode());
     
     // Verify device is configured
     TEST_ASSERT_EQUAL(deviceAddr.area(), device.getIndividualAddress().area());
@@ -1094,8 +1040,6 @@ int run_all_conformance_tests(void) {
     
     // Programming mode
     RUN_TEST(test_programming_mode_activation);
-    RUN_TEST(test_programming_mode_led_indication);
-    RUN_TEST(test_programming_mode_timeout);
     
     // Individual address
     RUN_TEST(test_individual_address_write_in_prog_mode);

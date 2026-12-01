@@ -289,26 +289,6 @@ public:
     void setInternalProgModeCallback(ProgModeCallback callback);
     void registerIndividualAddressCallback(IndividualAddressCallback callback);
     
-    // Convenience methods for programming mode
-    void enterProgrammingMode() { setProgMode(Toggle::Enable); }
-    void exitProgrammingMode() { setProgMode(Toggle::Disable); }
-    bool isProgrammingMode() const { return getProgMode(); }
-    
-    // Programming mode timeout
-    void setProgModeTimeout(uint32_t timeoutMs) { _progModeTimeoutMs = timeoutMs; }
-    uint32_t getProgModeTimeout() const { return _progModeTimeoutMs; }
-    
-    // Timer callback for platform integration (e.g., FreeRTOS, Linux timer).
-    // The handler it is given captures only the Device Object; it converts to
-    // a std::function<void()> where a platform timer API wants one.
-    using ProgModeTimeoutHandler = util::InplaceFunction<void(), sizeof(void*), alignof(void*)>;
-    using TimerCallback = DeviceCallback<void(uint32_t durationMs, ProgModeTimeoutHandler callback)>;
-    void setTimerCallback(TimerCallback callback) { _timerCallback = std::move(callback); }
-    
-    // LED callback for visual indication
-    using LedCallback = DeviceCallback<void(Toggle ledState)>;
-    void setLedCallback(LedCallback callback) { _ledCallback = std::move(callback); }
-    
     // Individual address write via the KNX A_IndividualAddress_Write MANAGEMENT
     // service — requires programming mode (KNX 03/06/03 §3.5).
     util::Result<void> writeIndividualAddress(const IndividualAddress& addr);
@@ -355,8 +335,6 @@ private:
     LoadState _loadState{LoadState::Unloaded};
     RunState _runState{RunState::Halted};
     bool _progMode{false};
-    uint32_t _progModeTimeoutMs{60000};  // Default 60 seconds
-    void* _activeTimer{nullptr};  // Platform-specific timer handle
 
     // Configuration
     uint8_t _routingCount{6};      // Default hop count
@@ -378,15 +356,9 @@ private:
     ProgModeCallback _internalProgModeCallback;
     IndividualAddressCallback _individualAddressCallback;
     SerialNumberCallback _serialNumberCallback;
-    TimerCallback _timerCallback;
-    LedCallback _ledCallback;
 
     // Internal helpers
     util::Result<void> validateLoadStateTransition(LoadState from, LoadEvent event) const;
-
-    void handleProgModeTimeout();
-    void startProgModeTimer();
-    void stopProgModeTimer();
 
     ValidationPolicy _validationPolicy{ValidationPolicy::OnWrite};
 };

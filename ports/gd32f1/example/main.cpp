@@ -13,11 +13,13 @@
  *      warning if the board wires SAVE.
  *   5. startCommissionedProduct, the stack's clock, the erase guard, and the
  *      heap locked: nothing allocates after start-up.
- *   6. One loop: the stack, the flash log's background step, the board's
- *      inputs, the watchdog, then sleep until the next interrupt.
+ *   6. One loop: the stack, the flash log's background step, the
+ *      programming button and LED (ProgrammingControls: press for
+ *      programming mode, hold 10 s and release for a factory reset), the
+ *      watchdog, then sleep until the next interrupt.
  *
- * RTT log: start-up, lifecycle changes and the switch. RTT commands: p toggles
- * programming mode, s prints statistics.
+ * RTT log: start-up, lifecycle changes, the button and the switch. RTT
+ * commands: p toggles programming mode, s prints statistics.
  */
 
 #include "product.hpp"
@@ -33,6 +35,7 @@
 #include "knx/objects/object_persistence.hpp"
 #include "knx/physical/tpuart_medium_backend.hpp"
 #include "knx/platform/cooperative_platform.hpp"
+#include "knx/product/programming_controls.hpp"
 #include "knx/util/heap.hpp"
 
 #include <cstdint>
@@ -98,6 +101,26 @@ void setOutput(bool on) {
 
 bool buttonPressed() { return !gd32f1_gpio_read(EXAMPLE_BUTTON_PORT, EXAMPLE_BUTTON_PIN); }
 
+void setLed(bool on) { gd32f1_gpio_write(EXAMPLE_LED_PORT, EXAMPLE_LED_PIN, on != (EXAMPLE_LED_ACTIVE_LOW != 0)); }
+
+// The programming button and LED, once a millisecond.
+template <typename App>
+void serviceProgrammingControls(App& app, knx::product::ProgrammingControls& controls, uint32_t now) {
+    using knx::product::ProgrammingControlsEvent;
+    const auto event = controls.update(buttonPressed(), app.isProgrammingModeActive(), now);
+    if (event != ProgrammingControlsEvent::None) rttLog(knx::product::programmingControlsEventName(event));
+    switch (event) {
+        case ProgrammingControlsEvent::EnterProgrammingMode: app.requestProgrammingMode(true); break;
+        case ProgrammingControlsEvent::LeaveProgrammingMode:
+        case ProgrammingControlsEvent::ProgrammingModeTimedOut: app.requestProgrammingMode(false); break;
+        case ProgrammingControlsEvent::FactoryReset:
+            if (app.factoryReset().isError()) rttLog("factory reset failed");  // restarts when it succeeds
+            break;
+        default: break;
+    }
+    setLed(controls.ledOn(now));
+}
+
 }  // namespace
 
 int main() {
@@ -136,8 +159,6 @@ int main() {
     bindings.onCommand<Port::Switch>([](bool on) { setOutput(on); });
     bindings.provideState<Port::Status>([]() -> bool { return g_output; });
     bindings.onLifecycleChanged([](DeviceLifecycleState state) {
-        gd32f1_gpio_write(EXAMPLE_LED_PORT, EXAMPLE_LED_PIN,
-                          (state == DeviceLifecycleState::Commissioning) != (EXAMPLE_LED_ACTIVE_LOW != 0));
         rttLog(state == DeviceLifecycleState::Operational     ? "operational"
             : state == DeviceLifecycleState::Commissioning ? "programming mode"
                                                            : "uncommissioned");
@@ -160,8 +181,7 @@ int main() {
 
     // 6. The loop.
     uint32_t lastTick = gd32f1_millis();
-    bool buttonStable = false;
-    uint32_t buttonSince = 0;
+    knx::product::ProgrammingControls controls;
     for (;;) {
         app->loop();
         (void)g_flashLog.service();
@@ -169,13 +189,7 @@ int main() {
         const uint32_t now = gd32f1_millis();
         if (now != lastTick) {
             lastTick = now;
-            const bool pressed = buttonPressed();
-            if (pressed == buttonStable) {
-                buttonSince = now;
-            } else if (now - buttonSince >= 50u) {  // 50 ms debounce
-                buttonStable = pressed;
-                if (pressed) app->toggleProgrammingMode();
-            }
+            serviceProgrammingControls(*app, controls, now);
         }
 
         if (g_statusDirty && app->lifecycleState() == DeviceLifecycleState::Operational) {
@@ -183,7 +197,7 @@ int main() {
         }
 
         if (const int c = rtt_read_char(); c == 'p') {
-            app->toggleProgrammingMode();
+            app->requestProgrammingMode(!app->isProgrammingModeActive());
         } else if (c == 's') {
             const auto s = backend->statistics();
             logNumber("frames received ", s.framesReceived);

@@ -918,6 +918,22 @@ void test_master_reset_reset_links_clears_the_tables(void) {
     TEST_ASSERT_FALSE(toolKeyCleared());
 }
 
+// The product hears of a factory reset (02h, 07h) and of nothing less, so it
+// can return what it keeps outside the stack to ex-factory as well.
+void test_master_reset_notifies_the_product_of_factory_resets_only(void) {
+    for (const uint8_t eraseCode : {uint8_t{0x02}, uint8_t{0x07}, uint8_t{0x03}, uint8_t{0x05}, uint8_t{0x06}}) {
+        startUnaddressed();
+        commissionForReset();
+        int notified = 0;
+        gBau->management().setFactoryResetCallback([&notified]() { ++notified; });
+
+        TEST_ASSERT_EQUAL_INT(0x00, restartErrorCode(masterReset(eraseCode)));
+        const bool factoryReset = eraseCode == 0x02 || eraseCode == 0x07;
+        TEST_ASSERT_EQUAL_INT(factoryReset ? 1 : 0, notified);
+        gBau->management().setFactoryResetCallback({});
+    }
+}
+
 // 01h Confirmed Restart resets nothing.
 void test_master_reset_confirmed_restart_resets_nothing(void) {
     startUnaddressed();
@@ -1323,7 +1339,8 @@ int main(int argc, char** argv) {
         RUN_TEST(test_master_reset_reset_ia_resets_only_the_address);
         RUN_TEST(test_master_reset_reset_ap_and_param_drop_the_parameters);
         RUN_TEST(test_master_reset_reset_links_clears_the_tables);
-        RUN_TEST(test_master_reset_confirmed_restart_resets_nothing);
+        RUN_TEST(test_master_reset_notifies_the_product_of_factory_resets_only);
+    RUN_TEST(test_master_reset_confirmed_restart_resets_nothing);
         RUN_TEST(test_master_reset_unsupported_erase_codes_are_refused);
         RUN_TEST(test_master_reset_with_a_channel_is_refused);
         RUN_TEST(test_master_reset_with_reserved_bits_is_ignored);

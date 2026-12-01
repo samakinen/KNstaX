@@ -188,7 +188,7 @@ belongs to the KNX Association. A product you distribute needs its own.
 
 | Example | What it is for |
 |---|---|
-| [`esp_idf_switch/`](examples/esp_idf_switch/) | **Start here.** Relay out, state feedback, lifecycle LED, programming button, backend selection from Kconfig |
+| [`esp_idf_switch/`](examples/esp_idf_switch/) | **Start here.** Relay out, state feedback, programming button and LED (`ProgrammingControls`), backend selection from Kconfig |
 | [`esp_idf_temperature_sensor/`](examples/esp_idf_temperature_sensor/) | The smallest useful sensor |
 | [`esp_idf_low_power_sensor/`](examples/esp_idf_low_power_sensor/) | Work-available / sleep-hint API driving light sleep |
 | [`tp1_thermostat/`](examples/tp1_thermostat/) | The richest product definition — HVAC modes, setpoints, ETS parameters |

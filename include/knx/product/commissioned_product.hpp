@@ -762,6 +762,19 @@ public:
         return std::move(*this);
     }
 
+    /// See EndpointBindings::onFactoryReset().
+    auto& onFactoryReset(endpoint::FactoryResetCallback callback) &
+    {
+        _endpointBindings.onFactoryReset(std::move(callback));
+        return *this;
+    }
+
+    auto onFactoryReset(endpoint::FactoryResetCallback callback) && -> CommissionedBindingsBuilder&&
+    {
+        onFactoryReset(std::move(callback));
+        return std::move(*this);
+    }
+
     auto& onFault(endpoint::FaultCallback callback) &
     {
         _endpointBindings.onFault(std::move(callback));
@@ -993,8 +1006,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1023,8 +1036,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1074,8 +1087,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1101,8 +1114,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1127,8 +1140,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1153,8 +1166,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1197,8 +1210,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1391,8 +1404,8 @@ public:
 
         wireParameters();
 
-        if (_startInProgrammingMode && !_runtime.isProgrammingModeActive()) {
-            _runtime.toggleProgrammingMode();
+        if (_startInProgrammingMode) {
+            _runtime.setProgrammingMode(true);
         }
 
         return util::Result<void>::ok();
@@ -1859,30 +1872,30 @@ public:
         return _runtime.isProgrammingModeActive();
     }
 
-    void toggleProgrammingMode()
-    {
-        _runtime.toggleProgrammingMode();
-    }
-
     /**
-     * Factory reset from the device itself, for a long press of the
-     * programming button: what ETS's Master Reset with Erase Code 02h does
-     * (address, links, parameters and keys back to ex-factory, the Data
-     * Secure sending counter kept), then a restart through the platform.
-     * Use this rather than erasing the product's storage, which would also
-     * lose the sending counter. Returns only if it fails or the platform's
-     * restart returns.
+     * Factory reset from the device itself (ProgrammingControlsEvent::
+     * FactoryReset, the programming button held and released): what ETS's
+     * Master Reset with Erase Code 02h does (address, links, parameters and
+     * keys back to ex-factory, the Data Secure sending counter kept), then
+     * the product's onFactoryReset binding, then a restart through the
+     * platform. Use this rather than erasing the product's storage, which
+     * would also lose the sending counter. Returns only if it fails or the
+     * platform's restart returns.
      */
     util::Result<void> factoryReset()
     {
         return _runtime.factoryReset();
     }
 
+    /**
+     * Programming mode on or off, from the device itself (its programming
+     * button through ProgrammingControls, a service command); a no-op when it
+     * already is. ETS turns it off over the bus too, which is why the device
+     * sets a state rather than toggling one.
+     */
     void requestProgrammingMode(bool active)
     {
-        if (_runtime.isProgrammingModeActive() != active) {
-            _runtime.toggleProgrammingMode();
-        }
+        _runtime.setProgrammingMode(active);
     }
 
     /// The product definition, by value: the endpoint runtime holds the one

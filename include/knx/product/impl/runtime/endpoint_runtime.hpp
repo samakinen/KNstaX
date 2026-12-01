@@ -419,15 +419,18 @@ public:
         return _core.dispatchValue(slotOfId<LogicalId>(), application::DptValue(value));
     }
 
-    void toggleProgrammingMode()
+    /// Programming mode on or off; a no-op when it already is. Before start()
+    /// the value is kept and applied when the stack starts.
+    void setProgrammingMode(bool active)
     {
         if (_bau) {
-            const bool current = _bau->management().commissioningModeEnabled();
-            (void)_bau->management().setCommissioningMode(!current);
+            (void)_bau->management().setCommissioningMode(active);  // cannot fail: a device object flag
             return;
         }
-
-        _programmingModeActive = !_programmingModeActive;
+        if (_programmingModeActive == active) {
+            return;
+        }
+        _programmingModeActive = active;
         _bindings.notifyProgrammingModeChanged(_programmingModeActive);
     }
 
@@ -777,6 +780,7 @@ public:
             _programmingModeActive = (mode == Toggle::Enable);
             _bindings.notifyProgrammingModeChanged(_programmingModeActive);
         });
+        _bau->management().setFactoryResetCallback([this]() { _bindings.notifyFactoryReset(); });
 
         if (_workAvailableCallback) {
             _bau->setWorkAvailableCallback([this]() { notifyWorkAvailableIfTransitioned(); });

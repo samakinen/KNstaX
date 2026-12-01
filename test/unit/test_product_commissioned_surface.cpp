@@ -559,12 +559,16 @@ constexpr std::array<uint8_t, 16> kDownloadedToolKey = {
 };
 const std::string kFdskNamespace = "secure_fdsk_surface";
 
-auto startFdskProduct(platform::LinuxPlatform& platform)
+auto startFdskProduct(platform::LinuxPlatform& platform, int* factoryResets = nullptr)
 {
+    auto bindings = makeCommissionedBindings(kCommissionedSurfaceProduct);
+    if (factoryResets != nullptr) {
+        bindings.onFactoryReset([factoryResets]() { ++*factoryResets; });
+    }
     auto result = startCommissionedProduct(
         platform,
         kCommissionedSurfaceProduct,
-        makeCommissionedBindings(kCommissionedSurfaceProduct),
+        std::move(bindings),
         CommissionedProductOptions{
             .persistence = {.storageNamespace = kFdskNamespace},
             .mediumBackend = makeNullBackend(),
@@ -641,8 +645,9 @@ void test_product_fdsk_returns_after_a_factory_reset(void)
         device.flushPendingPersistence();
         device.close();
     }
-    // A local Factory Reset erases the stored state (Habinari's
-    // control_service_factory_reset); a KNX Master Reset 02h leaves the
+    // Erasing the stored state also returns to the FDSK (a product must not
+    // do it, since it loses the Sequence Number Sending: factoryReset() is the
+    // device's factory reset, below); a KNX Master Reset 02h leaves the
     // factory state stored instead, covered in test_ets_connected_session.
     eraseFdskStore();
     {
@@ -683,9 +688,11 @@ void test_product_factory_reset_on_the_device(void)
     }
     {
         RestartRecordingPlatform platform;
-        auto runtime = startFdskProduct(platform);
+        int factoryResets = 0;
+        auto runtime = startFdskProduct(platform, &factoryResets);
         TEST_ASSERT_TRUE(runtime->toolKeyInForceIs(kDownloadedToolKey));
         TEST_ASSERT_TRUE(runtime->factoryReset().isOk());
+        TEST_ASSERT_EQUAL_INT(1, factoryResets);  // the product's own state went too, before the restart
         TEST_ASSERT_EQUAL_INT(1, platform.restarts);
     }
     {

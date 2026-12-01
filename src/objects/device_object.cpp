@@ -166,18 +166,6 @@ void DeviceObject::setProgMode(Toggle mode) {
     _progMode = enable;
     KNX_LOGI("KNX.DeviceObj", "Programming mode %s", enable ? "enabled" : "disabled");
 
-    // Control LED indication
-    if (_ledCallback) {
-        _ledCallback(enable ? Toggle::Enable : Toggle::Disable);
-    }
-
-    // Manage timeout timer
-    if (enable) {
-        startProgModeTimer();
-    } else {
-        stopProgModeTimer();
-    }
-
     // Notify all registered observers
     for (const auto& callback : _progModeCallbacks) {
         if (callback) {
@@ -196,11 +184,6 @@ void DeviceObject::setProgModeSilent(Toggle mode) {
     }
     _progMode = enable;
     // Do not log or notify callbacks in silent mode.
-    if (enable) {
-        startProgModeTimer();
-    } else {
-        stopProgModeTimer();
-    }
 }
 
 void DeviceObject::registerProgModeCallback(ProgModeCallback callback) {
@@ -261,44 +244,6 @@ util::Result<void> DeviceObject::applyIndividualAddress(const IndividualAddress&
     }
 
     return util::Result<void>::ok();
-}
-
-void DeviceObject::startProgModeTimer() {
-    // Stop any existing timer first
-    stopProgModeTimer();
-    
-    if (_timerCallback && _progModeTimeoutMs > 0) {
-        // Create a lambda that captures 'this' to call timeout handler
-        auto timeoutHandler = [this]() {
-            handleProgModeTimeout();
-        };
-        
-        // Request platform to start timer
-        _timerCallback(_progModeTimeoutMs, timeoutHandler);
-        
-        KNX_LOGD("KNX.DeviceObj", "Programming mode timeout started: %lu ms",
-             static_cast<unsigned long>(_progModeTimeoutMs));
-    }
-}
-
-void DeviceObject::stopProgModeTimer() {
-    // TimerCallback is fire-and-forget: it hands the platform a duration and a
-    // handler, and returns no handle, so an armed timeout cannot be cancelled
-    // here. A pending timeout therefore still fires; handleProgModeTimeout()
-    // re-checks _progMode and does nothing if programming mode already ended.
-    //
-    // Consequence to be aware of: if programming mode is left and re-entered
-    // within one timeout period, the earlier timer fires against the new
-    // session and ends it early. Cancelling properly requires a TimerCallback
-    // that returns a handle.
-    _activeTimer = nullptr;
-}
-
-void DeviceObject::handleProgModeTimeout() {
-    if (_progMode) {
-        KNX_LOGI("KNX.DeviceObj", "Programming mode timeout - auto-exiting");
-        setProgMode(Toggle::Disable);
-    }
 }
 
 namespace {

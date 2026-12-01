@@ -219,7 +219,7 @@ void test_ce5cp_programming_mode_via_lifecycle_state(void)
 
     // Ensure we start from a known state regardless of any restored persistence.
     if (runtime->isProgrammingModeActive()) {
-        runtime->toggleProgrammingMode();
+        runtime->requestProgrammingMode(false);
         for (int i = 0; i < 50; ++i) runtime->loop();
         transitions = 0; // reset transition count after normalisation
     }
@@ -229,7 +229,7 @@ void test_ce5cp_programming_mode_via_lifecycle_state(void)
                           static_cast<int>(runtime->lifecycleState()));
 
     // Enter programming mode → Commissioning.
-    runtime->toggleProgrammingMode();
+    runtime->requestProgrammingMode(true);
     for (int i = 0; i < 50; ++i) runtime->loop();
 
     TEST_ASSERT_TRUE(runtime->isProgrammingModeActive());
@@ -240,7 +240,7 @@ void test_ce5cp_programming_mode_via_lifecycle_state(void)
     TEST_ASSERT_EQUAL_INT(1, transitions);
 
     // Leave programming mode → back to Uncommissioned.
-    runtime->toggleProgrammingMode();
+    runtime->requestProgrammingMode(false);
     for (int i = 0; i < 50; ++i) runtime->loop();
 
     TEST_ASSERT_FALSE(runtime->isProgrammingModeActive());

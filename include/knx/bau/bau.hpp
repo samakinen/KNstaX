@@ -634,6 +634,17 @@ public:
      */
     util::Result<void> factoryReset();
 
+    /**
+     * Notified when the device takes a factory reset: Master Reset with Erase
+     * Code 02h or 07h from ETS (03/05/02 §3.7.1.2.3), or factoryReset() above.
+     * Runs on the stack task, after the KNX Resources are reset and saved and
+     * before the restart, so a product can return what it keeps outside the
+     * stack (retained output states, counters, its own settings) to
+     * ex-factory as well. It must finish its work before returning.
+     */
+    using FactoryResetCallback = util::InplaceFunction<void(), ::knx::config::callbackBytes(16)>;
+    void setFactoryResetCallback(FactoryResetCallback callback);
+
 #if KNX_FEATURE_COUPLER
     /// Declare this device a coupler and publish the Router Object. Opt-in:
     /// see BusAccessUnit::RouterRoleConfig for why it is not automatic.

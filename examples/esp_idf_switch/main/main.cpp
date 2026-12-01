@@ -12,8 +12,10 @@
  *   - createTp1Physical()      builds the bit-bang TP1 physical layer
  *   - onCommand<>()            KNX write  -> GPIO
  *   - provideState<>()         KNX read   <- GPIO
- *   - onLifecycleChanged()     commissioning state -> indicator LED
- *   - programming button       -> app->toggleProgrammingMode()
+ *   - onLifecycleChanged()     commissioning state -> log
+ *   - ProgrammingControls      programming button and LED: press for
+ *                              programming mode, hold 10 s and release for a
+ *                              factory reset (programming_controls.hpp)
  *
  * The product definition lives in product.hpp, which stays free of hardware and
  * OS dependencies so the same declaration also feeds the .knxprod exporter.
@@ -32,6 +34,7 @@
 
 #include "knx/physical/physical_factory.hpp"
 #include "knx/platform/esp32_platform.hpp"
+#include "knx/product/programming_controls.hpp"
 #include "knx/util/log.hpp"
 
 #include "driver/gpio.h"
@@ -105,14 +108,36 @@ util::Result<std::unique_ptr<physical::Tp1MacPhysical>> createTp1Physical(
     return physical::createTp1PhysicalForPlatform(dependencies);
 }
 
-/// Debounced programming-button edge detector.
 bool progButtonPressed()
 {
-    static bool wasDown = false;
-    const bool isDown = gpio_get_level(kProgButtonGpio) == 0;  // active low
-    const bool edge = isDown && !wasDown;
-    wasDown = isDown;
-    return edge;
+    return gpio_get_level(kProgButtonGpio) == 0;  // active low
+}
+
+/// The programming button and LED, once per loop pass.
+template <typename App>
+void serviceProgrammingControls(App& app, product::ProgrammingControls& controls, uint32_t nowMs)
+{
+    const auto event = controls.update(progButtonPressed(), app.isProgrammingModeActive(), nowMs);
+    if (event != product::ProgrammingControlsEvent::None) {
+        KNX_LOGI(TAG, "Button: %s", product::programmingControlsEventName(event));
+    }
+    switch (event) {
+        case product::ProgrammingControlsEvent::EnterProgrammingMode:
+            app.requestProgrammingMode(true);
+            break;
+        case product::ProgrammingControlsEvent::LeaveProgrammingMode:
+        case product::ProgrammingControlsEvent::ProgrammingModeTimedOut:
+            app.requestProgrammingMode(false);
+            break;
+        case product::ProgrammingControlsEvent::FactoryReset:
+            if (const auto reset = app.factoryReset(); reset.isError()) {  // restarts when it succeeds
+                KNX_LOGE(TAG, "Factory reset failed: %d", static_cast<int>(reset.error()));
+            }
+            break;
+        default:
+            break;
+    }
+    gpio_set_level(kStatusLedGpio, controls.ledOn(nowMs) ? 1 : 0);
 }
 
 } // namespace
@@ -146,17 +171,19 @@ extern "C" void app_main(void)
                 switch (state) {
                     case product::DeviceLifecycleState::Uncommissioned:
                         KNX_LOGI(TAG, "Lifecycle: Uncommissioned — waiting for ETS");
-                        gpio_set_level(kStatusLedGpio, 0);
                         break;
                     case product::DeviceLifecycleState::Commissioning:
                         KNX_LOGI(TAG, "Lifecycle: Programming mode active");
-                        gpio_set_level(kStatusLedGpio, 1);
                         break;
                     case product::DeviceLifecycleState::Operational:
                         KNX_LOGI(TAG, "Lifecycle: Operational — bus ready");
-                        gpio_set_level(kStatusLedGpio, 1);
                         break;
                 }
+            })
+            .onFactoryReset([]() {
+                // The relay's state is this product's only state outside the
+                // stack, and it is not stored: nothing to return to ex-factory.
+                KNX_LOGW(TAG, "Factory reset");
             })
             .onFault([](product::FaultInfo info) {
                 KNX_LOGE(TAG, "Fault: code=%d detail=%s", static_cast<int>(info.code),
@@ -172,12 +199,10 @@ extern "C" void app_main(void)
     auto app = std::move(appResult.value());
     KNX_LOGI(TAG, "TP1 switch actuator started");
 
+    product::ProgrammingControls controls;
     for (;;) {
         app->loop();  // drives the protocol stack and fires firmware callbacks
-
-        if (progButtonPressed()) {
-            app->toggleProgrammingMode();
-        }
+        serviceProgrammingControls(*app, controls, platform.millis());
 
         // Publish state feedback only once the bus is usable. Publishing while
         // uncommissioned would send from the unprogrammed address 15.15.255.

@@ -66,7 +66,7 @@ target; the host build's `tp1_switch_ets_knxprod` target exports from it.
   parameter layout.
 - `makeCommissionedBindings(...)` — a fluent builder for all firmware callbacks:
   `onCommand`, `onStateWrite`, `provideState`, `onParametersChanged`,
-  `onProgrammingModeChanged`, `onLifecycleChanged`, `onFault`.
+  `onProgrammingModeChanged`, `onLifecycleChanged`, `onFactoryReset`, `onFault`.
 
   A binding is stored as a two-word entry, and only for the ports that can
   use it: command handlers for ports that accept bus writes, state-write
@@ -269,17 +269,61 @@ for (;;) {
         (void)app->publish<SwitchPort::RelayState>(relayOn);
     }
 
+    serviceProgrammingControls(*app, controls, platform.millis());  // below
     platform.delay(5);
-    // if (button_pressed()) app->toggleProgrammingMode();
 }
 ```
 
-A factory reset on the device itself (a long press of the programming button,
-say) is `app->factoryReset()`: the Master Reset ETS does with Erase Code 02h,
-then a restart through the platform. Use it rather than erasing the product's
-storage, which would also lose what a Master Reset keeps, the Data Secure
-sending sequence number above all. A record of the product's own in the same
-store (an actuator's output states, say) takes a key from
+**The programming button and LED.** Every product uses
+`knx::product::ProgrammingControls` (`knx/product/programming_controls.hpp`),
+so that every KNstaX device behaves the same:
+
+| Gesture | Effect |
+|---|---|
+| Press and release (before 10 s) | Programming mode on, or off if it was on |
+| Hold 10 s | LED flashes fast (5 Hz): factory reset armed |
+| ... and release within 5 s | Factory reset |
+| ... or keep holding past 15 s | Disarmed; releasing does nothing |
+| Programming mode on for 15 min | Programming mode off, whoever turned it on |
+
+The LED, by priority: the fast flash of an armed factory reset; a slow blink
+(1 Hz) while the product identifies itself; steady on in programming mode;
+otherwise the product's own indication. A button held down when the device
+starts is ignored until released. The class is pure logic: the firmware
+samples the button, applies the event, and drives the LED:
+
+```cpp
+template <typename App>
+void serviceProgrammingControls(App& app, ProgrammingControls& controls, uint32_t nowMs)
+{
+    switch (controls.update(buttonPressed(), app.isProgrammingModeActive(), nowMs)) {
+        case ProgrammingControlsEvent::EnterProgrammingMode:    app.requestProgrammingMode(true); break;
+        case ProgrammingControlsEvent::LeaveProgrammingMode:
+        case ProgrammingControlsEvent::ProgrammingModeTimedOut: app.requestProgrammingMode(false); break;
+        case ProgrammingControlsEvent::FactoryReset:            (void)app.factoryReset(); break;  // restarts
+        default: break;
+    }
+    setLed(controls.ledOn(nowMs));
+}
+```
+
+Programming mode is set, never toggled: ETS turns it off over the bus as well,
+and a toggle applied after that would turn it back on.
+
+**Factory reset.** `app->factoryReset()` is the Master Reset ETS does with
+Erase Code 02h, then a restart through the platform. Use it rather than
+erasing the product's storage, which would also lose what a Master Reset
+keeps, the Data Secure sending sequence number above all. What the product
+keeps outside the stack goes back to ex-factory in its `onFactoryReset`
+binding, which every factory reset reaches before the restart: the device's
+own, and ETS's Master Reset with Erase Code 02h or 07h.
+
+```cpp
+bindings.onFactoryReset([]() { eraseOutputStates(); });
+```
+
+A record of the product's own in the same store (an actuator's output states,
+say) takes a key from
 `InterfaceObjectManager::kProductKeyIdFirst`..`kProductKeyIdLast`, which the
 stack never uses.
 

@@ -9,12 +9,14 @@
  *   - typed parameter access lives next to typed command/state bindings
  *   - commissioned product startup owns runtime assembly and KNX-state persistence wiring
  *   - outgoing process traffic stays suppressed until commissioning assigns an operational IA
- *   - programming-mode callback still maps naturally to a status LED
+ *   - the programming button and LED through ProgrammingControls (simulated: a
+ *     host has no button)
  */
 
 #include "knx/product/commissioned_product.hpp"
 #include "knx/physical/null_tp1_medium_backend.hpp"
 #include "knx/platform/linux_platform.hpp"
+#include "knx/product/programming_controls.hpp"
 #include "knx/util/log.hpp"
 
 #include <cmath>
@@ -110,7 +112,6 @@ int main() {
             })
             .onProgrammingModeChanged([](bool enabled) {
                 KNX_LOGI("Example.Thermostat", "Programming mode: %s", enabled ? "ON" : "OFF");
-                // gpio_set_level(PROG_LED_GPIO, enabled);
             })
             .onLifecycleChanged([](product::DeviceLifecycleState state) {
                 KNX_LOGI("Example.Thermostat", "Lifecycle: %s",
@@ -130,10 +131,36 @@ int main() {
 
     float lastPublishedRoomTemp = roomTemp;
     uint32_t lastPublishMs = 0;
+    product::ProgrammingControls controls;
+    bool ledOn = false;
 
     for (;;) {
         app->loop();
         const uint32_t now = platform.millis();
+
+        // The programming button and LED. Real firmware samples its button
+        // pin here and drives its LED from ledOn().
+        constexpr bool kButtonPressed = false;
+        switch (controls.update(kButtonPressed, app->isProgrammingModeActive(), now)) {
+            case product::ProgrammingControlsEvent::EnterProgrammingMode:
+                app->requestProgrammingMode(true);
+                break;
+            case product::ProgrammingControlsEvent::LeaveProgrammingMode:
+            case product::ProgrammingControlsEvent::ProgrammingModeTimedOut:
+                app->requestProgrammingMode(false);
+                break;
+            case product::ProgrammingControlsEvent::FactoryReset:
+                if (const auto reset = app->factoryReset(); reset.isError()) {
+                    KNX_LOGE("Example.Thermostat", "Factory reset failed: %d", static_cast<int>(reset.error()));
+                }
+                break;
+            default:
+                break;
+        }
+        if (controls.ledOn(now) != ledOn) {
+            ledOn = !ledOn;
+            KNX_LOGI("Example.Thermostat", "LED %s", ledOn ? "on" : "off");
+        }
 
         // Simulate sensor read (replace with real hardware read).
         roomTemp += 0.01f;
@@ -151,6 +178,5 @@ int main() {
         }
 
         platform.delay(5);
-        // In real firmware: if (button_pressed()) app->toggleProgrammingMode();
     }
 }

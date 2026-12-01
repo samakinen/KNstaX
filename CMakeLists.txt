@@ -942,6 +942,7 @@ else()
         knx_add_test(test_application_virtual_lifecycle SOURCES test/integration/test_application_virtual_lifecycle.cpp
             LABELS tp1 integration virtual tp1-virtual)
         knx_add_test(test_device_object SOURCES test/unit/test_device_object.cpp)
+        knx_add_test(test_programming_controls SOURCES test/unit/test_programming_controls.cpp LABELS unit)
         knx_add_test(test_inplace_function SOURCES test/unit/test_inplace_function.cpp LABELS unit)
         knx_add_test(test_fixed_vector SOURCES test/unit/test_fixed_vector.cpp LABELS unit)
         knx_add_test(test_heap_policy SOURCES test/unit/test_heap_policy.cpp LABELS unit)

@@ -846,7 +846,7 @@ by a 1 ms tick and a level or command input, and outputs requests to publish or 
 
 | Block | Purpose |
 |---|---|
-| `ButtonGesture` | Debounced press/release → short, long, long-release and double events, with configurable thresholds. Also serves programming buttons. |
+| `ButtonGesture` | Debounced press/release → short, long, long-release and double events, with configurable thresholds. (The programming button is `knx::product::ProgrammingControls`, which every product shares.) |
 | `BinaryInputChannel` | `ButtonGesture` plus the function logic of a binary input: switch edges, short/long press, one- and two-button dimming and shutter, value, scene, lock, send after recovery |
 | `SwitchOutputChannel` | Priority evaluation (forced/lock > staircase > switch/central/scene), on/off delays, staircase timer, behaviour after power failure, recovery and download, rate limit, status |
 

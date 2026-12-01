@@ -152,7 +152,7 @@ void test_product_runtime_core_mediates_incoming_writes_and_outgoing_updates(voi
     TEST_ASSERT_EQUAL_UINT16(1u, readResponseAction->slot);
     TEST_ASSERT_TRUE(readResponseAction->value.asBool());
 
-    runtime.toggleProgrammingMode();
+    runtime.setProgrammingMode(true);
     TEST_ASSERT_TRUE(runtime.isProgrammingModeActive());
     TEST_ASSERT_TRUE(programmingMode);
 

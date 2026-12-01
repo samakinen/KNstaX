@@ -326,21 +326,14 @@ void test_DeviceObject_PropertyAccess_ProgMode() {
 
 void test_DeviceObject_PropertyAccess_ProgModeWriteNotifiesObservers() {
     // Regression: this setter was once bound to setProgModeSilent(), so an ETS
-    // write updated the stored bit while the BAU/application layer and the LED
-    // kept the old state — the device stayed discoverable and lit after ETS
+    // write updated the stored bit while the BAU/application layer and the
+    // product (its LED) kept the old state — the device stayed discoverable and lit after ETS
     // switched programming mode off.
     int progModeCallbacks = 0;
     bool observedProgMode = false;
     device->registerProgModeCallback([&](knx::Toggle mode) {
         ++progModeCallbacks;
         observedProgMode = (mode == knx::Toggle::Enable);
-    });
-
-    int ledCallbacks = 0;
-    bool observedLed = false;
-    device->setLedCallback([&](knx::Toggle state) {
-        ++ledCallbacks;
-        observedLed = (state == knx::Toggle::Enable);
     });
 
     std::vector<uint8_t> value = {0x01};
@@ -352,8 +345,6 @@ void test_DeviceObject_PropertyAccess_ProgModeWriteNotifiesObservers() {
     TEST_ASSERT_TRUE(device->getProgMode());
     TEST_ASSERT_EQUAL_INT(1, progModeCallbacks);
     TEST_ASSERT_TRUE(observedProgMode);
-    TEST_ASSERT_EQUAL_INT(1, ledCallbacks);
-    TEST_ASSERT_TRUE(observedLed);
 }
 
 void test_DeviceObject_PropertyAccess_ProgModeClearNotifiesObservers() {
@@ -368,13 +359,6 @@ void test_DeviceObject_PropertyAccess_ProgModeClearNotifiesObservers() {
         observedProgMode = (mode == knx::Toggle::Enable);
     });
 
-    int ledCallbacks = 0;
-    bool observedLed = true;
-    device->setLedCallback([&](knx::Toggle state) {
-        ++ledCallbacks;
-        observedLed = (state == knx::Toggle::Enable);
-    });
-
     std::vector<uint8_t> value = {0x00};
     TEST_ASSERT_TRUE(writeDeviceProperty(*device,
                                          static_cast<application::PropertyID>(DeviceProperty::ProgMode),
@@ -384,8 +368,6 @@ void test_DeviceObject_PropertyAccess_ProgModeClearNotifiesObservers() {
     TEST_ASSERT_FALSE(device->getProgMode());
     TEST_ASSERT_EQUAL_INT(1, progModeCallbacks);
     TEST_ASSERT_FALSE(observedProgMode);
-    TEST_ASSERT_EQUAL_INT(1, ledCallbacks);
-    TEST_ASSERT_FALSE(observedLed);
 
     // DMP_InterfaceObjectVerify_R re-reads the property after the write.
     value.clear();

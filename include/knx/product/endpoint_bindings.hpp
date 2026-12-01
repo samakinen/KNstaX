@@ -13,6 +13,7 @@
 namespace knx::product::endpoint {
 
 using ProgModeCallback = knx::product::ProgModeCallback;
+using FactoryResetCallback = knx::product::FactoryResetCallback;
 using FaultInfo = knx::product::FaultInfo;
 using FaultCallback = knx::product::FaultCallback;
 

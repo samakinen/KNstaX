@@ -84,6 +84,7 @@ public:
     util::Result<void> setCommissioningMode(bool enabled);
     bool commissioningModeEnabled() const;
     util::Result<void> factoryReset();
+    void setFactoryResetCallback(ManagementControl::FactoryResetCallback callback);
 #if KNX_FEATURE_COUPLER
     util::Result<void> configureRouterRole(const RouterRoleConfig& config);
     util::Result<void> syncRouterRoutingConfig();
@@ -178,6 +179,8 @@ private:
     /// Realisation Type 3 loading of _routerRole.filterTable; couplers only.
     std::unique_ptr<network::FilterTableLoadControl> _filterTableLoad{};
 #endif
+
+    ManagementControl::FactoryResetCallback _factoryResetCallback{};
 
 #if KNX_FEATURE_NETIP
     ManagementControl::BackboneKeyCallback _backboneKeyCallback{};

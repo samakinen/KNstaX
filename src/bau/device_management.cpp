@@ -504,7 +504,18 @@ util::Result<void> DeviceManagement::applyMasterReset(application::EraseCode era
     // Written synchronously: the restart callback runs next. A failure is
     // logged there and stays dirty, so the restart handler's flush retries it.
     (void)_model.saveToPersistence();
+
+    // The product's own state goes with it, on every route into a factory
+    // reset (ETS or the device's button), before the restart.
+    if (factoryReset && _factoryResetCallback) {
+        _factoryResetCallback();
+    }
     return util::Result<void>::ok();
+}
+
+void DeviceManagement::setFactoryResetCallback(ManagementControl::FactoryResetCallback callback)
+{
+    _factoryResetCallback = std::move(callback);
 }
 
 // ─── Medium interface objects and router role ───────────────────────────────
@@ -1499,6 +1510,10 @@ void ManagementControl::setDeviceMedium(MediumType medium) { _management.setDevi
 util::Result<void> ManagementControl::setCommissioningMode(bool enabled) { return _management.setCommissioningMode(enabled); }
 bool ManagementControl::commissioningModeEnabled() const { return _management.commissioningModeEnabled(); }
 util::Result<void> ManagementControl::factoryReset() { return _management.factoryReset(); }
+void ManagementControl::setFactoryResetCallback(FactoryResetCallback callback)
+{
+    _management.setFactoryResetCallback(std::move(callback));
+}
 #if KNX_FEATURE_COUPLER
 util::Result<void> ManagementControl::configureRouterRole(const RouterRoleConfig& config) { return _management.configureRouterRole(config); }
 util::Result<void> ManagementControl::syncRouterRoutingConfig() { return _management.syncRouterRoutingConfig(); }

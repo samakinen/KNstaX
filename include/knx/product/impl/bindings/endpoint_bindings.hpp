@@ -51,6 +51,8 @@
 namespace knx::product {
 
 using ProgModeCallback = util::InplaceFunction<void(bool active), 32>;
+/// See EndpointBindings::onFactoryReset().
+using FactoryResetCallback = util::InplaceFunction<void(), 32>;
 
 /// Default binding capacity: 0 allows captures of any size (those larger than a
 /// pointer are heap-allocated); >0 forbids the heap and is the maximum capture
@@ -180,6 +182,7 @@ public:
         , _stateWrites(other._stateWrites)
         , _providers(other._providers)
         , _progModeCallback(std::move(other._progModeCallback))
+        , _factoryResetCallback(std::move(other._factoryResetCallback))
         , _faultCallback(std::move(other._faultCallback))
     {
         other.disown();
@@ -193,6 +196,7 @@ public:
             _stateWrites = other._stateWrites;
             _providers = other._providers;
             _progModeCallback = std::move(other._progModeCallback);
+            _factoryResetCallback = std::move(other._factoryResetCallback);
             _faultCallback = std::move(other._faultCallback);
             other.disown();
         }
@@ -241,6 +245,19 @@ public:
         return *this;
     }
 
+    /**
+     * Called when the device takes a factory reset, from ETS (Master Reset,
+     * Erase Code 02h or 07h) or from the device (factoryReset(), the
+     * programming button), after the KNX Resources are reset and before the
+     * restart. The product returns what it keeps outside the stack to
+     * ex-factory here, synchronously. Runs on the task that calls loop().
+     */
+    EndpointBindings& onFactoryReset(FactoryResetCallback callback) &
+    {
+        _factoryResetCallback = std::move(callback);
+        return *this;
+    }
+
     EndpointBindings& onFault(FaultCallback callback) &
     {
         _faultCallback = std::move(callback);
@@ -277,6 +294,12 @@ public:
     EndpointBindings&& onProgrammingModeChanged(ProgModeCallback callback) &&
     {
         onProgrammingModeChanged(std::move(callback));
+        return std::move(*this);
+    }
+
+    EndpointBindings&& onFactoryReset(FactoryResetCallback callback) &&
+    {
+        onFactoryReset(std::move(callback));
         return std::move(*this);
     }
 
@@ -365,6 +388,13 @@ public:
     {
         if (_progModeCallback) {
             _progModeCallback(active);
+        }
+    }
+
+    void notifyFactoryReset() const
+    {
+        if (_factoryResetCallback) {
+            _factoryResetCallback();
         }
     }
 
@@ -469,6 +499,7 @@ private:
     std::array<detail::ReceiveBinding, kStateWriteEntryCount> _stateWrites{};
     std::array<detail::StateBinding, kStateEntryCount> _providers{};
     ProgModeCallback _progModeCallback;
+    FactoryResetCallback _factoryResetCallback;
     FaultCallback _faultCallback;
 };
 

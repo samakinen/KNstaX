@@ -60,6 +60,7 @@ set(KNX_SOURCES_CORE
 
     # Product runtime (the non-template half of EndpointRuntime)
     "src/product/product_port_core.cpp"
+    "src/product/programming_controls.cpp"
 
     # Utilities
     "src/util/log.cpp"

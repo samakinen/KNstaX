@@ -228,7 +228,7 @@ void test_product_runtime_switch_runs_through_started_runtime(void)
     physicalRaw->injectFrame(inboundWriteRaw);
     TEST_ASSERT_TRUE(pumpRuntimeUntil(runtime, [&]() { return relayState; }));
 
-    runtime.toggleProgrammingMode();
+    runtime.setProgrammingMode(true);
     pumpRuntime(runtime, 50);
     TEST_ASSERT_TRUE(runtime.isProgrammingModeActive());
     TEST_ASSERT_TRUE(programmingMode);
@@ -349,7 +349,7 @@ void test_product_runtime_keeps_configuration_set_before_start(void)
 
     TEST_ASSERT_TRUE(runtime.setFactorySecurityDefaults(true, factoryKey).isOk());
 #endif
-    runtime.toggleProgrammingMode();
+    runtime.setProgrammingMode(true);
     TEST_ASSERT_TRUE(programmingMode);
 
     TEST_ASSERT_TRUE(runtime.start(*gPlatform, std::move(stackPort)).isOk());
