@@ -492,9 +492,9 @@ public:
          *
          * When set, PID_MAIN_LCCONFIG / PID_SUB_LCCONFIG /
          * PID_MAIN_LCGRPCONFIG / PID_SUB_LCGRPCONFIG are seeded *from* the
-         * policy rather than from fixed defaults, and
-         * @ref syncRouterRoutingConfig() reads them back into it after a
-         * download. Without it those four properties are readable and writable
+         * policy rather than from fixed defaults, and a write to one of them
+         * (ETS's download) is applied to it at once; @ref
+         * syncRouterRoutingConfig() does the same on demand. Without it those four properties are readable and writable
          * but change nothing, which is the state ETS cannot detect and the
          * integrator cannot debug.
          */

@@ -165,14 +165,16 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         {knxNetIp, static_cast<PID>(91)},  // PID_BACKBONE_KEY
         {knxNetIp, static_cast<PID>(95)},  // PID_MULTICAST_LATENCY_TOLERANCE
         {knxNetIp, static_cast<PID>(96)},  // PID_SYNC_LATENCY_FRACTION
-        // 03/05/01 §4.5.5, §4.5.6, §4.5.13. PID_HOP_COUNT, PID_L2_COUPLER_TYPE
-        // and PID_COUPL_SERV_CONTROL are not here: the forwarding path does
-        // not act on them, and the first two are the product's declaration.
+        // 03/05/01 §4.5.5, §4.5.6, §4.5.13, and the two a tool sets with
+        // DMP_InterfaceObject_Write_R (§4.5.9, §4.5.11). PID_COUPL_SERV_CONTROL
+        // is not here: nothing acts on it.
 #if KNX_FEATURE_COUPLER
         {router, static_cast<PID>(52)},    // PID_MAIN_LCCONFIG
         {router, static_cast<PID>(53)},    // PID_SUB_LCCONFIG
         {router, static_cast<PID>(54)},    // PID_MAIN_LCGRPCONFIG
         {router, static_cast<PID>(55)},    // PID_SUB_LCGRPCONFIG
+        {router, static_cast<PID>(59)},    // PID_L2_COUPLER_TYPE
+        {router, static_cast<PID>(61)},    // PID_HOP_COUNT
         {router, static_cast<PID>(67)},    // PID_FILTER_TABLE_USE
 #endif
     };

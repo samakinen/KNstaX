@@ -175,7 +175,7 @@ private:
     /// PID_FILTER_TABLE_USE, in kRouterConfigPids order) as the product
     /// declared it in configureRouterRole(): the ex-factory state that seeds a
     /// never-downloaded coupler and that Master Reset 02h/07h return to.
-    std::array<uint8_t, 5> _routerFactoryConfig{};
+    std::array<uint8_t, 7> _routerFactoryConfig{};
     /// Realisation Type 3 loading of _routerRole.filterTable; couplers only.
     std::unique_ptr<network::FilterTableLoadControl> _filterTableLoad{};
 #endif

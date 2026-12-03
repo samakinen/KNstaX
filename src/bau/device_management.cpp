@@ -239,12 +239,23 @@ enum : uint8_t {
 
 #if KNX_FEATURE_COUPLER
 /// The Router Object's coupler configuration: what ETS downloads into a line
-/// or backbone coupler and the forwarding path acts on (03/05/01 §4.5.5,
-/// §4.5.6, §4.5.13). Persisted (InterfaceObjectManager::persistedProperties),
-/// so the order here is only that of _routerFactoryConfig.
-constexpr std::array<uint8_t, 5> kRouterConfigPids{
+/// or backbone coupler (03/05/01 §4.5.5, §4.5.6, §4.5.13), and the two
+/// properties a tool sets with DMP_InterfaceObject_Write_R (§4.5.9 L2 coupler
+/// type, §4.5.11 hop count). Persisted (InterfaceObjectManager::
+/// persistedProperties), so the order here is only that of
+/// _routerFactoryConfig.
+constexpr std::array<uint8_t, 7> kRouterConfigPids{
     kPidRouterMainLcConfig, kPidRouterSubLcConfig, kPidRouterMainLcGrpConfig,
-    kPidRouterSubLcGrpConfig, kPidRouterFilterTableUse};
+    kPidRouterSubLcGrpConfig, kPidRouterFilterTableUse,
+    kPidRouterL2CouplerType, kPidRouterHopCount};
+
+/// The PIDs whose value the routing policy acts on.
+constexpr bool isRoutingPolicyPid(uint8_t pid)
+{
+    return pid == kPidRouterMainLcConfig || pid == kPidRouterSubLcConfig
+        || pid == kPidRouterMainLcGrpConfig || pid == kPidRouterSubLcGrpConfig
+        || pid == kPidRouterFilterTableUse;
+}
 #endif
 
 /// Big-endian helpers: KNX properties are always network byte order.
@@ -689,7 +700,8 @@ util::Result<void> DeviceManagement::configureRouterRole(const RouterRoleConfig&
         subLcGrpConfig = policy.groupConfig(network::CouplerPort::Secondary).encode();
     }
     _routerFactoryConfig = {mainLcConfig, subLcConfig, mainLcGrpConfig, subLcGrpConfig,
-                            static_cast<uint8_t>(_routerRole.filterTableInUse ? 1u : 0u)};
+                            static_cast<uint8_t>(_routerRole.filterTableInUse ? 1u : 0u),
+                            _routerRole.l2CouplerType, _routerRole.hopCount};
 
     // When called after init(), publish immediately; otherwise init() picks it
     // up through publishMediumInterfaceObjects().
@@ -747,8 +759,6 @@ void DeviceManagement::publishRouterObject()
 
     seedByte(kPidRouterMedium, _routerRole.subMedium);
     seedWord(kPidRouterMaxApduLength, _routerRole.maxRoutedApduLength);
-    seedByte(kPidRouterHopCount, _routerRole.hopCount);
-    seedByte(kPidRouterL2CouplerType, _routerRole.l2CouplerType);
 
     // Sub-line power is up until the link layer says otherwise; PID_LINE_STATUS
     // bit 0 is POWER_DOWN_SUBLINE, so 0 is the healthy value.
@@ -769,6 +779,19 @@ void DeviceManagement::publishRouterObject()
     }
 
     bindFilterTableLoadControl();
+
+    // A configuration ETS writes takes effect as it is written, as the filter
+    // table does through PID_ROUTETABLE_CONTROL: no product has to call
+    // syncRouterRoutingConfig() after a download.
+    if (auto* router = _model.referenceObject(InterfaceObjectType::router())) {
+        router->setWriteObserver([this](application::PropertyID propertyId,
+                                        std::span<const uint8_t>,
+                                        std::span<const uint8_t>) {
+            if (isRoutingPolicyPid(static_cast<uint8_t>(propertyId))) {
+                (void)syncRouterRoutingConfig();
+            }
+        });
+    }
 
     // Whatever the Router Object now holds is what the forwarding path must
     // do from the first frame on (§4.5.13.3: the MaS "shall actively

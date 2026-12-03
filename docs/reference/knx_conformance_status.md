@@ -308,7 +308,9 @@ device:
    `product::CouplerOptions` make a coupler buildable through the ordinary
    commissioned-product path (see `examples/tp1_line_coupler`). What is still
    missing:
-   - `A_Link_Read/_Write/_Response` and the LTE services.
+   - The LTE services. (`A_Link_Read/_Write/_Response` are not a coupler
+     service: Volume 6 lists them for E-Mode device linking, and Coupler
+     Model 2.0 asks a coupler only for the Type 3 filter table.)
    - The layer-2 acknowledge of group frames (`GROUP_IACK_ROUT` and the
      Filter Table) is enforced: `TwoPortCoupler` installs a
      `physical::GroupAckFilter` per port, which the bit-bang ISR and the
@@ -316,16 +318,17 @@ device:
      through `TwoPortCoupler::setAckPolicyCallback()`: the backends decide the
      acknowledge of individually addressed frames in the receive interrupt and
      cannot consult a per-frame decision made in the coupler.
-   - System broadcast is only distinguishable on media that carry the
-     distinction; on TP1 it is indistinguishable from ordinary broadcast, so
-     `ROUTE_LAST` is reachable only through the explicit `FrameClass` overload.
-   - `PID_MAIN_LCCONFIG` and friends are applied to the live policy by
-     `syncRouterRoutingConfig()`, which the application must call after a
-     download; there is no automatic property-write hook. They are persisted
-     (with `PID_FILTER_TABLE_USE`) and applied at start-up, and Master Reset
-     02h/07h returns them to the configuration declared in
-     `configureRouterRole()`. The filter table does not need this — it applies
-     live through `PID_ROUTETABLE_CONTROL`, and its memory window accepts
+   - System broadcast is routed as broadcast. That is the standard's rule,
+     not a gap: TP1 is a closed medium without the system broadcast mode
+     (03/03/03 §2.4.2.4: "KNX closed media ... only support the broadcast
+     communication mode"), and `ROUTE_LAST` applies only towards PL110 and RF.
+     It stays reachable through the explicit `FrameClass` overload.
+   - `PID_MAIN_LCCONFIG` and friends reach the live policy as ETS writes
+     them (a write observer on the Router Object). They are persisted, with
+     `PID_FILTER_TABLE_USE`, `PID_L2_COUPLER_TYPE` and `PID_HOP_COUNT`, applied
+     at start-up, and Master Reset 02h/07h returns them to the configuration
+     declared in `configureRouterRole()`. The filter table applies live
+     through `PID_ROUTETABLE_CONTROL`, and its memory window accepts
      `A_Memory_Write` only while its load state is Loading (§5.3.1.5).
 5. **HIL coverage is thin.** Hardware validation is manual, on two products; there is no automated hardware-in-the-loop test. Virtual TP1
    simulation does not substitute for electrical/timing compliance testing on

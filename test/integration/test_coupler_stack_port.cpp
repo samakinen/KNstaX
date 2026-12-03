@@ -180,8 +180,9 @@ void test_configure_router_role_still_refuses_on_a_non_coupler(void)
 
 void test_downloaded_coupler_configuration_reaches_the_policy(void)
 {
-    // PID_MAIN_LCCONFIG and friends are ordinary properties: ETS writes them
-    // into the Router Object and nothing else happens until they are synced.
+    // PID_MAIN_LCCONFIG and friends are what ETS writes into the Router
+    // Object; a write through the property services reaches the policy at
+    // once, with no syncRouterRoutingConfig() call from the product.
     platform::LinuxPlatform platform;
     auto stackPort = makeCouplerStackPort(platform);
     auto* stackPortRaw = stackPort.get();
@@ -201,18 +202,9 @@ void test_downloaded_coupler_configuration_reaches_the_policy(void)
 
     // ETS writes PHYS_LOCK on the primary side: 0x77 with bits 0-1 set to 10.
     const std::array<uint8_t, 1> locked{0x76};
-    TEST_ASSERT_TRUE(bau.management()
-                         .setReferenceObjectProperty(InterfaceObjectType::router(),
-                                                     static_cast<application::PropertyID>(52),
-                                                     locked)
+    TEST_ASSERT_TRUE(bau.writeProperty(InterfaceObjectType::router(), InterfaceObjectInstance(1),
+                                       static_cast<application::PropertyID>(52), 1, locked)
                          .isOk());
-
-    // Nothing has changed yet — that is the whole reason sync exists.
-    TEST_ASSERT_EQUAL(static_cast<int>(network::PhysFrameHandling::Route),
-                      static_cast<int>(
-                          coupler->policy().lineConfig(network::CouplerPort::Primary).physFrame));
-
-    TEST_ASSERT_TRUE(bau.management().syncRouterRoutingConfig().isOk());
     TEST_ASSERT_EQUAL(static_cast<int>(network::PhysFrameHandling::Lock),
                       static_cast<int>(
                           coupler->policy().lineConfig(network::CouplerPort::Primary).physFrame));
@@ -531,6 +523,32 @@ void test_routing_configuration_survives_restart_when_declared_at_run_time(void)
     TEST_ASSERT_FALSE(device.routes(0x0801));
 }
 
+// PID_L2_COUPLER_TYPE and PID_HOP_COUNT are set by the tool
+// (DMP_InterfaceObject_Write_R, 03/05/01 4.5.9 and 4.5.11) and kept.
+void test_l2_coupler_type_and_hop_count_survive_restart(void)
+{
+    {
+        CouplerDevice device;
+        const std::array<uint8_t, 1> bridge{0x00};
+        const std::array<uint8_t, 1> hopCount{0x04};
+        TEST_ASSERT_TRUE(device.bau->writeProperty(InterfaceObjectType::router(), InterfaceObjectInstance(1),
+                                                   static_cast<application::PropertyID>(59), 1, bridge).isOk());
+        TEST_ASSERT_TRUE(device.bau->writeProperty(InterfaceObjectType::router(), InterfaceObjectInstance(1),
+                                                   static_cast<application::PropertyID>(61), 1, hopCount).isOk());
+        device.bau->flushPendingPersistence();
+    }
+    CouplerDevice device;
+    std::array<uint8_t, 4> out{};
+    auto read = device.bau->readProperty(InterfaceObjectType::router(), InterfaceObjectInstance(1),
+                                         static_cast<application::PropertyID>(59), 1, 1, out);
+    TEST_ASSERT_TRUE(read.isOk());
+    TEST_ASSERT_EQUAL_UINT8(0x00, out[0]);
+    read = device.bau->readProperty(InterfaceObjectType::router(), InterfaceObjectInstance(1),
+                                    static_cast<application::PropertyID>(61), 1, 1, out);
+    TEST_ASSERT_TRUE(read.isOk());
+    TEST_ASSERT_EQUAL_UINT8(0x04, out[0]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -549,5 +567,6 @@ int main(void)
     RUN_TEST(test_failed_save_keeps_the_previous_table);
     RUN_TEST(test_error_code_is_readable_and_survives_restart);
     RUN_TEST(test_routing_configuration_survives_restart_when_declared_at_run_time);
+    RUN_TEST(test_l2_coupler_type_and_hop_count_survive_restart);
     return UNITY_END();
 }
