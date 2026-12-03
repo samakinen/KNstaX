@@ -121,7 +121,11 @@ public:
         return _send.beginSendData(destination, service, data, destinationType, options);
     }
     util::Result<SendProgressState> pollSendData() { return _send.pollSendData(); }
-    void processBackgroundWork() { _transport.processBackgroundWork(); }
+    void processBackgroundWork()
+    {
+        _transport.processBackgroundWork();
+        _management.processBackgroundWork(_transport.monotonicMs());
+    }
 
     void setDefaultSendOptions(const SendOptions& options) { _defaultSendOptions = options; }
     bool popSendOutcome(ASendOutcome& outcome) { return _send.popSendOutcome(outcome); }

@@ -32,6 +32,7 @@
 #include "knx/util/fixed_vector.hpp"
 #include "knx/util/inplace_function.hpp"
 #include "knx/util/result.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -138,6 +139,11 @@ public:
     /// made through the setters below survive it; the service objects' own
     /// configuration does not.
     void init();
+
+    /// Sends what was deferred: the answer to NM_Read_SerialNumber_By_-
+    /// ProgrammingMode, which waits a random 0..1 s (03/05/02 §2.17.1.4).
+    /// @p nowMs is the stack's monotonic clock.
+    void processBackgroundWork(uint32_t nowMs);
 
     /**
      * @brief Serve one request.
@@ -313,6 +319,19 @@ private:
     uint8_t _memoryWriteAccessLevel{2};
     bool _programmingModeEnabled{false};
     SendOptions _serviceResponseSendOptions{};
+
+    /// The programming-mode serial number scan answered after a random wait.
+    struct DeferredSerialNumberResponse {
+        bool pending{false};
+        bool scheduled{false};
+        uint32_t dueMs{0};
+        uint16_t delayMs{0};
+        std::array<uint8_t, 4> parameterType{};
+    };
+    DeferredSerialNumberResponse _deferredSerialNumberResponse{};
+    uint32_t _randomState{0};
+    uint16_t nextResponseDelayMs();
+    void sendSerialNumberResponse(std::span<const uint8_t> parameterType);
 };
 
 } // namespace application

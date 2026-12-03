@@ -61,7 +61,8 @@ function property services use E_EXCEED_MAX_APDU_LENGTH, the classic function pr
 | A_FunctionPropertyExtCommand | 0x1D4 | Answers with A_FunctionPropertyExtState_Response |
 | A_FunctionPropertyExtState_Read / _Response | 0x1D5 / 0x1D6 | Return code precedes the data, unlike the value services. Reaches the same object functions as the classic services, but addressed by object type + instance and answering in the unified return-code space of §3.4.8.3 — the two sets are different code spaces, not the same numbers at different widths |
 | A_NetworkParameter_Read / _Response / _Write | 0x3DA / 0x3DB / 0x3E4 | Silent when the device does not expose the parameter |
-| A_SystemNetworkParameter_Read / _Response | 0x1C8 / 0x1C9 | `NM_Read_SerialNumber_By_ProgrammingMode` (03/05/02 §2.17.1.4) — how ETS scans for devices in programming mode. Answers only in programming mode, only for Device Object / PID_SERIAL_NUMBER / operand 01h; silent otherwise. Sends immediately instead of the specified random 0–1 s wait |
+| A_SystemNetworkParameter_Read / _Response | 0x1C8 / 0x1C9 | `NM_Read_SerialNumber_By_ProgrammingMode` (03/05/02 §2.17.1.4) — how ETS scans for devices in programming mode. Answers only in programming mode, only for Device Object / PID_SERIAL_NUMBER / operand 01h; silent otherwise. Answers after the specified random wait of 0–1 s, once however often the scan repeats meanwhile, and only if still in programming mode then |
+| A_SystemNetworkParameter_Write | 0x1CA | Not confirmed (§3.3.9). 03/05/02 defines it only for the RF Medium Object's PID_RF_BIDIR_TIMEOUT, which this device does not have, so it is taken and ignored, not passed to the product |
 | A_Authorize_Request / _Response | 0x3D1 / 0x3D2 | Connection-oriented only. Levels 0 (maximum) to 15 (minimum); the key of a level grants it, FFFFFFFFh and no authorisation both give the most privileged level without a key, any other key the minimum level (03/03/07 §3.5.7). A device with no key on any level grants level 0 to everyone |
 | A_Key_Write / A_Key_Response | 0x3D3 / 0x3D4 | Connection-oriented only. One key per level for levels 0–14; FFFFFFFFh removes it. Answered with the level set, or FFh when the requester's current level is numerically above the one written (03/03/07 §3.5.8). The table is persisted as a device Resource of its own and reset by Master Reset 02h/07h from the requester's level up (03/05/02 §3.7.1.2.3.2.3) |
 | A_Restart | 0x380 | Basic and Master Reset |
@@ -71,7 +72,6 @@ function property services use E_EXCEED_MAX_APDU_LENGTH, the classic function pr
 
 | Service | Why it is absent |
 |---|---|
-| A_SystemNetworkParameter_Write | 0x1CA. The read/response pair above is implemented; the write is not. Nothing in the download or normal-operation path needs it. |
 | A_DomainAddress_* | Open-media (PL/RF) addressing. No RF or Powerline medium is shipped. |
 | A_UserMemory_* / A_UserManufacturerInfo_* | BCU1/BCU2 mask-specific (0012h/0020h). Not part of System B. |
 | A_Link_Read / _Write / _Response | Coupler link management. Meaningful only once a full coupler profile exists. |

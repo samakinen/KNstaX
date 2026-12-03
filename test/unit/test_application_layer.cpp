@@ -266,8 +266,15 @@ void test_SystemNetworkParameterReadAnswersWithSerialNumberInProgrammingMode() {
     auto requestFrame = makeProgrammingModeScanFrame();
     tpLayer->handleNetworkRx(requestFrame);
 
+    // "The random wait time for responding in this procedure shall be between
+    // 0 s and 1 s": nothing at once, the answer by 1000 ms on the stack clock.
     std::vector<uint8_t> sentFrame;
+    TEST_ASSERT_FALSE(physicalLayer->getSentFrame(sentFrame));
+    appLayer->managementServer().processBackgroundWork(5000u);
+    appLayer->managementServer().processBackgroundWork(6000u);
     TEST_ASSERT_TRUE(physicalLayer->getSentFrame(sentFrame));
+    std::vector<uint8_t> secondFrame;
+    TEST_ASSERT_FALSE(physicalLayer->getSentFrame(secondFrame));  // answered once
 
     // Broadcast response, as for A_IndividualAddress_Response.
     TEST_ASSERT_EQUAL_HEX8(0xB0, sentFrame[0]);

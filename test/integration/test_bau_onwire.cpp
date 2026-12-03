@@ -2120,8 +2120,11 @@ void test_bau_programming_mode_serial_scan_answers_when_programming_mode_active(
 
     physicalLayer->injectFrame(programmingModeSerialScanFrame());
 
+    // The answer follows a random 0..1 s wait (03/05/02 2.17.1.4), sent from
+    // the owner loop.
     std::vector<uint8_t> sent;
     for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+        bauInstance->loop();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());

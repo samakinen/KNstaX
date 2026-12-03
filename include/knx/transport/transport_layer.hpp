@@ -291,6 +291,10 @@ public:
      */
     void setClock(TClock clock) { _clock = std::move(clock); }
 
+    /// The clock of setClock(), or the time last given to
+    /// processRetransmissions() without one. Monotonic, in ms, wrapping.
+    uint32_t monotonicMs() const { return nowMs(); }
+
     util::Result<void> beginProcessRetransmissions(uint32_t currentTimeMs);
     util::Result<ControlSendProgressState> pollProcessRetransmissions();
 

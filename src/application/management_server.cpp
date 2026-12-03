@@ -1128,31 +1128,73 @@ void ManagementServer::handleSystemNetworkParameterRead(const ADataFrame& frame)
         return;
     }
 
+    // "The random wait time for responding in this procedure shall be between
+    // 0 s and 1 s" (03/05/02 §2.17.1.4), which spreads the answers when
+    // several devices are in programming mode. The answer goes out from
+    // processBackgroundWork(); a repeated scan meanwhile is answered once.
+    auto& deferred = _deferredSerialNumberResponse;
+    if (deferred.pending) {
+        return;
+    }
+    std::copy_n(frame.data.begin(), kParameterTypeBytes, deferred.parameterType.begin());
+    deferred.delayMs = nextResponseDelayMs();
+    deferred.scheduled = false;
+    deferred.pending = true;
+    KNX_LOGD(TAG, "NM_Read_SerialNumber_By_ProgrammingMode from 0x%04X -> responding in %u ms",
+             frame.source.raw, static_cast<unsigned>(deferred.delayMs));
+}
+
+uint16_t ManagementServer::nextResponseDelayMs() {
+    // Spreading, not secrecy: an xorshift seeded from the serial number, so
+    // two devices scanned together start from different states.
+    if (_randomState == 0u) {
+        uint32_t seed = 0x9E3779B9u;
+        for (const uint8_t octet : _networkParameterService->serialNumber()) {
+            seed = (seed ^ octet) * 0x01000193u;
+        }
+        _randomState = seed != 0u ? seed : 1u;
+    }
+    _randomState ^= _randomState << 13;
+    _randomState ^= _randomState >> 17;
+    _randomState ^= _randomState << 5;
+    return static_cast<uint16_t>(_randomState % 1001u);
+}
+
+void ManagementServer::processBackgroundWork(uint32_t nowMs) {
+    auto& deferred = _deferredSerialNumberResponse;
+    if (!deferred.pending) {
+        return;
+    }
+    if (!deferred.scheduled) {
+        // Timed from the first tick after the request, on the stack's clock.
+        deferred.dueMs = nowMs + deferred.delayMs;
+        deferred.scheduled = true;
+    }
+    if (static_cast<int32_t>(nowMs - deferred.dueMs) < 0) {
+        return;
+    }
+    deferred.pending = false;
+    // Only a device still in programming mode answers.
+    if (_programmingModeEnabled) {
+        sendSerialNumberResponse(deferred.parameterType);
+    }
+}
+
+void ManagementServer::sendSerialNumberResponse(std::span<const uint8_t> parameterType) {
     // Response echoes parameter_type + test_info and appends test_result, here
     // the device's own KNX serial number (03/05/02 Figure 8).
+    constexpr uint8_t kProgrammingModeOperand = 0x01u;
     ResponsePayload payload;
     const auto& serial = _networkParameterService->serialNumber();
-    if (!appendPayloadByte(payload, frame.data[0])
-        || !appendPayloadByte(payload, frame.data[1])
-        || !appendPayloadByte(payload, frame.data[2])
-        || !appendPayloadByte(payload, frame.data[3])
+    if (!appendPayloadBytes(payload, parameterType)
         || !appendPayloadByte(payload, kProgrammingModeOperand)
         || !appendPayloadBytes(payload, std::span<const uint8_t>(serial.data(), serial.size()))) {
         logOversizedServiceResponse("SystemNetworkParameterResponse",
-                                    kParameterTypeBytes + 1u + serial.size());
+                                    parameterType.size() + 1u + serial.size());
         return;
     }
-
-    // NOTE: 03/05/02 §2.17.1.4 asks for a random 0..1 s wait before answering,
-    // to spread the responses when several devices are in programming mode at
-    // once.  This sends immediately — same as handleIndividualAddressRead — so
-    // simultaneous responders rely on TP1 CSMA arbitration alone.
-    const auto sendResult = sendBroadcast(
-        APCIService::SystemNetworkParameterResponse,
-        payload);
-    KNX_LOGD(TAG,
-             "NM_Read_SerialNumber_By_ProgrammingMode from 0x%04X -> responding (%s)",
-             frame.source.raw,
+    const auto sendResult = sendBroadcast(APCIService::SystemNetworkParameterResponse, payload);
+    KNX_LOGD(TAG, "NM_Read_SerialNumber_By_ProgrammingMode response (%s)",
              sendResult.isOk() ? "ok" : util::errorCodeToString(sendResult.error()));
 }
 
@@ -1295,6 +1337,12 @@ bool ManagementServer::dispatch(const ADataFrame& aFrame) {
 
         case APCIService::SystemNetworkParameterRead:
             handleSystemNetworkParameterRead(aFrame);
+            return true;
+
+        case APCIService::SystemNetworkParameterWrite:
+            // Not confirmed (03/03/07 §3.3.9), and the only parameter 03/05/02
+            // defines for it is the RF Medium Object's PID_RF_BIDIR_TIMEOUT,
+            // which this device does not have: nothing to do, nothing to say.
             return true;
 
         case APCIService::IndividualAddressWrite:
