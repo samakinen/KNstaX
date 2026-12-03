@@ -298,6 +298,15 @@ util::Result<size_t> AssociationTableDomain::findAddressIndices(GroupObjectIndex
     return written;
 }
 
+AddressTableIndex AssociationTableDomain::sendingAddressIndex(GroupObjectIndex groupObjectNumber) const {
+    for (uint16_t position = 0; position < _size; ++position) {
+        if (asapAt(position) == groupObjectNumber.raw) {
+            return AddressTableIndex(tsapAt(position));
+        }
+    }
+    return AddressTableIndex{};
+}
+
 bool AssociationTableDomain::hasAssociation(AddressTableIndex addressIndex, GroupObjectIndex groupObjectNumber) const {
     for (uint16_t position = 0; position < _size; ++position) {
         if (tsapAt(position) == addressIndex.raw && asapAt(position) == groupObjectNumber.raw) {

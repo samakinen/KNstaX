@@ -510,6 +510,42 @@ void test_bau_send_for_unlinked_object_is_silent_no_op(void) {
     TEST_ASSERT_TRUE(physicalLayer->getSentFrame(sent));
 }
 
+// 03_05_01 (Association Table, Realisation Type 6): "In case of transmission
+// the first matching entry in the Association Table shall be used." An object
+// linked to two group addresses sends once, on the first; the second is
+// listen-only. 03_03_07 2.2.2: the other local objects on the sending address
+// are updated, since the device does not receive its own telegram.
+void test_bau_object_with_two_addresses_sends_once_on_its_first_association(void) {
+    const GroupAddress sending(0, 1, 0);
+    const GroupAddress listening(0, 2, 0);
+    const knx::GroupObjectIndex sender = bauInstance->addGroupObject(sending, application::dptids::Bool,
+                                                                      true, true, true, true);
+    TEST_ASSERT_TRUE(sender.isValid());
+    TEST_ASSERT_TRUE(bauInstance->bindGroupObjectToAddress(sender, listening).isOk());
+    TEST_ASSERT_EQUAL_UINT32(2u, bauInstance->groupObjectAssociationCount(sender));
+    // A second local object on the sending address, writeable.
+    const knx::GroupObjectIndex peer = bauInstance->addGroupObject(sending, application::dptids::Bool,
+                                                                    false, true, false, true);
+    TEST_ASSERT_TRUE(peer.isValid());
+
+    const std::vector<uint8_t> payload{0x01};
+    TEST_ASSERT_TRUE(bauInstance->sendGroupValueForObject(sender, payload).isOk());
+
+    std::vector<uint8_t> wire;
+    std::vector<std::vector<uint8_t>> frames;
+    while (physicalLayer->getSentFrame(wire)) {
+        frames.push_back(wire);
+    }
+    TEST_ASSERT_EQUAL_UINT32(1u, frames.size());
+    TEST_ASSERT_TRUE(frames[0].size() >= 5u);
+    TEST_ASSERT_EQUAL_HEX8(0x01, frames[0][3]);  // destination 0/1/0
+    TEST_ASSERT_EQUAL_HEX8(0x00, frames[0][4]);
+
+    std::lock_guard<std::mutex> lk(gCbMutex);
+    TEST_ASSERT_EQUAL_UINT32(1u, writtenObjects.size());
+    TEST_ASSERT_EQUAL_UINT16(peer.value(), writtenObjects[0]);
+}
+
 void test_bau_incoming_group_value_read_triggers_group_value_response_onwire(void) {
     {
         std::lock_guard<std::mutex> lk(gCbMutex);
@@ -2158,6 +2194,7 @@ int main(void) {
     RUN_TEST(test_bau_incoming_group_value_write_decodes_to_service_and_payload);
     RUN_TEST(test_bau_incoming_group_value_write_reaches_seventeen_objects_on_one_address);
     RUN_TEST(test_bau_send_for_unlinked_object_is_silent_no_op);
+    RUN_TEST(test_bau_object_with_two_addresses_sends_once_on_its_first_association);
     RUN_TEST(test_bau_incoming_group_value_read_triggers_group_value_response_onwire);
     RUN_TEST(test_bau_auto_group_value_response_queues_retry_aware_outcome);
     RUN_TEST(test_bau_deferred_auto_group_value_response_requires_explicit_progression);

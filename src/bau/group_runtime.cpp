@@ -48,7 +48,9 @@ struct PendingInboundGroupEvent {
     uint8_t kind{static_cast<uint8_t>(BusAccessUnit::MessageKind::Unknown)};
     uint16_t destinationRaw{0u};
     uint16_t dataLength{0u};
-    std::array<uint8_t, config::MAX_APDU_LENGTH> data{};
+    // A group object holds at most MAX_GROUP_OBJECT_PAYLOAD_BYTES, and only a
+    // value an object accepts reaches anything, so a slot needs no more.
+    std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> data{};
 };
 
 static_assert(std::is_trivially_copyable_v<PendingInboundGroupEvent>,
@@ -254,7 +256,7 @@ size_t GroupRuntime::groupObjectAssociationCount(GroupObjectIndex index) const
 
 bool GroupRuntime::isGroupObjectLinked(GroupObjectIndex index) const
 {
-    return groupObjectAssociationCount(index) > 0u;
+    return _associationTable.sendingAddressIndex(index).isValid();
 }
 
 util::Result<application::DptValue> GroupRuntime::groupObjectValue(GroupObjectIndex index) const
@@ -362,41 +364,68 @@ util::Result<void> GroupRuntime::sendGroupValueForObject(GroupObjectIndex object
 
 util::Result<void> GroupRuntime::emitGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data)
 {
+    return transmitOnSendingAddress(objectIndex, data, MessageKind::GroupValueWrite);
+}
+
+util::Result<void> GroupRuntime::transmitOnSendingAddress(GroupObjectIndex objectIndex,
+                                                          std::span<const uint8_t> data,
+                                                          MessageKind kind)
+{
     if (!_running || _stackPort == nullptr) {
         return util::ErrorCode::NotInitialized;
     }
 
-    // Resolve all group addresses associated with this communication object.
-    std::array<AddressTableIndex, 32> addrIdxBuf{};
-    const auto findRes = _associationTable.findAddressIndices(objectIndex,
-                                                              std::span<AddressTableIndex>(addrIdxBuf));
-    if (findRes.isError()) {
-        return findRes.error();
+    // A group object transmits on one address: the first matching entry of
+    // the association table (03_05_01, Realisation Type 6). Its other
+    // addresses are listen-only.
+    //
+    // No association means ETS linked no group address to this object. That
+    // is a legitimate, project-controlled configuration, so sending is a
+    // no-op, not a failure: reporting an error made every cyclic refresh of
+    // an unlinked object look like a stack fault.
+    const AddressTableIndex addressIdx = _associationTable.sendingAddressIndex(objectIndex);
+    if (!addressIdx.isValid()) {
+        return util::Result<void>::ok();
     }
-
-    // No association entry means ETS linked no group address to this object.
-    // That is a legitimate, project-controlled configuration - the integrator
-    // simply did not use this datapoint - so sending is a no-op, not a failure.
-    // Reporting an error here made every cyclic refresh of an unlinked object
-    // look like a stack fault.
-    const size_t count = findRes.value();
-    if (count == 0) {
+    const GroupAddress ga = _addressTable.getAddress(addressIdx);
+    if (ga.raw == 0) {
         return util::Result<void>::ok();
     }
 
-    util::Result<void> lastResult = util::Result<void>::ok();
-    for (size_t i = 0; i < count; ++i) {
-        const GroupAddress ga = _addressTable.getAddress(addrIdxBuf[i]);
-        if (ga.raw == 0) {
-            continue;
-        }
-        const auto sendRes = _stackPort->sendGroupValueWrite(ga, data);
-        if (sendRes.isError()) {
-            lastResult = sendRes;
-        }
+    const auto sent = (kind == MessageKind::GroupValueResponse)
+                          ? _stackPort->sendGroupValueResponse(ga, data)
+                          : _stackPort->sendGroupValueWrite(ga, data);
+    if (sent.isError()) {
+        return sent;
     }
 
-    return lastResult;
+    // "...shall update all the ASAPs with the same TSAP" (03_03_07 2.2.2):
+    // the device does not receive its own telegram, so the other local objects
+    // on that address take the value here, as if it had come from the bus.
+    updateLocalObjectsOnAddress(addressIdx, objectIndex, data, kind);
+    return sent;
+}
+
+void GroupRuntime::updateLocalObjectsOnAddress(AddressTableIndex addressIdx,
+                                               GroupObjectIndex sender,
+                                               std::span<const uint8_t> data,
+                                               MessageKind kind)
+{
+    const auto source = (kind == MessageKind::GroupValueWrite)
+                            ? application::GroupObject::ValueSource::Write
+                            : application::GroupObject::ValueSource::Response;
+    _associationTable.forEachGroupObject(addressIdx, [&](GroupObjectIndex objectIndex) {
+        if (objectIndex == sender) {
+            return;
+        }
+        auto* obj = _groupObjectTable.getGroupObject(objectIndex);
+        if (obj == nullptr || obj->receiveValue(data, source).isError()) {
+            return;
+        }
+        if (kind == MessageKind::GroupValueWrite && _groupObjectWriteCallback) {
+            _groupObjectWriteCallback(objectIndex, data);
+        }
+    });
 }
 
 util::Result<void> GroupRuntime::setGroupObjectTransmitPolicy(
@@ -470,36 +499,7 @@ void GroupRuntime::pumpGroupObjectTransmissions(uint32_t now)
 
 util::Result<void> GroupRuntime::respondGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data)
 {
-    if (!_running || _stackPort == nullptr) {
-        return util::ErrorCode::NotInitialized;
-    }
-
-    std::array<AddressTableIndex, 32> addrIdxBuf{};
-    const auto findRes = _associationTable.findAddressIndices(objectIndex,
-                                                              std::span<AddressTableIndex>(addrIdxBuf));
-    if (findRes.isError()) {
-        return findRes.error();
-    }
-
-    // Unlinked object: nothing to respond on (see emitGroupValueForObject).
-    const size_t count = findRes.value();
-    if (count == 0) {
-        return util::Result<void>::ok();
-    }
-
-    util::Result<void> lastResult = util::Result<void>::ok();
-    for (size_t i = 0; i < count; ++i) {
-        const GroupAddress ga = _addressTable.getAddress(addrIdxBuf[i]);
-        if (ga.raw == 0) {
-            continue;
-        }
-        const auto sendRes = _stackPort->sendGroupValueResponse(ga, data);
-        if (sendRes.isError()) {
-            lastResult = sendRes;
-        }
-    }
-
-    return lastResult;
+    return transmitOnSendingAddress(objectIndex, data, MessageKind::GroupValueResponse);
 }
 
 util::Result<void> GroupRuntime::requestGroupValue(const GroupAddress& address)
@@ -685,20 +685,18 @@ util::Result<void> GroupRuntime::sendAutomaticResponseImmediate(const GroupAddre
 
 void GroupRuntime::enqueueAutomaticResponse(const GroupAddress& destination, std::span<const uint8_t> data)
 {
-    PendingAutoResponse response;
-    response.destination = destination;
-    response.data.assign(data.begin(), data.end());
-
-    if (_autoResponseQueueCount >= AUTO_RESPONSE_QUEUE_CAPACITY) {
+    if (_autoResponseQueueCount >= AUTO_RESPONSE_QUEUE_CAPACITY
+            || data.size() > application::RawValueBuffer::capacity()) {
         ++_droppedAutomaticResponses;
-        KNX_LOGW(TAG, "Dropping automatic response for %d/%d/%d: queue full (%zu dropped)",
+        KNX_LOGW(TAG, "Dropping automatic response for %d/%d/%d: queue full or value too long (%zu dropped)",
                  destination.main(), destination.middle(), destination.sub(),
                  _droppedAutomaticResponses);
         return;
     }
 
     const size_t index = (_autoResponseQueueHead + _autoResponseQueueCount) % AUTO_RESPONSE_QUEUE_CAPACITY;
-    _autoResponseQueue[index] = std::move(response);
+    _autoResponseQueue[index].destination = destination;
+    (void)_autoResponseQueue[index].data.assign(data);
     ++_autoResponseQueueCount;
 
     notifyWorkAvailableIfTransitioned();
@@ -726,10 +724,11 @@ bool GroupRuntime::enqueueInboundGroupEvent(MessageKind kind,
     if (!_inboundGroupEventQueue) {
         return false;
     }
-    if (data.size() > config::MAX_APDU_LENGTH) {
+    if (data.size() > config::MAX_GROUP_OBJECT_PAYLOAD_BYTES) {
+        // Longer than any group object can hold: no object would accept it.
         ++_droppedInboundGroupEvents;
-        KNX_LOGW(TAG, "Dropping inbound group event for %d/%d/%d: invalid event shape",
-                 destination.main(), destination.middle(), destination.sub());
+        KNX_LOGD(TAG, "Dropping inbound group event for %d/%d/%d: %zu octets, longer than any group object",
+                 destination.main(), destination.middle(), destination.sub(), data.size());
         return false;
     }
 
@@ -819,21 +818,22 @@ void GroupRuntime::processInboundGroupEvents()
         // Read enable (R) decides whether this device answers at all.  Objects
         // without it stay silent, which is what lets several devices share a
         // group address with exactly one of them designated as the responder.
-        _associationTable.forEachGroupObject(addressIdx, [&](GroupObjectIndex objectIndex) {
-            const auto* obj = _groupObjectTable.getGroupObject(objectIndex);
-            if (obj && obj->readable() && _groupObjectReadCallback) {
-                _groupObjectReadCallback(objectIndex);
-            }
-        });
-
-        // Only the first readable, valid object answers: one response per read.
+        // Every readable object hears the read (its callback may refresh the
+        // value); only the first readable, valid one answers, after its own
+        // callback: one response per read.
         bool responded = false;
         _associationTable.forEachGroupObject(addressIdx, [&](GroupObjectIndex objectIndex) {
+            auto* obj = _groupObjectTable.getGroupObject(objectIndex);
+            if (obj == nullptr || !obj->readable()) {
+                return;
+            }
+            if (_groupObjectReadCallback) {
+                _groupObjectReadCallback(objectIndex);
+            }
             if (responded) {
                 return;
             }
-            auto* obj = _groupObjectTable.getGroupObject(objectIndex);
-            if (obj && obj->readable() && obj->isValid() && _stackPort != nullptr) {
+            if (obj->isValid() && _stackPort != nullptr) {
                 if (_autoResponseMode == AutoResponseMode::Deferred) {
                     enqueueAutomaticResponse(destination, obj->getRawValue());
                 } else {

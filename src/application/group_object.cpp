@@ -399,7 +399,7 @@ util::Result<void> GroupObject::receiveValue(std::span<const uint8_t> data, Valu
     // already folded into writable()/updatable().
     const bool accepted = (source == ValueSource::Write) ? writable() : updatable();
     if (!accepted) {
-        KNX_LOGW(TAG, "Group object 0x%04X rejects %s (flags C=%d W=%d U=%d)",
+        KNX_LOGD(TAG, "Group object 0x%04X rejects %s (flags C=%d W=%d U=%d)",
                  _address.raw,
                  source == ValueSource::Write ? "write" : "response",
                  bit(kBitComm) ? 1 : 0,

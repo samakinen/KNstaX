@@ -99,6 +99,13 @@ public:
     /// primitive behind sendGroupValueForObject, bypassing policy/rate gates).
     /// No associated address means no telegram and an ok result.
     util::Result<void> emitGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data);
+    util::Result<void> transmitOnSendingAddress(GroupObjectIndex objectIndex,
+                                                std::span<const uint8_t> data,
+                                                MessageKind kind);
+    void updateLocalObjectsOnAddress(AddressTableIndex addressIdx,
+                                     GroupObjectIndex sender,
+                                     std::span<const uint8_t> data,
+                                     MessageKind kind);
     util::Result<void> requestGroupValue(const GroupAddress& address);
     util::Result<void> beginRequestGroupValue(const GroupAddress& address);
     util::Result<TransmissionProgressState> pollOutboundTransmission();
@@ -138,7 +145,7 @@ public:
 private:
     struct PendingAutoResponse {
         GroupAddress destination;
-        std::vector<uint8_t> data;
+        application::RawValueBuffer data;
     };
 
     static constexpr size_t AUTO_RESPONSE_QUEUE_CAPACITY = 4u;

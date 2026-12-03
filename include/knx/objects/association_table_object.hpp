@@ -98,6 +98,11 @@ public:
 
     util::Result<size_t> findGroupObjects(AddressTableIndex addressIndex, std::span<GroupObjectIndex> out) const;
     util::Result<size_t> findAddressIndices(GroupObjectIndex groupObjectNumber, std::span<AddressTableIndex> out) const;
+    /// The address a group object transmits on: its first matching entry in
+    /// table order (03_05_01, Association Table Realisation Type 6: "In case
+    /// of transmission the first matching entry in the Association Table shall
+    /// be used"). Invalid when the object has no association.
+    AddressTableIndex sendingAddressIndex(GroupObjectIndex groupObjectNumber) const;
     bool hasAssociation(AddressTableIndex addressIndex, GroupObjectIndex groupObjectNumber) const;
 
     /**
@@ -289,6 +294,11 @@ public:
      * @return Vector of address table indices
      */
     util::Result<size_t> findAddressIndices(GroupObjectIndex groupObjectNumber, std::span<AddressTableIndex> out) const;
+
+    /// See AssociationTableDomain::sendingAddressIndex.
+    AddressTableIndex sendingAddressIndex(GroupObjectIndex groupObjectNumber) const {
+        return _table.sendingAddressIndex(groupObjectNumber);
+    }
 
     /**
      * @brief Check if association exists

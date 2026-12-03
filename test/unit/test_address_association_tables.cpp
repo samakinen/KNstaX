@@ -331,6 +331,20 @@ void test_AssociationTable_FindAddressIndices() {
     TEST_ASSERT_EQUAL_UINT16(3, indices2[0].value());
 }
 
+// The sending address is the first matching entry in table order.
+void test_AssociationTable_SendingAddressIsFirstMatchingEntry() {
+    TEST_ASSERT_FALSE(assocTable->sendingAddressIndex(GroupObjectIndex(10)).isValid());
+    TEST_ASSERT_TRUE(assocTable->addEntry(AssociationEntry(AddressTableIndex(3), GroupObjectIndex(11))).isOk());
+    TEST_ASSERT_TRUE(assocTable->addEntry(AssociationEntry(AddressTableIndex(2), GroupObjectIndex(10))).isOk());
+    TEST_ASSERT_TRUE(assocTable->addEntry(AssociationEntry(AddressTableIndex(5), GroupObjectIndex(10))).isOk());
+
+    AddressTableIndex all[2]{};
+    TEST_ASSERT_EQUAL_UINT32(2, assocTable->findAddressIndices(GroupObjectIndex(10), all).value());
+    TEST_ASSERT_EQUAL_UINT16(all[0].value(), assocTable->sendingAddressIndex(GroupObjectIndex(10)).value());
+    TEST_ASSERT_EQUAL_UINT16(3, assocTable->sendingAddressIndex(GroupObjectIndex(11)).value());
+    TEST_ASSERT_FALSE(assocTable->sendingAddressIndex(GroupObjectIndex(12)).isValid());
+}
+
 void test_AssociationTable_HasAssociation() {
     TEST_ASSERT_TRUE(assocTable->addEntry(AssociationEntry(AddressTableIndex(1), GroupObjectIndex(10))).isOk());
     
@@ -912,6 +926,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_AssociationTable_AddDuplicateEntry);
     RUN_TEST(test_AssociationTable_FindGroupObjects);
     RUN_TEST(test_AssociationTable_FindAddressIndices);
+    RUN_TEST(test_AssociationTable_SendingAddressIsFirstMatchingEntry);
     RUN_TEST(test_AssociationTable_HasAssociation);
     RUN_TEST(test_AssociationTable_GetEntry);
     RUN_TEST(test_AssociationTable_RemoveEntry);
