@@ -190,7 +190,7 @@ void ApplicationLayer::handleTransportRx(const transport::TDataFrame& frame) {
              static_cast<uint16_t>(aFrame.service),
              aFrame.source.raw,
              aFrame.destination.raw,
-             util::toHex(aFrame.data).c_str());
+             util::formatHexBytes(aFrame.data).c_str());
 
     if (!isRequestPermitted(aFrame)) {
         return;
