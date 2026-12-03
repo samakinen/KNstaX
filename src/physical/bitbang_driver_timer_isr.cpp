@@ -71,6 +71,10 @@ bool BitBangDriverTimerIsrT<IsrPolicy>::init(const knx_timer_gpio_hal_t& hal,
     _busyHoldoffUs = bitUs * (CHARACTER_BT + BUSY_HOLDOFF_BT);
     _txEarlyEdgeUs = bitUs / TX_EARLY_EDGE_DIVISOR;
     _reactionLatencyUs = config.reactionLatencyUs;
+    _txAccessJitterRangeUs = config.accessFairness ? bitUs * TX_ACCESS_JITTER_BT : 0u;
+    // Any non-zero state; send() mixes in the time of each request, and
+    // setOwnAddress() the address, so two devices do not share a sequence.
+    _txJitterState = 0x2545F491u;
     _firstSampleDelayUs = config.bitSamplingOffsetUs - config.startBitValidationTimeUs + bitUs;
     _txIdleWaitUs = 0;
 
@@ -201,12 +205,22 @@ bool BitBangDriverTimerIsrT<IsrPolicy>::send(std::span<const uint8_t> frame)
     // frames wait the 50-bit floor, normal and low 53. A repeated frame (CTRL
     // bit 5 cleared) is in the 50-bit class whatever its priority, so a
     // repetition goes out ahead of new normal and low traffic (§2.3.2). The
-    // frame starts at the earliest instant; the spreading of accesses that
-    // §2.3.4 asks for is not implemented (docs §9).
+    // start is spread at random within the tolerance §2.3.4 allows when
+    // the board enables it (accessFairness).
     static constexpr uint8_t kTxWaitBitsByPriority[4] = {61u, 64u, 61u, 64u};
     const bool repeated = (frame[0] & datalink::CTRL_REPEAT) == 0u;
     _txIdleWaitUs = _bitUs * (repeated ? uint32_t{CHARACTER_BT + BUS_IDLE_FLOOR_BT}
                                        : uint32_t{kTxWaitBitsByPriority[(frame[0] >> 2u) & 0x03u]});
+    // §2.3.4: not always at the earliest instant. Under three bit times, so
+    // the 50-bit class still goes before the 53-bit one (docs §9).
+    if (_txAccessJitterRangeUs != 0u) {
+        uint32_t x = _txJitterState ^ static_cast<uint32_t>(timerNow());
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        _txJitterState = x != 0u ? x : 1u;
+        _txIdleWaitUs += x % _txAccessJitterRangeUs;
+    }
 
     if (!behindAck) {
         // First CSMA evaluation one bit time from now. Behind a DL-ACK the

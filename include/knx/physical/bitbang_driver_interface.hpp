@@ -64,6 +64,15 @@ struct BitBangConfig {
     /// and behaves exactly as it did before the signal existed.
     LinkSignalConfig linkSignal{};
 
+    /// Spread this node's bus accesses: start up to two bit times after the
+    /// earliest instant the 50/53 bit idle rule allows, at random (03_02_02
+    /// §2.3.4: devices shall not access the medium "always exactly after 50
+    /// resp. 53 bit times"; the start tolerance is under 3 bit times, so a
+    /// 50-bit frame still goes before the 53-bit ones). Off here so that a
+    /// configuration built by hand keeps exact timing; the board profile turns
+    /// it on (KNX_TP1_BITBANG_ACCESS_FAIRNESS).
+    bool accessFairness{false};
+
     BitBangConfig()
         : txPin(0xFF)         // Invalid pin marker (no GPIO assigned)
         , rxPin(0xFF)         // Invalid pin marker (no GPIO assigned)

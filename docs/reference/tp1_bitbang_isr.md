@@ -533,12 +533,13 @@ test of §3.5 passes on an idle bus.
 
 ## 9. Known limits
 
-- **No access fairness (open, §2.3.4).** The standard asks that devices do
-  not all access the bus exactly 50 or 53 bit times after it went idle, and
-  allows a start anywhere in a window of less than 3 bit times after that
-  point. This driver always starts at the earliest instant. A small random
-  delay inside the window would meet the requirement; it must stay below 3
-  bit times, so that a 50-bit frame still goes before the 53-bit ones.
+- **Access fairness (§2.3.4) is a random spread, checked on the virtual bus
+  only.** With `accessFairness` (Kconfig `KNX_TP1_BITBANG_ACCESS_FAIRNESS`,
+  on by default through the board profile) `send()` adds a random delay of
+  0 to 2 bit times to the idle wait, under the 3 bit times the standard
+  allows, so a 50-bit frame still goes before the 53-bit ones. A
+  configuration built by hand leaves it off and keeps exact timing. The
+  bench check is 08_02_02 §10.1.2.
 - **Reaction latency is a per-board constant.** It defaults to 0 and has to
   be measured (§4.4). Until it is set, the DL-ACK is late by it, which can
   exceed the +20 µs the standard allows.

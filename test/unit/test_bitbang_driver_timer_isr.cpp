@@ -815,6 +815,31 @@ void test_send_clears_control_bits_1_0_and_corrects_the_check_octet()
     }
 }
 
+// 03_02_02 §2.3.4: with accessFairness the start is spread at random over
+// less than three bit times after the earliest instant, never before it.
+void test_access_fairness_spreads_the_start_within_two_bit_times()
+{
+    driver.setSelfCheckEnabled(false);  // re-stages frames by writing state
+    driver._txAccessJitterRangeUs = kBitUs * BitBangDriverTimerIsr::TX_ACCESS_JITTER_BT;
+    const auto frame = makeStandardFrame(kOwnAddressRaw, 0x0A01u, true);  // normal priority: 53 bits
+    const uint32_t earliest = kBitUs * 64u;
+    uint32_t lowest = UINT32_MAX;
+    uint32_t highest = 0;
+    for (int i = 0; i < 64; ++i) {
+        driver._txState = BitBangDriverTimerIsr::TX_IDLE;
+        driver._txTelegramLength = 0;
+        TEST_ASSERT_TRUE(driver.send(frame));
+        TEST_ASSERT_TRUE(driver._txIdleWaitUs >= earliest);
+        TEST_ASSERT_TRUE(driver._txIdleWaitUs < earliest + 2u * kBitUs);
+        lowest = std::min(lowest, driver._txIdleWaitUs);
+        highest = std::max(highest, driver._txIdleWaitUs);
+        virtualBus.advanceTimeUs(37);
+    }
+    TEST_ASSERT_TRUE(highest - lowest > kBitUs / 2u);  // actually spread
+    driver._txState = BitBangDriverTimerIsr::TX_IDLE;
+    driver._txTelegramLength = 0;
+}
+
 void test_own_frame_to_individual_broadcast_needs_no_acknowledge()
 {
     const auto frame = makeStandardFrame(kOwnAddressRaw, 0xFFFFu, false);
@@ -1350,6 +1375,7 @@ int main()
     RUN_TEST(test_bus_monitor_mode_sends_no_acknowledge);
     RUN_TEST(test_own_group_frame_without_a_bit_opens_the_ack_window);
     RUN_TEST(test_send_clears_control_bits_1_0_and_corrects_the_check_octet);
+    RUN_TEST(test_access_fairness_spreads_the_start_within_two_bit_times);
     RUN_TEST(test_own_frame_to_individual_broadcast_needs_no_acknowledge);
     RUN_TEST(test_lost_arbitration_restarts_the_frame_without_busy);
     RUN_TEST(test_frame_is_abandoned_after_ten_arbitration_losses);

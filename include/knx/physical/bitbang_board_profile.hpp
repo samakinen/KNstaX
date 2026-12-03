@@ -29,6 +29,8 @@ struct BitBangBoardProfile {
     uint32_t startBitValidationTimeUs{15};
     // Measured per board; 0 leaves reactions uncompensated. See Kconfig.
     uint32_t reactionLatencyUs{0};
+    // Random spreading of bus accesses (03_02_02 §2.3.4). See Kconfig.
+    bool accessFairness{true};
     LinkSignalConfig linkSignal{};
 };
 
@@ -68,6 +70,11 @@ inline BitBangBoardProfile defaultBitBangBoardProfile() {
 #endif
 #if defined(CONFIG_KNX_TP1_BITBANG_REACTION_LATENCY_US)
     profile.reactionLatencyUs = static_cast<uint32_t>(CONFIG_KNX_TP1_BITBANG_REACTION_LATENCY_US);
+#endif
+#if defined(CONFIG_KNX_TP1_BITBANG_ACCESS_FAIRNESS)
+    profile.accessFairness = CONFIG_KNX_TP1_BITBANG_ACCESS_FAIRNESS;
+#else
+    profile.accessFairness = false;
 #endif
 #if defined(CONFIG_KNX_TP1_BITBANG_LINK_PIN)
     profile.linkSignal.pin = static_cast<uint8_t>(CONFIG_KNX_TP1_BITBANG_LINK_PIN);
@@ -115,6 +122,7 @@ inline void applyBitBangBoardProfile(const BitBangBoardProfile& profile, BitBang
     config.bitSamplingOffsetUs = profile.bitSamplingOffsetUs;
     config.startBitValidationTimeUs = profile.startBitValidationTimeUs;
     config.reactionLatencyUs = profile.reactionLatencyUs;
+    config.accessFairness = profile.accessFairness;
 
     if (!config.linkSignal.isConfigured()) {
         config.linkSignal = profile.linkSignal;

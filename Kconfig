@@ -131,6 +131,19 @@ menu "KNX Stack Configuration"
                 discarded. Values of 15-20 µs are recommended. Must be less than
                 the zero-active time and the RX sample offset.
 
+        config KNX_TP1_BITBANG_ACCESS_FAIRNESS
+            bool "Spread bus accesses at random (fairness)"
+            depends on KNX_TP1_BITBANG
+            default y
+            help
+                Start a frame at a random point up to two bit times after the
+                earliest instant the 50/53 bit idle rule allows. 03_02_02
+                §2.3.4 asks that devices do not access the medium "always
+                exactly after 50 resp. 53 bit times", so that access is shared
+                fairly; the start tolerance is under three bit times, which
+                keeps every repeated or high-priority frame ahead of the
+                normal and low-priority ones.
+
         config KNX_TP1_BITBANG_REACTION_LATENCY_US
             int "Reaction latency to compensate (µs)"
             depends on KNX_TP1_BITBANG

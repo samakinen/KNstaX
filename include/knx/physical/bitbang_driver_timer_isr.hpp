@@ -183,7 +183,12 @@ public:
     bool send(std::span<const uint8_t> frame);
 
     /// @thread_safety Task context; a 16-bit store the ISR reads atomically.
-    void setOwnAddress(uint16_t addr) { _ownAddressRaw = addr; }
+    void setOwnAddress(uint16_t addr)
+    {
+        _ownAddressRaw = addr;
+        // Devices started together then draw different access spreads.
+        _txJitterState = (_txJitterState ^ (static_cast<uint32_t>(addr) * 0x9E3779B1u)) | 1u;
+    }
 
     // ── Acknowledge decision inputs (task context) ─────────────────────────
     // The DL-ACK decision is made inside the ISR while the header streams in;
@@ -405,6 +410,8 @@ private:
     uint32_t _busyHoldoffUs{0};       ///< BUSY start bit → earliest repetition
     uint32_t _txEarlyEdgeUs{0};       ///< end of a TX bit cell: an edge here is the next bit's
     uint32_t _reactionLatencyUs{0};   ///< bus edge → own drive on the bus, beyond the schedule
+    uint32_t _txAccessJitterRangeUs{0};  ///< 0, or the spread of the access instant (accessFairness)
+    uint32_t _txJitterState{1};          ///< xorshift state for that spread (task context only)
     uint32_t _firstSampleDelayUs{0};  ///< start-bit re-read → D0 sample
     uint32_t _txIdleWaitUs{0};        ///< last start bit → own start bit, for the staged frame
 
@@ -785,6 +792,9 @@ private:
     /// Idle line before a system or urgent frame and before any repeated
     /// frame; normal and low frames wait 3 bit times more (03_02_02 §2.3).
     static constexpr uint32_t BUS_IDLE_FLOOR_BT = 50u;
+    /// Spread of the access instant with accessFairness: under the three bit
+    /// times of 03_02_02 §2.3.4, so the 50-bit class keeps its precedence.
+    static constexpr uint32_t TX_ACCESS_JITTER_BT = 2u;
     /// While transmitting, an edge in the last 1/4 of a bit cell belongs to
     /// the next cell (§3.4). A sender may be up to 7 µs ahead of this node
     /// and still send in parallel (08_02_02 §8.2.2); the rest is interrupt
