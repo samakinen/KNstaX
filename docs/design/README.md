@@ -20,6 +20,7 @@ the reference documents linked in the table.
 | [parameter-model.md](parameter-model.md) | ETS parameters as a `constexpr` layout read in place from one image | [ETS export guide](../reference/ets_export_guide.md), [product authoring guide](../reference/product_authoring_guide.md) |
 | [software-aes.md](software-aes.md) | The portable AES-128 backend and the choice between AES backends | `KNX_AES_BACKEND` in [Kconfig](../../Kconfig) |
 | [data-secure-small-target.md](data-secure-small-target.md) | Data Secure on `tp1-small`: fixed-capacity key tables, the feature selections, the FDSK left to the product | [README: Data Secure in a product](../../README.md#data-secure-in-a-product) |
+| [feature-completeness.md](feature-completeness.md) | The remaining conformance gaps, which were deferred and which need information or hardware, and the optimisations after the memory reductions; proposed | [Conformance status](../reference/knx_conformance_status.md) |
 | [data-secure-sequence-persistence.md](data-secure-sequence-persistence.md) | Sequence numbers that are never reused after a reset or power loss, at a bounded flash write rate | [Conformance status](../reference/knx_conformance_status.md), [troubleshooting](../reference/troubleshooting.md) |
 
 ## Writing a new one
