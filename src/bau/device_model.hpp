@@ -188,6 +188,8 @@ public:
     /// Ask the next pump to write the checkpoint at once (if anything is
     /// owed). Only sets a flag: safe from an interrupt or another task.
     void requestPowerFailSave() { _powerFailSaveRequested.store(true, std::memory_order_relaxed); }
+    /// A power failure save asked for and not yet done: work for loop().
+    bool powerFailSavePending() const { return _powerFailSaveRequested.load(std::memory_order_relaxed); }
 #endif
 
     /// Store the A_Key_Write key table now; a failure is logged.

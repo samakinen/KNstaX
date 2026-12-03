@@ -270,9 +270,10 @@ public:
     /**
      * @brief The bus power has failed: save the Data Secure replay state now
      *
-     * Call it when the board signals a power failure (STKNX KNX_OK going
-     * inactive, a TP-UART SAVE pin, a supply voltage detector), then wake the
-     * context that runs loop(). The next loop() writes the partner and Tool
+     * On a TP1 medium the BAU calls it itself when the link goes Down (STKNX
+     * KNX_OK, TP-UART SAVE, debounced) and wakes the owner. Call it for an
+     * earlier warning (a power-fail interrupt) or another signal (a supply
+     * voltage detector), then wake the context that runs loop(). The next loop() writes the partner and Tool
      * Access sequence numbers if they changed since the last checkpoint, before
      * anything else and without a full save. Without Data Secure it does
      * nothing. See docs/design/data-secure-sequence-persistence.md §3.3.
@@ -402,6 +403,9 @@ public:
     util::Result<void> setGroupObjectTransmitPolicy(GroupObjectIndex objectIndex,
                                                     const application::GroupObjectTransmitPolicy& policy);
 
+    /// Make room for one object's policy now (GroupObject::reserveTransmitPolicy).
+    util::Result<void> reserveGroupObjectTransmitPolicy(GroupObjectIndex objectIndex);
+
     /// Read back the transmit policy currently applied to one object.
     util::Result<application::GroupObjectTransmitPolicy>
     groupObjectTransmitPolicy(GroupObjectIndex objectIndex) const;
@@ -499,6 +503,11 @@ public:
 #endif  // KNX_FEATURE_COUPLER
 
 private:
+#if KNX_SECURE_ENABLED
+    /// The stack port's bus power lost listener: requestPowerFailSave() and wake the owner.
+    static void onBusPowerLost(void* context);
+#endif
+
     platform::Platform& _platform;
 
     // The system interface objects (six with KNX Secure, five without: the

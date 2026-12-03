@@ -133,6 +133,19 @@ public:
      */
     void setLinkStateCallback(LinkStateCallback callback, void* context);
 
+    /// What the stack does when bus power fails; see setBusPowerLostListener().
+    using BusPowerLostListener = void (*)(void* context);
+
+    /**
+     * @brief The stack's own hook on a debounced loss of bus power
+     *
+     * Called on every debounced transition into LinkState::Down, before the
+     * link state callback, from the same context. Separate from
+     * setLinkStateCallback() so that the stack (the BAU, which saves the Data
+     * Secure replay state) and the product can both follow the link.
+     */
+    void setBusPowerLostListener(BusPowerLostListener listener, void* context);
+
     /**
      * @brief Be told of a bus power failure from interrupt context, before the debounce
      *
@@ -199,6 +212,8 @@ private:
     bool _gateTxOnLinkDown{true};
     LinkStateCallback _linkStateCallback{nullptr};
     void* _linkStateCallbackContext{nullptr};
+    BusPowerLostListener _busPowerLostListener{nullptr};
+    void* _busPowerLostContext{nullptr};
     platform::LocalMutex _rxMutex;
     std::array<BufferedFrame, RX_QUEUE_CAPACITY> _rxFrames;
     size_t _rxHead;

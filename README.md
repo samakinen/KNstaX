@@ -224,7 +224,7 @@ stronger claim, kept in its own column on purpose.
 | TP1, bit-bang (ESP32) | Yes | **Yes** — download and group communication on a live bus |
 | TP1, TP-UART2 (bare-metal Cortex-M) | Yes | **Yes** — download and group communication on a live bus (GD32F103) |
 | TP1, NCN5120 / NCN5130 | No — the TP-UART backend is structured for the family; the differences are not coded | — |
-| Bus power-fail warning (TP-UART2 `SAVE`, bit-bang `KNX_OK`) | Yes, debounced; the product calls `requestPowerFailSave()` to save the Data Secure sequence state | **Partly** — the warning pin was read and timed on a GD32F103 (about 120 ms of supply after it); the save itself is host-tested |
+| Bus power-fail warning (TP-UART2 `SAVE`, bit-bang `KNX_OK`) | Yes, debounced; the stack saves the Data Secure sequence state on the loss, and an early-warning interrupt can call `requestPowerFailSave()` sooner | **Partly** — the warning pin was read and timed on a GD32F103 (about 120 ms of supply after it); the save itself is host-tested |
 | Flash persistence (`FlashLogPersistence`) | Yes | **Yes** — power cut at random moments on a GD32F103, every record whole |
 | KNX Data Secure | Yes — fixed-capacity key tables, persistent sequence numbers, FDSK/device-certificate helpers | **Yes** on both TP1 backends (ESP32-C6 bit-bang, GD32F103 TP-UART2) — secure commissioning, secured download, secured group communication |
 | KNXnet/IP routing (multicast), KNX IP medium | Yes | **Yes** — commissioned from ETS6 on an ESP32-C6 over Wi-Fi (unsecured backbone); also tested against `xknx` in CI |

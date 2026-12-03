@@ -68,6 +68,8 @@ public:
     void pumpReadOnInit();
     void pumpGroupObjectTransmissions(uint32_t nowMs);
     void refreshWorkAvailabilityState();
+    /// Call the owner's work callback, if it has one, whatever the hint says.
+    void wakeOwner();
 
     OwnerWorkHint ownerWorkHint() const;
     void setWorkAvailableCallback(BusAccessUnit::WorkAvailableCallback callback);
@@ -105,6 +107,7 @@ public:
     void setTelegramRateLimit(const application::TelegramRateLimitConfig& config) {
         _txRateLimiter.configure(config);
     }
+    util::Result<void> reserveGroupObjectTransmitPolicy(GroupObjectIndex objectIndex);
     util::Result<void> setGroupObjectTransmitPolicy(GroupObjectIndex objectIndex,
                                                     const application::GroupObjectTransmitPolicy& policy);
     util::Result<application::GroupObjectTransmitPolicy>

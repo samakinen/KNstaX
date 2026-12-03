@@ -368,8 +368,45 @@ void test_close_resets_the_tx_outcome_state() {
     TEST_ASSERT_EQUAL(kPending, pollState(sequence));
 }
 
+namespace {
+std::vector<char> g_linkOrder;
+
+void emitLinkState(LinkState state) {
+    Tp1RxEvent event;
+    event.type = Tp1RxEventType::LinkStateChanged;
+    event.linkStatus.state = state;
+    backend->emit(event);
+}
+}  // namespace
+
+// The stack's bus power listener fires on each transition into Down, before
+// the product's link state callback; the two do not replace each other.
+void test_bus_power_lost_listener_fires_on_each_transition_into_down() {
+    g_linkOrder.clear();
+    int losses = 0;
+    physicalLayer->setBusPowerLostListener([](void* context) {
+        ++*static_cast<int*>(context);
+        g_linkOrder.push_back('L');
+    }, &losses);
+    physicalLayer->setLinkStateCallback([](const LinkStatus&, void*) { g_linkOrder.push_back('C'); }, nullptr);
+
+    emitLinkState(LinkState::Up);
+    TEST_ASSERT_EQUAL_INT(0, losses);
+    emitLinkState(LinkState::Down);
+    TEST_ASSERT_EQUAL_INT(1, losses);
+    emitLinkState(LinkState::Down);  // repeated: no new loss
+    TEST_ASSERT_EQUAL_INT(1, losses);
+    emitLinkState(LinkState::Degraded);
+    emitLinkState(LinkState::Down);
+    TEST_ASSERT_EQUAL_INT(2, losses);
+
+    const std::vector<char> expected{'C', 'L', 'C', 'C', 'C', 'L', 'C'};
+    TEST_ASSERT_TRUE(g_linkOrder == expected);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_bus_power_lost_listener_fires_on_each_transition_into_down);
 
     RUN_TEST(test_own_address_and_ack_group_addresses_are_forwarded_to_backend);
     RUN_TEST(test_local_busy_follows_the_receive_queue_and_is_cleared_on_close);

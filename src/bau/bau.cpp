@@ -67,8 +67,25 @@ BusAccessUnit::BusAccessUnit(platform::Platform& platform,
     // The data link layers filter on the address table's own storage.
     if (_stackPort) {
         _stackPort->attachAddressTable(_addressTable);
+#if KNX_SECURE_ENABLED
+        // A debounced loss of bus power saves the Data Secure replay state,
+        // whatever the product does: one it forgets would lose the partners'
+        // sequence numbers in every power cut. A product with an earlier
+        // warning (a power-fail interrupt) may still call
+        // requestPowerFailSave() itself: a request only sets a flag, so a
+        // second one costs nothing.
+        _stackPort->setBusPowerLostListener(&BusAccessUnit::onBusPowerLost, this);
+#endif
     }
 }
+
+#if KNX_SECURE_ENABLED
+void BusAccessUnit::onBusPowerLost(void* context) {
+    auto* self = static_cast<BusAccessUnit*>(context);
+    self->requestPowerFailSave();
+    self->_groups->wakeOwner();  // the hold-up time is short: run loop() now
+}
+#endif
 
 BusAccessUnit::~BusAccessUnit() {
     close();
@@ -282,7 +299,13 @@ void BusAccessUnit::markParameterImageChanged() {
 }
 
 BusAccessUnit::OwnerWorkHint BusAccessUnit::ownerWorkHint() const {
-    return _groups->ownerWorkHint();
+    OwnerWorkHint hint = _groups->ownerWorkHint();
+#if KNX_SECURE_ENABLED
+    if (_model->powerFailSavePending()) {
+        ++hint.pendingLoopWorkItems;
+    }
+#endif
+    return hint;
 }
 
 void BusAccessUnit::setWorkAvailableCallback(WorkAvailableCallback callback) {
@@ -406,6 +429,10 @@ void BusAccessUnit::setTelegramRateLimit(const application::TelegramRateLimitCon
 util::Result<void> BusAccessUnit::setGroupObjectTransmitPolicy(GroupObjectIndex objectIndex,
                                                                const application::GroupObjectTransmitPolicy& policy) {
     return _groups->setGroupObjectTransmitPolicy(objectIndex, policy);
+}
+
+util::Result<void> BusAccessUnit::reserveGroupObjectTransmitPolicy(GroupObjectIndex objectIndex) {
+    return _groups->reserveGroupObjectTransmitPolicy(objectIndex);
 }
 
 util::Result<application::GroupObjectTransmitPolicy>

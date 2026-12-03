@@ -449,6 +449,14 @@ util::Result<void> GroupObject::setTransmitPolicy(const GroupObjectTransmitPolic
     return util::Result<void>::ok();
 }
 
+util::Result<void> GroupObject::reserveTransmitPolicy()
+{
+    if (_store->policySlot(*this) == kNoPolicy) {
+        return util::ErrorCode::ResourceUnavailable;
+    }
+    return util::Result<void>::ok();
+}
+
 GroupObjectTransmitPolicy GroupObject::transmitPolicy() const noexcept
 {
     const PolicyState* state = policyState();

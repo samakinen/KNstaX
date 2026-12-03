@@ -95,6 +95,7 @@ public:
     /// InvalidAddress for an invalid address, InvalidParameter for a slot that is no port.
     util::Result<void> bindGroupAddress(uint16_t slot, GroupAddress address);
     util::Result<void> setTransmitPolicy(uint16_t slot, const application::GroupObjectTransmitPolicy& policy);
+    util::Result<void> reserveTransmitPolicy(uint16_t slot);
     util::Result<application::GroupObjectTransmitPolicy> transmitPolicy(uint16_t slot) const;
     bool isPortLinked(uint16_t slot) const;
 

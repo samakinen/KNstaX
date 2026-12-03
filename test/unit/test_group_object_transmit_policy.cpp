@@ -9,6 +9,25 @@
 #include "unity.h"
 #include "knx/application/group_object.hpp"
 
+#include <cstddef>
+#include <cstdlib>
+#include <new>
+
+// Count every allocation in this test, to show that a reserved policy slot
+// makes setTransmitPolicy() allocation-free.
+namespace {
+std::size_t g_allocations = 0;
+}
+void* operator new(std::size_t size) {
+    ++g_allocations;
+    if (void* p = std::malloc(size != 0u ? size : 1u)) {
+        return p;
+    }
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
 using namespace knx;
 using namespace knx::application;
 
@@ -138,8 +157,40 @@ void test_change_plus_cyclic() {
     TEST_ASSERT_TRUE(go.dueForCyclic(1000));                               // but heartbeat is due
 }
 
+// A reserved slot keeps the inert default (every publish sent) and lets a
+// later policy be set without allocating: what a product that locks the heap
+// after start needs.
+void test_reserved_policy_stays_inert_and_setting_it_does_not_allocate() {
+    GroupObject go(makeConfig(dptids::Temperature, {}));
+    TEST_ASSERT_TRUE(go.reserveTransmitPolicy().isOk());
+    TEST_ASSERT_TRUE(go.reserveTransmitPolicy().isOk());  // again: same slot
+    TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 0));
+    TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 10));
+
+    GroupObjectTransmitPolicy policy{};
+    policy.cyclicIntervalMs = 1000u;
+    policy.minIntervalMs = 100u;
+    const std::size_t before = g_allocations;
+    TEST_ASSERT_TRUE(go.setTransmitPolicy(policy).isOk());
+    TEST_ASSERT_TRUE(go.setTransmitPolicy(GroupObjectTransmitPolicy{}).isOk());
+    TEST_ASSERT_TRUE(go.setTransmitPolicy(policy).isOk());
+    TEST_ASSERT_EQUAL_UINT32(before, g_allocations);
+    TEST_ASSERT_EQUAL_UINT32(1000u, go.transmitPolicy().cyclicIntervalMs);
+}
+
+// Reserving keeps a policy already in force.
+void test_reserve_keeps_the_policy_in_force() {
+    GroupObjectTransmitPolicy policy{};
+    policy.cyclicIntervalMs = 500u;
+    GroupObject go(makeConfig(dptids::Temperature, policy));
+    TEST_ASSERT_TRUE(go.reserveTransmitPolicy().isOk());
+    TEST_ASSERT_EQUAL_UINT32(500u, go.transmitPolicy().cyclicIntervalMs);
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_reserved_policy_stays_inert_and_setting_it_does_not_allocate);
+    RUN_TEST(test_reserve_keeps_the_policy_in_force);
     RUN_TEST(test_default_policy_always_sends);
     RUN_TEST(test_on_change_threshold);
     RUN_TEST(test_on_change_bool_any_change);

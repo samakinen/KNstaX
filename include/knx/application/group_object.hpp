@@ -414,6 +414,12 @@ public:
     util::Result<void> setTransmitPolicy(const GroupObjectTransmitPolicy& policy);
     GroupObjectTransmitPolicy transmitPolicy() const noexcept;
 
+    /// Make room for a policy now, keeping the one in force (the inert default
+    /// stays inert). The first non-inert policy allocates; reserving the objects
+    /// a product may ever give one lets it set them after knx::heap::lock().
+    /// Returns ResourceUnavailable when the table cannot hold another policy.
+    util::Result<void> reserveTransmitPolicy();
+
     /// Decide what to do with a publish of the current value at `nowMs`.
     /// @thread_safety Owner-context only.
     PublishDecision decidePublish(uint32_t nowMs) const;

@@ -80,5 +80,38 @@ constexpr DeviceCertificateText formatDeviceCertificate(std::span<const uint8_t,
     return text;
 }
 
+/// Whether a device's certificate is the one ETS needs now.
+enum class DeviceCertificateStatus : uint8_t {
+    /// The FDSK is the Tool Key in force: the certificate is what ETS needs to
+    /// add the device to a project.
+    Valid,
+    /// The device has no 6-octet serial number, so there is no certificate.
+    NoSerialNumber,
+    /// ETS has installed a Tool Key of its own. ETS refuses the certificate
+    /// ("secured with a key not known within this project") until a factory
+    /// reset puts the FDSK back in force; the project that commissioned the
+    /// device holds the key now.
+    ToolKeyReplaced,
+};
+
+/**
+ * @brief The certificate's status, from what the device holds.
+ *
+ * @p serialNumberValid: the device has its 6-octet serial number.
+ * @p anyToolKeyInForce: the device holds a Tool Key, the FDSK as the factory
+ * default included. @p fdskInForce: that key is the FDSK.
+ * CommissionedProductRuntime::deviceCertificateStatus() answers this for a
+ * running product.
+ */
+constexpr DeviceCertificateStatus deviceCertificateStatus(bool serialNumberValid,
+                                                          bool anyToolKeyInForce,
+                                                          bool fdskInForce)
+{
+    if (anyToolKeyInForce && !fdskInForce) {
+        return DeviceCertificateStatus::ToolKeyReplaced;
+    }
+    return serialNumberValid ? DeviceCertificateStatus::Valid : DeviceCertificateStatus::NoSerialNumber;
+}
+
 }  // namespace security
 }  // namespace knx

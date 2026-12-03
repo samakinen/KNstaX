@@ -185,6 +185,19 @@ public:
         }
     }
 
+    /// A TP1 medium reports a debounced loss of bus power; the others have
+    /// no bus power to lose, and ignore it.
+    void setBusPowerLostListener(void (*listener)(void*), void* context) {
+#if KNX_FEATURE_TP1
+        if (_macPhysical) {
+            _macPhysical->setBusPowerLostListener(listener, context);
+        }
+#else
+        (void)listener;
+        (void)context;
+#endif
+    }
+
     util::Result<void> sendDataLinkFrame(const datalink::LDataFrame& frame) {
         return _dataLink ? _dataLink->sendFrame(frame)
                          : util::Result<void>::err(util::ErrorCode::InvalidParameter);
@@ -903,6 +916,13 @@ void BusAccessStackPort::setInboundCallback(InboundCallback callback)
     _inboundCallback = std::move(callback);
     if (_inboundCallback && _application) {
         installInboundCallback();
+    }
+}
+
+void BusAccessStackPort::setBusPowerLostListener(void (*listener)(void*), void* context)
+{
+    if (_medium) {
+        _medium->setBusPowerLostListener(listener, context);
     }
 }
 

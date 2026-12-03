@@ -69,6 +69,17 @@ Result<void> ProductPortCore::setTransmitPolicy(uint16_t slot, const application
     return _bau->setGroupObjectTransmitPolicy(GroupObjectIndex(slot), policy);
 }
 
+Result<void> ProductPortCore::reserveTransmitPolicy(uint16_t slot)
+{
+    if (slot >= _portCount) {
+        return ErrorCode::InvalidParameter;
+    }
+    if (_bau == nullptr) {
+        return ErrorCode::OperationNotReady;
+    }
+    return _bau->reserveGroupObjectTransmitPolicy(GroupObjectIndex(slot));
+}
+
 Result<application::GroupObjectTransmitPolicy> ProductPortCore::transmitPolicy(uint16_t slot) const
 {
     if (slot >= _portCount) {

@@ -153,6 +153,16 @@ public:
         return _lastSentFrame;
     }
 
+    /// A debounced link transition, as a backend with a bus power signal reports it.
+    void emitLinkState(knx::physical::LinkState state) {
+        knx::physical::Tp1RxEvent event;
+        event.type = knx::physical::Tp1RxEventType::LinkStateChanged;
+        event.linkStatus.state = state;
+        if (_callback) {
+            _callback(event, _callbackContext);
+        }
+    }
+
 private:
     knx::physical::Tp1MediumConfig _config{};
     knx::physical::Tp1MediumState _state{knx::physical::Tp1MediumState::Uninitialized};
@@ -1680,6 +1690,54 @@ void test_bau_power_fail_request_saves_replay_state(void) {
     clearPersistenceStore();
 }
 
+// A debounced loss of bus power on a TP1 medium saves the replay state by
+// itself: the product need not call requestPowerFailSave(). The owner is woken
+// so that loop() runs within the hold-up time, and only on the transition.
+void test_bau_bus_power_loss_saves_replay_state_by_itself(void) {
+    clearPersistenceStore();
+    const IndividualAddress peer(1, 1, 7);
+    constexpr uint64_t kPeerSequence = 0x0000000023456ull;
+    uint32_t nowMs = 1000u;
+
+    {
+        knx::platform::LinuxPlatform platform;
+        auto backend = std::make_unique<RecordingTp1Backend>();
+        auto* backendPtr = backend.get();
+        knx::bau::BusAccessUnit bau(platform, knx::bau::createTp1StackPort(platform, std::move(backend)));
+        TEST_ASSERT_TRUE(bau.init(IndividualAddress(1, 1, 3)).isOk());
+        int wakes = 0;
+        bau.setWorkAvailableCallback([&wakes]() { ++wakes; });
+        bau.setTimeSource([&nowMs]() { return nowMs; });
+        downloadSecurityIaTable(bau, securityIaTableWith(peer));
+        bau.loop();
+
+        TEST_ASSERT_TRUE(bau.securityObject().setPeerSequence(peer, kPeerSequence).isOk());
+        nowMs += 1000u;
+        bau.loop();
+        TEST_ASSERT_TRUE(bau.securityObject().sequenceStateDirty());
+
+        backendPtr->emitLinkState(knx::physical::LinkState::Up);
+        TEST_ASSERT_FALSE(bau.ownerWorkHint().shouldCallLoop());
+        const int before = wakes;
+        backendPtr->emitLinkState(knx::physical::LinkState::Down);
+        TEST_ASSERT_EQUAL_INT(before + 1, wakes);
+        TEST_ASSERT_TRUE(bau.ownerWorkHint().shouldCallLoop());
+        backendPtr->emitLinkState(knx::physical::LinkState::Down);  // no new transition
+        TEST_ASSERT_EQUAL_INT(before + 1, wakes);
+
+        bau.loop();
+        TEST_ASSERT_FALSE(bau.securityObject().sequenceStateDirty());
+        TEST_ASSERT_FALSE(bau.ownerWorkHint().shouldCallLoop());
+        bau.close();  // the supply runs out: no flush
+    }
+
+    {
+        auto device = startPersistentTestDevice();
+        TEST_ASSERT_TRUE(device.bau->securityObject().getPeerSequence(peer) == kPeerSequence);
+        device.bau->close();
+    }
+    clearPersistenceStore();
+}
 
 // ETS opens a secure Download All by telling the device which KNXnet/IP service
 // families need encrypting — PID_SECURED_SERVICE_FAMILIES on the KNXnet/IP
@@ -2096,6 +2154,7 @@ int main(void) {
     RUN_TEST(test_bau_secure_sending_sequence_never_reused_after_power_cut);
     RUN_TEST(test_bau_replay_checkpoint_waits_for_its_interval);
     RUN_TEST(test_bau_power_fail_request_saves_replay_state);
+    RUN_TEST(test_bau_bus_power_loss_saves_replay_state_by_itself);
     RUN_TEST(test_bau_incoming_group_value_write_decodes_to_service_and_payload);
     RUN_TEST(test_bau_incoming_group_value_write_reaches_seventeen_objects_on_one_address);
     RUN_TEST(test_bau_send_for_unlinked_object_is_silent_no_op);

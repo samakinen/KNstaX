@@ -419,6 +419,11 @@ void Tp1MacPhysical::setLinkStateCallback(LinkStateCallback callback, void* cont
     _linkStateCallbackContext = context;
 }
 
+void Tp1MacPhysical::setBusPowerLostListener(BusPowerLostListener listener, void* context) {
+    _busPowerLostContext = context;
+    _busPowerLostListener = listener;
+}
+
 void Tp1MacPhysical::setTxGatedByLinkDown(bool enabled) {
     _gateTxOnLinkDown = enabled;
 }
@@ -511,7 +516,11 @@ void Tp1MacPhysical::handleTp1Event(const Tp1RxEvent& event) {
 }
 
 void Tp1MacPhysical::handleLinkStateEvent(const LinkStatus& status) {
-    _linkState.store(status.state, std::memory_order_relaxed);
+    const LinkState previous = _linkState.exchange(status.state, std::memory_order_relaxed);
+
+    if (status.state == LinkState::Down && previous != LinkState::Down && _busPowerLostListener) {
+        _busPowerLostListener(_busPowerLostContext);
+    }
 
     KNX_LOGD(TAG, "Medium link state: %s (transition %" PRIu32 ")",
              linkStateToString(status.state), status.transitionCount);

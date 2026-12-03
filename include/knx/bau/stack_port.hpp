@@ -163,6 +163,9 @@ public:
                                             std::span<uint8_t> storage,
                                             application::MemoryWriteGuard writeGuard = {});
     void setWorkAvailableCallback(WorkAvailableCallback callback);
+    /// Be told when the primary medium loses bus power (TP1 only; see
+    /// physical::Tp1MacPhysical::setBusPowerLostListener). The BAU's.
+    void setBusPowerLostListener(void (*listener)(void* context), void* context);
     util::Result<void> sendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data);
     util::Result<void> beginSendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data);
     util::Result<void> sendGroupValueRead(const GroupAddress& address);

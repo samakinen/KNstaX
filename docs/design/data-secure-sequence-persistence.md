@@ -96,6 +96,11 @@ numbers.
   quiet-window flush.
 - The caller wakes whatever runs `loop()`. KNstaX does not do it from the request, because the
   request may come from an interrupt.
+- On a TP1 medium the BAU makes the request itself on every debounced transition of the link
+  into Down (`Tp1MacPhysical::setBusPowerLostListener`), from the medium's event pump, and wakes
+  the owner through the work available callback; a pending save counts as loop work in
+  `ownerWorkHint()`. A product with an earlier warning (the power-fail interrupt) can still call
+  `requestPowerFailSave()` to gain the debounce time.
 - A marginal bus can make the signal flap. A save happens only when the state is dirty, so a flap
   costs a write only if secured telegrams arrived since the last one.
 - Where the signal comes from is the board's business: the bit-bang driver's link-down event
@@ -165,7 +170,6 @@ behaviour for every record and happens only with a firmware that changes the lay
 | S4 | `DeviceModel` and BAU: install the writer when persistence is on, configurable checkpoint interval, top-up with retry, `requestPowerFailSave()`; pass-through on `EndpointRuntime` and `CommissionedProduct` | covered by S5 |
 | S5 | Restart tests | secured sends, power cut without a flush, next number above every number sent; power-fail request saves the partner numbers without a flush; without it they are not saved before the interval |
 
-Products: Habinari calls `requestPowerFailSave()` when `KNX_OK` reports the bus down. The H8i8o
-builds `tp1-small` without Data Secure, so nothing changes there. Before it enables Secure, it needs
-the `SAVE` pin question answered (or a supply voltage detector), and a partner record that holds
-only the changed entry, so the checkpoint is not the whole table.
+Products: the stack saves when `KNX_OK` (Habinari) or `SAVE` (H8i8o) reports the bus down; the
+H8i8o also calls `requestPowerFailSave()` from its `SAVE` edge interrupt, 20 ms ahead of the
+debounce.

@@ -188,6 +188,13 @@ public:
         return _core.setTransmitPolicy(slotOfLogicalId(logicalId), policy);
     }
 
+    /// Make room for a port's transmit policy now; see
+    /// application::GroupObject::reserveTransmitPolicy(). After start().
+    util::Result<void> reserveTransmitPolicy(port_id_type logicalId)
+    {
+        return _core.reserveTransmitPolicy(slotOfLogicalId(logicalId));
+    }
+
     /// True when the project (ETS download or applyCommissionedGroupAddress)
     /// linked at least one group address to this port. Publishing on an
     /// unlinked port succeeds but puts nothing on the bus, so this is the way
@@ -359,6 +366,7 @@ public:
     /// Device object access for host-specific identity (e.g. serial number
     /// from a factory-programmed MAC).
     objects::DeviceObject& deviceObject() { return _bau->deviceObject(); }
+    const objects::DeviceObject& deviceObject() const { return _bau->deviceObject(); }
 
     /// See bau::BusAccessUnit::requestPowerFailSave(). Safe from any context.
     void requestPowerFailSave()

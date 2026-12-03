@@ -25,6 +25,9 @@
 #include "knx/objects/table_segments.hpp"
 #include "knx/product/endpoint.hpp"
 #include "knx/product/parameter_layout.hpp"
+#if KNX_SECURE_ENABLED
+#include "knx/security/device_certificate.hpp"
+#endif
 #include "knx/util/inplace_function.hpp"
 #include "knx/util/log.hpp"
 #if KNX_FEATURE_COUPLER
@@ -1542,6 +1545,8 @@ public:
     /**
      * The bus power has failed: the next loop() saves the Data Secure replay
      * state before anything else (bau::BusAccessUnit::requestPowerFailSave()).
+     * The stack does this by itself when a TP1 medium reports the loss; call
+     * it for an earlier warning, such as a power-fail interrupt.
      * Only sets a flag, so it is safe from an interrupt or another task; wake
      * the task that calls loop() afterwards.
      */
@@ -1600,6 +1605,37 @@ public:
         return _runtime.template isPortLinked<LogicalId>();
     }
 
+    /**
+     * @brief Visit every transmitting object the ETS project left unlinked.
+     *
+     * Publishing on such an object is a silent no-op, so a device that reports
+     * them lets an integrator tell "not used in this project" from "broken".
+     * Calls @p visit(logicalId, exportNumber, displayName) per object, in
+     * object order, and returns how many there were. Call it when the device
+     * becomes Operational: before that the association table is not the
+     * project's.
+     *
+     * Builds compiledEndpoint() for the duration of the call, on the stack:
+     * as large as the port table's descriptors.
+     */
+    template <typename Visitor>
+    unsigned forEachUnlinkedTransmitObject(Visitor&& visit) const
+    {
+        const auto compiled = compiledEndpoint();
+        const auto& runtimeObjects = compiled.runtime.communicationObjects;
+        const auto& exportObjects = compiled.exportDescriptor.communicationObjects;
+        unsigned unlinked = 0;
+        for (size_t slot = 0; slot < runtimeObjects.size(); ++slot) {
+            const auto& descriptor = runtimeObjects[slot];
+            if (!descriptor.transmit || isPortLinked(descriptor.logicalId)) {
+                continue;
+            }
+            ++unlinked;
+            visit(descriptor.logicalId, exportObjects[slot].exportNumber, exportObjects[slot].displayName);
+        }
+        return unlinked;
+    }
+
     // ── Outbound transmit shaping (see knx/application/group_object.hpp) ──────
     // Provide a monotonic millisecond clock; required for cyclic sends, per-
     // object min-interval floors, and the telegram rate limiter to take effect.
@@ -1627,6 +1663,16 @@ public:
                            const application::GroupObjectTransmitPolicy& policy) -> util::Result<void>
     {
         return _runtime.setTransmitPolicy(logicalId, policy);
+    }
+
+    /// Make room for a port's transmit policy, keeping the one in force. The
+    /// first policy that is not the inert default allocates, so a product that
+    /// locks the heap (knx::heap::lock()) reserves, after start and before the
+    /// lock, every port it may later give a policy: then setTransmitPolicy()
+    /// never allocates. ResourceUnavailable when the policy table is full.
+    auto reserveTransmitPolicy(port_id_type logicalId) -> util::Result<void>
+    {
+        return _runtime.reserveTransmitPolicy(logicalId);
     }
 
     template <auto LogicalId>
@@ -1854,6 +1900,17 @@ public:
     bool toolKeyInForceIs(const std::array<uint8_t, 16>& key) const
     {
         return _runtime.toolKeyMatches(key);
+    }
+
+    /// Whether the device certificate built from @p fdsk (and the device's
+    /// serial number) is the one ETS needs now: the FDSK is the Tool Key in
+    /// force and the device has a serial number. Print the certificate when it
+    /// is Valid; once ETS has installed its own key, ETS refuses it until a
+    /// factory reset.
+    security::DeviceCertificateStatus deviceCertificateStatus(const std::array<uint8_t, 16>& fdsk) const
+    {
+        return security::deviceCertificateStatus(_runtime.deviceObject().getSerialNumber().size() == 6u,
+                                                 hasEtsToolKey(), toolKeyInForceIs(fdsk));
     }
 #endif  // KNX_SECURE_ENABLED
 

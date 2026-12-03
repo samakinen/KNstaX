@@ -126,6 +126,13 @@ void GroupRuntime::setWorkAvailableCallback(BusAccessUnit::WorkAvailableCallback
     refreshWorkAvailabilityState();
 }
 
+void GroupRuntime::wakeOwner()
+{
+    if (_workAvailableCallback) {
+        _workAvailableCallback();
+    }
+}
+
 void GroupRuntime::refreshWorkAvailabilityState()
 {
     _hadImmediateWork = ownerWorkHint().hasImmediateWork();
@@ -401,6 +408,15 @@ util::Result<void> GroupRuntime::setGroupObjectTransmitPolicy(
         return util::ErrorCode::InvalidParameter;
     }
     return object->setTransmitPolicy(policy);
+}
+
+util::Result<void> GroupRuntime::reserveGroupObjectTransmitPolicy(GroupObjectIndex objectIndex)
+{
+    auto* object = _groupObjectTable.getGroupObject(objectIndex);
+    if (object == nullptr) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return object->reserveTransmitPolicy();
 }
 
 util::Result<application::GroupObjectTransmitPolicy>

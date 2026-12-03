@@ -13,6 +13,7 @@
 #include "knx/product/commissioned_product.hpp"
 #include "knx/product/commissioned_product_export.hpp"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <vector>
@@ -594,6 +595,7 @@ void test_product_fdsk_fresh_device_has_the_fdsk_and_mode_off(void)
         auto runtime = startFdskProduct(platform);
         TEST_ASSERT_TRUE(runtime->toolKeyInForceIs(kFdsk));
         TEST_ASSERT_FALSE(runtime->isSecurityEnabled());
+        TEST_ASSERT_TRUE(runtime->deviceCertificateStatus(kFdsk) == security::DeviceCertificateStatus::Valid);
     }
     eraseFdskStore();
 }
@@ -626,6 +628,8 @@ void test_product_fdsk_yields_to_the_ets_download_across_restarts(void)
         TEST_ASSERT_TRUE(runtime->toolKeyInForceIs(kDownloadedToolKey));
         TEST_ASSERT_FALSE(runtime->toolKeyInForceIs(kFdsk));
         TEST_ASSERT_TRUE(runtime->isSecurityEnabled());
+        TEST_ASSERT_TRUE(runtime->deviceCertificateStatus(kFdsk) ==
+                         security::DeviceCertificateStatus::ToolKeyReplaced);
     }
     eraseFdskStore();
 }
@@ -657,6 +661,59 @@ void test_product_fdsk_returns_after_a_factory_reset(void)
         TEST_ASSERT_FALSE(runtime->isSecurityEnabled());
     }
     eraseFdskStore();
+}
+
+// The transmitting objects a project left unlinked are reported until the
+// project links them; a reserved transmit policy stays the inert default.
+void test_product_reports_unlinked_objects_and_reserves_policies(void)
+{
+    const std::string ns = "unlinked_surface";
+    std::error_code ec;
+    (void)std::filesystem::remove_all(objects::persistenceNamespaceDir(ns), ec);
+    {
+        platform::LinuxPlatform platform;
+        auto result = startCommissionedProduct(
+            platform,
+            kCommissionedSurfaceProduct,
+            makeCommissionedBindings(kCommissionedSurfaceProduct),
+            CommissionedProductOptions{
+                .persistence = {.storageNamespace = ns},
+                .mediumBackend = makeNullBackend(),
+            });
+        TEST_ASSERT_TRUE(result.isOk());
+        auto runtime = std::move(result.value());
+
+        std::vector<uint16_t> unlinked;
+        std::vector<std::string> names;
+        const auto collect = [&](auto logicalId, uint16_t, std::string_view name) {
+            unlinked.push_back(static_cast<uint16_t>(logicalId));
+            names.emplace_back(name);
+        };
+        unsigned count = runtime->forEachUnlinkedTransmitObject(collect);
+        TEST_ASSERT_EQUAL_UINT32(unlinked.size(), count);
+        const auto relayState = static_cast<uint16_t>(CommissionedSurfacePort::RelayState);
+        const auto at = std::find(unlinked.begin(), unlinked.end(), relayState);
+        TEST_ASSERT_TRUE(at != unlinked.end());
+        TEST_ASSERT_FALSE(names[static_cast<size_t>(at - unlinked.begin())].empty());
+
+        TEST_ASSERT_TRUE(runtime->applyCommissionedGroupAddress(CommissionedSurfacePort::RelayState,
+                                                               GroupAddress(2, 1, 10)).isOk());
+        unlinked.clear();
+        names.clear();
+        count = runtime->forEachUnlinkedTransmitObject(collect);
+        TEST_ASSERT_EQUAL_UINT32(unlinked.size(), count);
+        TEST_ASSERT_TRUE(std::find(unlinked.begin(), unlinked.end(), relayState) == unlinked.end());
+
+        TEST_ASSERT_TRUE(runtime->reserveTransmitPolicy(CommissionedSurfacePort::RelayState).isOk());
+        TEST_ASSERT_EQUAL_UINT32(0u,
+            runtime->transmitPolicy<CommissionedSurfacePort::RelayState>().value().cyclicIntervalMs);
+        application::GroupObjectTransmitPolicy policy{};
+        policy.cyclicIntervalMs = 60000u;
+        TEST_ASSERT_TRUE(runtime->setTransmitPolicy(CommissionedSurfacePort::RelayState, policy).isOk());
+        TEST_ASSERT_EQUAL_UINT32(60000u,
+            runtime->transmitPolicy<CommissionedSurfacePort::RelayState>().value().cyclicIntervalMs);
+    }
+    (void)std::filesystem::remove_all(objects::persistenceNamespaceDir(ns), ec);
 }
 
 // The factory reset a product offers on the device (a long press of the
@@ -888,6 +945,7 @@ int main(void)
     RUN_TEST(test_product_fdsk_fresh_device_has_the_fdsk_and_mode_off);
     RUN_TEST(test_product_fdsk_yields_to_the_ets_download_across_restarts);
     RUN_TEST(test_product_fdsk_returns_after_a_factory_reset);
+    RUN_TEST(test_product_reports_unlinked_objects_and_reserves_policies);
     RUN_TEST(test_product_factory_reset_on_the_device);
     RUN_TEST(test_product_commissioned_security_helpers_refuse_before_start);
     RUN_TEST(test_product_commissioned_support_tier_values);

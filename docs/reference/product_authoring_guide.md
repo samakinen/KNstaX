@@ -261,10 +261,19 @@ The last argument to `startCommissionedProduct` accepts any of:
 **5. Drive the runtime and publish state.**
 
 ```cpp
+knx::product::SendingGate gate(platform.millis(), startDelayMs);  // below
 for (;;) {
     app->loop();
 
-    if (relayDirty && app->lifecycleState() == DeviceLifecycleState::Operational) {
+    const auto step = gate.update(platform.millis(),
+                                  app->lifecycleState() == DeviceLifecycleState::Operational);
+    if (step.becameOperational) {
+        app->forEachUnlinkedTransmitObject([](auto, uint16_t number, std::string_view name) {
+            log("object %u %.*s has no group address", number, int(name.size()), name.data());
+        });
+    }
+    if (step.firstSinceStart) relayDirty = true;  // the one-off sends after a start
+    if (relayDirty && gate.sending()) {
         relayDirty = false;
         (void)app->publish<SwitchPort::RelayState>(relayOn);
     }
@@ -273,6 +282,24 @@ for (;;) {
     platform.delay(5);
 }
 ```
+
+**When the device sends.** `knx::product::SendingGate`
+(`knx/product/sending_gate.hpp`) holds the device's own telegrams until it is
+Operational and a delay after the start is over: an ETS parameter ("delay
+after bus voltage recovery"), a random one, or both, so a bus-wide power-up
+does not make every device send at once. It reports when the device becomes
+Operational (when the association table is the project's, and the time to
+report the objects the project left unlinked with
+`forEachUnlinkedTransmitObject()`), when sending starts or resumes after
+programming mode, and the first start of sending since the start, for the
+one-off sends.
+
+**Bus power failure.** On a TP1 medium with a bus power signal (TP-UART2
+`SAVE`, STKNX `KNX_OK`), the stack saves the Data Secure replay state by
+itself when the loss is debounced, and wakes the owner through the work
+available callback. A product with an earlier warning, such as the power-fail
+interrupt (`setPowerFailIsrHandler()`), may call `requestPowerFailSave()`
+from it as well, to gain the debounce time.
 
 **The programming button and LED.** Every product uses
 `knx::product::ProgrammingControls` (`knx/product/programming_controls.hpp`),
@@ -486,6 +513,10 @@ included: the lock covers every allocation in the image, not only the stack's.
   gate (`test/baremetal/size_gate`) does this.
 - In a `free` profile (the default on hosts and ESP-IDF) `lock()` only records
   the state; calling it is harmless.
+- A port's first transmit policy that is not the inert default allocates its
+  slot. Call `reserveTransmitPolicy()` for every port the product may give a
+  policy (cyclic sending, send on change, a minimum interval) before `lock()`;
+  `setTransmitPolicy()` on those ports then never allocates.
 - Capacities that are promises for the whole run are reserved when the stack
   starts: the transport connection entries (one on an end device), the group
   objects and their value pool, the persistence save buffer. A host-side table
