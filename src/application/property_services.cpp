@@ -68,6 +68,22 @@ util::Result<void> PropertyServices::handleValueRead(
         return util::Result<void>::err(util::ErrorCode::AccessDenied);
     }
 
+    // The read level is the one the property's description advertises
+    // (03/03/07 §3.5.7: refused when the partner's level is numerically
+    // higher). A device without keys gives every partner level 0.
+    if (_accessLevel && _descriptionProvider) {
+        const auto descriptor = _descriptionProvider(source, request.objectIndex,
+                                                     request.propertyId, PropertyIndex(0));
+        if (descriptor.has_value() && _accessLevel(source) > descriptor->readLevel) {
+            KNX_LOGW(TAG, "Property read refused: src=0x%04X obj=%d prop=%d needs level %u",
+                     source.raw, request.objectIndex.value(),
+                     static_cast<uint8_t>(request.propertyId),
+                     static_cast<unsigned>(descriptor->readLevel));
+            sendNegativeResponse();
+            return util::Result<void>::err(util::ErrorCode::AccessDenied);
+        }
+    }
+
     // 03/03/07 §3.4.4.1: a read with start_index = 0 asks for the current
     // number of elements and "shall respond […] with start_index = 0 and
     // nr_of_elem = 1", however many elements the client happened to request.

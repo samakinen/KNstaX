@@ -7,6 +7,7 @@
  */
 
 #include "knx/objects/interface_object_manager.hpp"
+#include "knx/objects/property_access_levels.hpp"
 #include "knx/objects/generic_interface_object.hpp"
 #include "knx/objects/property_kernel.hpp"
 #include "knx/util/hex.hpp"
@@ -1099,6 +1100,9 @@ util::Result<void> InterfaceObjectManager::describeProperty(
     if (res.isError()) {
         return util::ErrorCode::NotFound;
     }
+    const auto levels = propertyAccessLevels(objectType, description.id, canWrite(description.capability));
+    description.readLevel = levels.read;
+    description.writeLevel = levels.write;
     return util::Result<void>::ok();
 }
 

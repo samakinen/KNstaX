@@ -664,8 +664,8 @@ void test_e2e_property_description_read_prog_mode_descriptor(void) {
     // maxElements=1
     TEST_ASSERT_EQUAL_UINT8(0x00, payload[4]);
     TEST_ASSERT_EQUAL_UINT8(0x01, payload[5]);
-    // readLevel/writeLevel are 0 in BAU registration
-    TEST_ASSERT_EQUAL_UINT8(0x00, payload[6]);
+    // Read/write access levels from Volume 6 Annex A (property_access_levels.hpp).
+    TEST_ASSERT_EQUAL_UINT8(0x32, payload[6]);  // PID_PROGMODE: read 3, write 2 (Data Security profile)
 }
 
 // 10) Property services: PropertyDescriptionRead => RO descriptor for ManufacturerId
@@ -723,7 +723,7 @@ void test_e2e_property_description_read_manufacturer_id_descriptor(void) {
     // maxElements=1
     TEST_ASSERT_EQUAL_UINT8(0x00, payload[4]);
     TEST_ASSERT_EQUAL_UINT8(0x01, payload[5]);
-    TEST_ASSERT_EQUAL_UINT8(0x00, payload[6]);
+    TEST_ASSERT_EQUAL_UINT8(0x30, payload[6]);  // read-only: read 3, write 0
 }
 
 // 11) Property services: PropertyDescriptionRead => non-device object descriptor (Group Object Table PID_TABLE)
@@ -783,7 +783,7 @@ void test_e2e_property_description_read_group_object_table_table_data_descriptor
     // max_nr_of_elem = 256, the table's fixed capacity (12-bit field).
     TEST_ASSERT_EQUAL_UINT8(0x01, payload[4]);
     TEST_ASSERT_EQUAL_UINT8(0x00, payload[5]);
-    TEST_ASSERT_EQUAL_UINT8(0x00, payload[6]);
+    TEST_ASSERT_EQUAL_UINT8(0x33, payload[6]);  // PID_TABLE: read 3, write 3
 }
 
 // 12) Property services: PropertyDescriptionRead by property index (Device Object)
@@ -838,7 +838,7 @@ void test_e2e_property_description_read_by_index_device_object(void) {
     TEST_ASSERT_EQUAL_UINT8(0x16, payload[3]);
     TEST_ASSERT_EQUAL_UINT8(0x00, payload[4]);
     TEST_ASSERT_EQUAL_UINT8(0x01, payload[5]);
-    TEST_ASSERT_EQUAL_UINT8(0x00, payload[6]);
+    TEST_ASSERT_EQUAL_UINT8(0x30, payload[6]);  // PID_OBJECT_TYPE, read-only: read 3, write 0
 }
 
 // Send one unconnected management request to the device and return the

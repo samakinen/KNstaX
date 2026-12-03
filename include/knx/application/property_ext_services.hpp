@@ -135,7 +135,7 @@ public:
         _accessCheck = std::move(check);
     }
 
-    /// See AccessLevelQuery; enforced on A_PropertyExtValue_Write* only.
+    /// See AccessLevelQuery; enforced on A_PropertyExtValue_Read and _Write*.
     void setAccessLevelQuery(AccessLevelQuery query) {
         _accessLevel = std::move(query);
     }

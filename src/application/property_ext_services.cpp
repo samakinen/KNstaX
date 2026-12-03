@@ -112,6 +112,16 @@ util::Result<void> PropertyExtServices::handleValueRead(const IndividualAddress&
         return util::Result<void>::err(util::ErrorCode::WriteOnly);
     }
 
+    // 03/03/07 §3.5.7: refused when the current access level is below the
+    // description's read level.
+    if (_accessLevel && _accessLevel(source) > description->readLevel) {
+        KNX_LOGW(TAG, "Ext property read refused: src=0x%04X ot=%u pid=%u needs level %u",
+                 source.raw, request.header.objectType, request.header.propertyId,
+                 static_cast<unsigned>(description->readLevel));
+        sendValueFailure(source, kService, request, KnxReturnCode::AccessDenied);
+        return util::Result<void>::err(util::ErrorCode::AccessDenied);
+    }
+
     // §3.4.5.1: start_index 0 asks for the *current* element count, answered
     // as a 2-octet value with nr_of_elem forced to 1 however many were
     // requested. Otherwise nr_of_elem 0 reads nothing and is not a request.

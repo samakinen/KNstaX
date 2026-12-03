@@ -20,6 +20,7 @@
 #include "knx/application/group_object.hpp"
 #include "knx/objects/interface_object_manager.hpp"
 #include "knx/objects/application_program_object.hpp"
+#include "knx/objects/property_access_levels.hpp"
 #include <unity.h>
 
 #include <array>
@@ -354,6 +355,46 @@ void test_PropertyExt_InstanceZeroAndMissingInstancesAreAddressVoid(void) {
 // ---------------------------------------------------------------------------
 // A_PropertyExtValue_Read
 // ---------------------------------------------------------------------------
+
+// Access levels (Volume 6 Annex A, Data Security profile): PID_PROGMODE is
+// read 3, write 2. A partner at the runtime level 3 may read it but not write
+// it; one authorised for level 2 (ETS configuration) may do both.
+void test_PropertyExt_AccessLevelsOfProgModeAreEnforced(void) {
+    Fixture f;
+    uint8_t partnerLevel = 3;
+    f.services.setAccessLevelQuery([&](const knx::IndividualAddress&) { return partnerLevel; });
+
+    auto read = makeValueRequest(kDeviceObjectType, 1, kProgMode, 1, 1);
+    TEST_ASSERT_TRUE(f.services.handleValueRead(source(), read).isOk());
+
+    auto write = makeValueRequest(kDeviceObjectType, 1, kProgMode, 1, 1);
+    (void)write.data.push_back(0x01);
+    TEST_ASSERT_FALSE(f.services.handleValueWrite(source(), write, true).isOk());
+    TEST_ASSERT_TRUE(f.valueResponseSeen);
+    TEST_ASSERT_EQUAL(0xFC, static_cast<int>(f.valueResponse.returnCode));  // E_ACCESS_DENIED
+
+    partnerLevel = 2;
+    f.valueResponseSeen = false;
+    TEST_ASSERT_TRUE(f.services.handleValueWrite(source(), write, true).isOk());
+    TEST_ASSERT_EQUAL(0x00, static_cast<int>(f.valueResponse.returnCode));
+}
+
+// The description carries the levels the services enforce.
+void test_PropertyExt_DescriptionReportsAccessLevels(void) {
+    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(), kProgMode, true).read == 3);
+    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(), kProgMode, true).write == 2);
+    // Not listed: the runtime level. Not writeable: write level 0.
+    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::addressTable(),
+                                                     static_cast<PropertyID>(23), true).write == 3);
+    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(),
+                                                     static_cast<PropertyID>(1), false).write == 0);
+    Fixture f;
+    knx::objects::PropertyDescription description;
+    TEST_ASSERT_TRUE(f.manager.describeProperty(InterfaceObjectType::device(), InterfaceObjectInstance(1),
+                                                kProgMode, 0, description).isOk());
+    TEST_ASSERT_EQUAL_UINT8(3, description.readLevel);
+    TEST_ASSERT_EQUAL_UINT8(2, description.writeLevel);
+}
 
 void test_PropertyExtValue_ReadReturnsLiveData(void) {
     Fixture f;
@@ -768,6 +809,8 @@ int main(void) {
     RUN_TEST(test_PropertyExt_ReturnCodesMatchSpecTable);
     RUN_TEST(test_PropertyExt_InstanceZeroAndMissingInstancesAreAddressVoid);
 
+    RUN_TEST(test_PropertyExt_AccessLevelsOfProgModeAreEnforced);
+    RUN_TEST(test_PropertyExt_DescriptionReportsAccessLevels);
     RUN_TEST(test_PropertyExtValue_ReadReturnsLiveData);
     RUN_TEST(test_PropertyExtValue_StartIndexZeroReturnsElementCount);
     RUN_TEST(test_PropertyExtValue_UnknownObjectAnswersAddressVoid);

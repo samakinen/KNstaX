@@ -139,6 +139,21 @@ PID_OBJECT_TYPE is always index 0 and the order does not depend on how a
 handler table is written. A description read by PID reports the property's own
 index, as §3.4.3.1 requires of new implementations.
 
+### Property access levels
+
+Every property description reports a read and a write level, and the classic
+and extended property services refuse a read or write when the partner's
+current access level (A_Authorize, §3.5.7; 0 is the most privileged) is
+numerically higher. The levels come from Volume 6 Annex A (the 07B0h column,
+57B0h for the KNXnet/IP Parameter Object, the coupler column for the Router
+Object), overridden by the Data Security profile, and are kept in one table,
+`objects/property_access_levels.hpp`. Annex A gives nearly every property
+3/3; the exceptions are, for example, PID_PROGMODE 3/2, the Router Object's
+configuration properties 3/2 and the Security Interface Object's 2/2. A
+property the standard does not list gets 3/3, and one that cannot be written
+reports write level 0. A device that has no keys gives every partner level 0,
+so the levels only bite once a key has been written.
+
 ## Interface objects (03/05/01)
 
 ### Live objects with real behaviour
@@ -248,7 +263,7 @@ Behaviour required of Type 1 and covered by tests in `test_device_object.cpp`:
 | KNXnet/IP routing (multicast) | Implemented as a KNX IP medium (03/02/06), not only as a transport: Core discovery and self-description are answered, the system-broadcast domain is carried on ROUTING_SYSTEM_BROADCAST, the egress budget and ROUTING_BUSY back-off are enforced, and the Device Descriptor reports the KNX IP mask version. Wire formats are covered octet by octet by host tests against the specification's own layouts, and group communication is tested on the wire against `xknx`. **Run against ETS6 on hardware** (Habinari, ESP32-C6 on Wi-Fi) on an unsecured backbone; a secured backbone needs Device Management (below). |
 | KNXnet/IP Core (server side) | SEARCH_REQUEST, SEARCH_REQUEST_EXTENDED and DESCRIPTION_REQUEST are answered, with the full Search Request Parameter set including the unknown-SRP rule. Mandatory for Device Class C (03/08/01 Table 2). Shares the routing socket, so it is present exactly when routing is. |
 | KNXnet/IP Device Management (server side) | **Not implemented.** Mandatory for Device Class C. On an unsecured backbone a KNX IP end device does not need it: ETS commissions it over the KNX network. On a secured backbone every point-to-point frame is wrapped in a `SECURE_WRAPPER`, so a device that has no backbone key cannot be reached over the KNX network at all — and `PID_BACKBONE_KEY`, the write that would give it one, is itself such a frame. A unicast management connection is the only way in, which makes this the gap that stops the device being added to a secure installation without de-securing it first. Observed with ETS6 on hardware. |
-| KNXnet/IP Tunnelling (server side) | **Not implemented**, and optional for Device Class C. The device is an end device on the medium, not a gateway; ETS cannot use it as an interface. |
+| KNXnet/IP Tunnelling (server side) | Implemented over UDP (`TunnelingServerEndpoint`, 03/08/04) together with the TP1 interface bridge (`Tp1IpInterfaceBridge`, the interface's cEMI server: L_Data.req/.con/.ind, tunnel individual addresses acknowledged on TP1). Exercised against `xknx` in CI. Not over TCP and not with a secure session. Optional for Device Class C. |
 | RF | Not implemented, and not planned — no RF hardware is available to develop or validate against. |
 | Powerline | Not implemented, and not planned, for the same reason. |
 
@@ -274,19 +289,14 @@ device:
    `MaxSecurity*Entries` table sizes, `SupportsExtendedMemoryServices` /
    `SupportsExtendedPropertyServices`) and the extended memory and property
    services that carry the key tables.
-3. **`A_PropertyExtValue_InfoReport` is not emitted.** Listed `M` in Profiles
-   §9.1.2.3.2. It is device-initiated, so nothing rejects a device that never
-   sends one, but a strict profile review would flag it.
-4. **Property access levels are not populated from the profile tables.**
-   `InterfaceObjectManager::describeProperty` reports 0 / 0 for every
-   property. Profiles §9.1.2.6.2
-   specifies real values — PID_PROGMODE is 3/2, for example. The property write
-   services compare the partner's current level with the described write level
-   in wire numbering (0 = maximum access; refused when the partner's level is
-   numerically higher), so populating the levels means carrying wire-order
-   numbers through the property handlers and `describeProperty`; the
-   authorisation service already works in wire numbering.
-5. **Coupler profile is implemented, untested, and not complete.** None of the
+3. **`A_PropertyExtValue_InfoReport` is never sent.** Listed `M` in Profiles
+   §9.1.2.3.2, whose test column reads "To be completed". 03/03/07 defines it
+   as an unconfirmed point-to-point report of a property value and says the
+   receiver "shall not respond" and ignores a property it does not consume; it
+   names no sender, trigger, destination or property. A received one is not
+   answered. There is nothing a server could be tested against until the
+   profile says what should report.
+4. **Coupler profile is implemented, untested, and not complete.** None of the
    routing actions below has been exercised against real hardware or a real
    two-line installation; what follows describes implemented code and host
    tests. The routing algorithm of
@@ -317,6 +327,6 @@ device:
      `configureRouterRole()`. The filter table does not need this — it applies
      live through `PID_ROUTETABLE_CONTROL`, and its memory window accepts
      `A_Memory_Write` only while its load state is Loading (§5.3.1.5).
-6. **HIL coverage is thin.** Hardware validation is manual, on two products; there is no automated hardware-in-the-loop test. Virtual TP1
+5. **HIL coverage is thin.** Hardware validation is manual, on two products; there is no automated hardware-in-the-loop test. Virtual TP1
    simulation does not substitute for electrical/timing compliance testing on
    real transceivers.
