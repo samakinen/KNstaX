@@ -19,6 +19,7 @@
 #include "knx/application/property_services.hpp"
 #include "knx/application/group_object.hpp"
 #include "knx/objects/interface_object_manager.hpp"
+#include "knx/objects/application_program_object.hpp"
 #include <unity.h>
 
 #include <array>
@@ -45,7 +46,8 @@ constexpr auto kProgMode = PropertyID::ProgMode;               // Device, RW, PD
 constexpr auto kManufacturerId = PropertyID::ManufacturerId;   // Device, RO
 constexpr auto kGotTable = PropertyID::Table;                  // Group Object Table PID_TABLE
 constexpr auto kSecurityIaTable = static_cast<PropertyID>(54); // PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE
-constexpr auto kParameterStart = static_cast<PropertyID>(18);  // Application Program, RW, PDT_UNSIGNED_INT
+constexpr auto kParameterStart =
+    static_cast<PropertyID>(knx::objects::AppProgramProperty::ParameterStart);  // RW, PDT_UNSIGNED_INT
 
 /// The core objects at the indices the BAU gives them (bau.cpp).
 /// The Security Interface Object only with KNX Secure.

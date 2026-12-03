@@ -28,6 +28,23 @@ constexpr uint16_t makePersistenceKeyId(knx::InterfaceObjectType objectType, knx
                                  static_cast<uint16_t>(static_cast<uint8_t>(propertyId)));
 }
 
+/// The Application Program object's manufacturer specific properties were
+/// saved under PIDs 14-25 before they moved to 201-212 (see
+/// AppProgramProperty). State saved then is read once under the old key, and
+/// the old keys are erased at the next save.
+std::optional<knx::application::PropertyID> legacyPersistencePid(knx::InterfaceObjectType objectType,
+                                                                 knx::application::PropertyID propertyId)
+{
+    using knx::objects::AppProgramProperty;
+    const auto pid = static_cast<uint8_t>(propertyId);
+    if (objectType != knx::InterfaceObjectType::applicationProgram()
+            || pid < static_cast<uint8_t>(AppProgramProperty::ApplicationId)
+            || pid > static_cast<uint8_t>(AppProgramProperty::ApplicationManufacturer)) {
+        return std::nullopt;
+    }
+    return static_cast<knx::application::PropertyID>(pid - knx::objects::kAppProgramLegacyPidOffset);
+}
+
 /// The key a persisted property has in @p bank (see kPersistenceBankMarkerKeyId).
 constexpr uint16_t bankedKeyId(uint16_t keyId, uint8_t bank)
 {
@@ -403,9 +420,19 @@ size_t InterfaceObjectManager::loadPersistedProperties(std::optional<InterfaceOb
         if (only.has_value() && objectType != *only) {
             return;
         }
-        const uint16_t keyId = bankedKeyId(makePersistenceKeyId(objectType, propertyId), _activeBank);
+        uint16_t keyId = bankedKeyId(makePersistenceKeyId(objectType, propertyId), _activeBank);
         std::vector<uint8_t> data;
-        const auto res = _persistence->loadById(keyId, data);
+        auto res = _persistence->loadById(keyId, data);
+        if (res.error() == util::ErrorCode::NotFound) {
+            if (const auto legacy = legacyPersistencePid(objectType, propertyId)) {
+                const uint16_t legacyKeyId = bankedKeyId(makePersistenceKeyId(objectType, *legacy), _activeBank);
+                res = _persistence->loadById(legacyKeyId, data);
+                if (res.isOk()) {
+                    keyId = legacyKeyId;
+                    _legacyPersistenceKeys = true;
+                }
+            }
+        }
         if (res.error() == util::ErrorCode::NotFound) {
             return;
         }
@@ -501,6 +528,17 @@ void InterfaceObjectManager::erasePersistenceBank(uint8_t bank) {
         if (erased.isError() && erased.error() != util::ErrorCode::NotFound) {
             ++failed;
         }
+    }
+    if (_legacyPersistenceKeys) {
+        forEachPersistedProperty([&](InterfaceObjectType objectType, application::PropertyID propertyId) {
+            if (const auto legacy = legacyPersistencePid(objectType, propertyId)) {
+                const auto erased =
+                    _persistence->eraseById(bankedKeyId(makePersistenceKeyId(objectType, *legacy), bank));
+                if (erased.isError() && erased.error() != util::ErrorCode::NotFound) {
+                    ++failed;
+                }
+            }
+        });
     }
     if (failed != 0u) {
         KNX_LOGW(TAG, "Could not erase %zu key(s) of persistence bank %u", failed, static_cast<unsigned>(bank));
@@ -752,6 +790,8 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
     const uint8_t previousBank = _activeBank;
     _activeBank = nextBank;
     erasePersistenceBank(previousBank);
+    // The bank that held keys under the old PIDs is gone.
+    _legacyPersistenceKeys = false;
 
     KNX_LOGI(TAG, "Saved %zu properties to persistence bank %u", saved, static_cast<unsigned>(_activeBank));
     return saved;

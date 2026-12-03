@@ -235,6 +235,9 @@ private:
     /// Erase every persisted-property key of @p bank. A failure is logged:
     /// the next save overwrites or erases every key of the bank again.
     void erasePersistenceBank(uint8_t bank);
+    /// Set when a property was restored from its pre-201 PID key (see
+    /// AppProgramProperty); those keys are erased with the next bank switch.
+    bool _legacyPersistenceKeys{false};
 
     /// Discard the stack's persisted state: erase the namespace, then write
     /// back what outlives a layout change (keptAcrossErase()). A failure is

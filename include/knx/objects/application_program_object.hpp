@@ -24,26 +24,38 @@ namespace knx {
 namespace objects {
 
 /**
- * @brief Standard KNX application program properties (PID_*)
+ * @brief Application Program object properties
+ *
+ * PIDs 1-50 are the general property identifiers of 03_07_03, the same for
+ * every interface object: only the standard ones below use them. The stack's
+ * own bookkeeping properties are manufacturer specific and sit above 200, as
+ * 03_05_01 asks of manufacturer specific Device Object properties (they used
+ * PIDs 14-25 before, where a client reading PID_PEI_TYPE (16), PID_DESCRIPTION
+ * (21), PID_TABLE (23) or PID_VERSION (25) got something else entirely).
  */
 enum class AppProgramProperty : uint8_t {
-    ObjectType = 1,              // PID_OBJECT_TYPE
-    LoadState = 5,               // PID_LOAD_STATE_CONTROL
-    TableReference = 7,          // PID_TABLE_REFERENCE (code segment address)
-    ProgramVersion = 13,         // PID_PROGRAM_VERSION
-    ApplicationId = 14,          // PID_APPLICATION_ID (manufacturer-specific)
-    ApplicationVersion = 15,     // PID_APPLICATION_VERSION
-    ApplicationNumber = 16,      // PID_APPLICATION_NUMBER
-    ApplicationArea = 17,        // PID_APPLICATION_AREA
-    ParameterStart = 18,         // PID_PARAMETER_START
-    ParameterEnd = 19,           // PID_PARAMETER_END
-    ProgramControl = 20,         // PID_PROGRAM_CONTROL
-    ProgramState = 21,           // PID_PROGRAM_STATE
-    ProgramData = 22,            // PID_PROGRAM_DATA
-    ProgramName = 23,            // PID_PROGRAM_NAME
-    ProgramDescription = 24,     // PID_PROGRAM_DESCRIPTION
-    ApplicationManufacturer = 25 // PID_APPLICATION_MANUFACTURER
+    ObjectType = 1,                // PID_OBJECT_TYPE
+    LoadState = 5,                 // PID_LOAD_STATE_CONTROL
+    TableReference = 7,            // PID_TABLE_REFERENCE (code segment address)
+    ProgramVersion = 13,           // PID_PROGRAM_VERSION
+    // Manufacturer specific.
+    ApplicationId = 201,
+    ApplicationVersion = 202,
+    ApplicationNumber = 203,
+    ApplicationArea = 204,
+    ParameterStart = 205,
+    ParameterEnd = 206,
+    ProgramControl = 207,
+    ProgramState = 208,
+    ProgramData = 209,             // the parameter image
+    ProgramName = 210,
+    ProgramDescription = 211,
+    ApplicationManufacturer = 212
 };
+
+/// The PID a manufacturer specific Application Program property had before it
+/// moved above 200 (201-212 were 14-25), for reading state saved then.
+constexpr uint8_t kAppProgramLegacyPidOffset = 187;
 
 /**
  * @brief Program state per KNX spec

@@ -480,6 +480,57 @@ void test_Persistence_TablesAndNamesAreSavedFromTheirOwnStorage(void) {
     TEST_ASSERT_TRUE(mgr.applicationProgram().getProgramName() == programName);
 }
 
+// The Application Program object's manufacturer specific properties moved
+// from PIDs 14-25, general property identifiers of 03_07_03, to 201-212.
+// State saved under an old PID is still restored, and the old key is erased
+// by the next save.
+void test_Persistence_AppProgramPropertySavedUnderOldPidIsMigrated(void) {
+    clearPersistenceNamespace();
+    {
+        InterfaceObjectManager mgr;  // writes the schema version
+        TEST_ASSERT_TRUE(mgr.init(true).isOk());
+    }
+    const auto appProgram = InterfaceObjectType::applicationProgram();
+    const auto newPid = static_cast<application::PropertyID>(AppProgramProperty::ApplicationId);
+    const auto oldPid = static_cast<application::PropertyID>(
+        static_cast<uint8_t>(AppProgramProperty::ApplicationId) - kAppProgramLegacyPidOffset);
+    TEST_ASSERT_EQUAL_UINT8(14, static_cast<uint8_t>(oldPid));
+    {
+        auto p = createPersistence();
+        TEST_ASSERT_TRUE(p->init("knx_objects"));
+        const std::vector<uint8_t> appId = {0xBE, 0xEF};
+        TEST_ASSERT_TRUE(p->saveById(makePersistenceKeyId(appProgram, oldPid), appId).isOk());
+        p->close();
+    }
+    {
+        InterfaceObjectManager mgr;
+        TEST_ASSERT_TRUE(mgr.init(true).isOk());
+        TEST_ASSERT_TRUE(mgr.loadFromPersistence() > 0);
+        knx::application::PropertyServiceDataBuffer out;
+        TEST_ASSERT_TRUE(mgr.readProperty(appProgram, InterfaceObjectInstance(1), newPid, 1, 1, out).isOk());
+        TEST_ASSERT_EQUAL_UINT32(2, out.size());
+        TEST_ASSERT_EQUAL_HEX8(0xBE, out[0]);
+        TEST_ASSERT_EQUAL_HEX8(0xEF, out[1]);
+        // PID 14 is PID_DEVICE_CONTROL's number: not an Application Program property.
+        TEST_ASSERT_TRUE(mgr.readProperty(appProgram, InterfaceObjectInstance(1), oldPid, 1, 1, out).isError());
+        TEST_ASSERT_TRUE(mgr.saveToPersistence().isOk());
+    }
+    {
+        auto p = createPersistence();
+        TEST_ASSERT_TRUE(p->init("knx_objects"));
+        const auto keys = p->listKeys();
+        const auto has = [&](uint16_t keyId) {
+            return std::find(keys.begin(), keys.end(), makeCompactKey(keyId)) != keys.end();
+        };
+        const uint16_t oldKey = makePersistenceKeyId(appProgram, oldPid);
+        const uint16_t newKey = makePersistenceKeyId(appProgram, newPid);
+        TEST_ASSERT_FALSE(has(oldKey));
+        TEST_ASSERT_FALSE(has(oldKey | InterfaceObjectManager::kPersistenceBank1KeyBit));
+        TEST_ASSERT_TRUE(has(newKey | InterfaceObjectManager::kPersistenceBank1KeyBit));
+        p->close();
+    }
+}
+
 int main(int argc, char** argv) {
     (void)argc;
     (void)argv;
@@ -488,6 +539,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_InterfaceObjectManager_Persistence_SaveLoadRoundtrip);
     RUN_TEST(test_Persistence_LegacyUnmarkedLayoutIsLoadedAndMigrated);
     RUN_TEST(test_Persistence_InterruptedSaveKeepsPreviousDownload);
+    RUN_TEST(test_Persistence_AppProgramPropertySavedUnderOldPidIsMigrated);
     RUN_TEST(test_Persistence_KnxNetIpBackboneKeySurvivesRestart);
     RUN_TEST(test_Persistence_TablesAndNamesAreSavedFromTheirOwnStorage);
     return UNITY_END();
