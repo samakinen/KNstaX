@@ -206,7 +206,7 @@ private:
     ReceiveCallback _rxCallback;
     void* _rxCallbackContext;
     uint32_t _txOutcomeTimeoutMs;
-    bool _txAckRequested{false};
+    bool _txAwaitsOutcomeEvent{false};
     // Written by the medium's event pump, read by whichever task transmits.
     std::atomic<LinkState> _linkState{LinkState::Unknown};
     bool _gateTxOnLinkDown{true};

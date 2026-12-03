@@ -182,6 +182,16 @@ bool BitBangDriverTimerIsrT<IsrPolicy>::send(std::span<const uint8_t> frame)
 
     std::memcpy(_txBuffer.data(), frame.data(), frame.size());
     _txTelegramLength = static_cast<uint16_t>(frame.size());
+    // Bits 1..0 of the control field are fixed 0 on the TP1 wire (03_02_02
+    // §2.2.2). The frame codec's format carries the cEMI ack-request and
+    // confirm flags there for the media that use them, so clear them on this
+    // copy, and the same bits of the check octet, an inverted XOR over the
+    // frame. The TP-UART backend does the same on its copy.
+    if (const uint8_t flags = static_cast<uint8_t>(_txBuffer[datalink::CTRL_FIELD_POS] & 0x03u);
+        flags != 0u && frame.size() >= 2u) {
+        _txBuffer[datalink::CTRL_FIELD_POS] ^= flags;
+        _txBuffer[frame.size() - 1u] ^= flags;
+    }
     _txArbitrationLosses = 0;
 
     // Bus access (03_02_02 §2.3): start only after the bus has been idle for

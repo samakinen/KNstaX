@@ -121,6 +121,7 @@ Tp1CapabilityProfile BitBangMediumBackendAdapter::getCapabilities() const {
     capabilities.supportsDiagnosticsSnapshot = true;
     // Only when the board actually wires the transceiver's bus-health output.
     capabilities.supportsLinkStateIndication = _tp1Driver.hasTp1LinkStateIndication();
+    capabilities.reportsEveryTxOutcome = _tp1Driver.reportsEveryTxOutcome();
     return capabilities;
 }
 

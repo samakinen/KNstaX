@@ -10,6 +10,7 @@
 
 #include "knx/physical/bitbang_driver_interface.hpp"
 #include "knx/physical/bitbang_driver_timer_isr.hpp"
+#include "knx/physical/bitbang_event_pump.hpp"
 #include "knx/physical/bitbang_driver_tp1_interface.hpp"
 #include "knx/physical/link_monitor.hpp"
 
@@ -51,6 +52,7 @@ public:
     Tp1AckDiagnosticsSnapshot getTp1AckDiagnostics() const override;
     bool hasTp1LinkStateIndication() const override;
     LinkState getTp1LinkState() const override;
+    bool reportsEveryTxOutcome() const override { return true; }
 
     /**
      * @brief Register the pre-debounce power-fail handler
@@ -76,34 +78,23 @@ private:
     // telegram end.
     static constexpr size_t TP1_EVENT_QUEUE_CAPACITY = 32;
 
-    void setState(DriverState newState);
-    bool enqueueTp1Event(const Tp1RxEvent& event);
-    bool enqueueMediumStateChanged();
     bool initLinkSignal();
     void closeLinkSignal();
     void pollLinkSignal();
     void scheduleLinkRepoll(uint64_t remainingUs);
     static void linkRepollTimerCb(void* arg);
     static void KNX_TIMER_GPIO_HAL_ISR_ATTR linkSignalEdgeIsr(void* context);
-    void noteUnsupportedAckByte(uint8_t ackByte);
     void noteRxPartialError(uint8_t errorFlag, const char* label);
     void flushRxPartialErrorSummary();
-    /// Open a receive-frame assembly slot on the first message that belongs to
-    /// a telegram: the ISR marks only the telegram's end, so its start is the
-    /// first message after the previous End.
-    void beginActiveFrameIfNeeded();
     /// Recessive gap (µs) between the previous logged bus event and `startUs`,
     /// or -1 when no previous event is known. Unsigned wrap-around is the
     /// correct arithmetic: the timestamps are 32-bit truncations of a
     /// free-running µs timer, and every gap of interest is far below 2^32 µs.
     int64_t busIdleBefore(uint32_t startUs) const;
 
-    DriverState _state{DriverState::Uninitialized};
     bool _initialized{false};
     bool _busMonitorMode{false};
     uint16_t _ownAddressRaw{0};
-    RxCallback _rxCallback{nullptr};
-    void* _rxContext{nullptr};
 
     BitBangConfig _config{};
     BitBangDriverTimerIsr _core{};
@@ -111,11 +102,12 @@ private:
     void* _queueNotifyContext{nullptr};
     knx_timer_gpio_hal_t _hal{};
     bool _halCreated{false};
-    bool _collisionDetected{false};
-    uint32_t _collisionEventCount{0};
-    uint32_t _observedDroppedCount{0};
-
-    Tp1AckDiagnosticsSnapshot _diagnostics{};
+    using Pump = BitBangEventPump<TP1_EVENT_QUEUE_CAPACITY>;
+    struct PumpTrace;
+    friend struct PumpTrace;
+    /// State, received-telegram assembly and the event queue (shared with
+    /// the host virtual driver).
+    Pump _pump{};
 
     // Link health. The edge ISR only wakes the consumer (and optionally fires
     // the power-fail handler); the state itself is derived from levels sampled
@@ -130,21 +122,6 @@ private:
     // worker's own wake cadence is far longer than any sane window, so the
     // decision is scheduled rather than left to the next scheduled poll.
     void* _linkRepollTimer{nullptr};
-
-    // Must hold a full L_Data_Extended telegram (8-byte header + 254-byte APDU
-    // + FCS). At 256 the last seven octets of a maximum-length frame were
-    // dropped on the floor and the frame handed upwards as if complete — the
-    // receive-side twin of the uint8_t transmit length that truncated at 255.
-    static constexpr size_t MAX_RX_TELEGRAM_SIZE = 263;
-    static_assert(MAX_RX_TELEGRAM_SIZE >= config::MAX_TP1_FRAME_LENGTH,
-                  "the receive buffer must hold the configured longest frame");
-    std::array<uint8_t, MAX_RX_TELEGRAM_SIZE> _activeFrame{};
-    // Octets discarded because a telegram exceeded the buffer. Non-zero means a
-    // frame reached the upper layers truncated.
-    uint32_t _activeFrameOverflowCount{0};
-    size_t _activeFrameLength{0};
-    bool _activeFrameStarted{false};
-    uint8_t _activeFrameErrorFlags{0};
 
     std::array<uint8_t, 16> _lastRxErrorPartial{};
     size_t _lastRxErrorPartialLength{0};
@@ -167,16 +144,11 @@ private:
     uint8_t _pendingDlAckByte{0};
 #endif
 
-    std::array<Tp1RxEvent, TP1_EVENT_QUEUE_CAPACITY> _eventQueue{};
-    size_t _eventHead{0};
-    size_t _eventTail{0};
-    size_t _eventCount{0};
-
     // Serializes every task-context consumer of the ISR core: process() and
     // popTp1Event() are reached both from the datalink RX worker (pollReceive →
     // onTick → service) and from whichever task drives transmission (send /
     // pollTransmit) — two tasks draining the same message ring and mutating
-    // _activeFrame/_eventQueue concurrently. Recursive because process()'s RX
+    // the pump concurrently. Recursive because process()'s RX
     // callback chain re-enters popTp1Event() on the same thread.
     mutable std::recursive_mutex _serviceMutex{};
 };

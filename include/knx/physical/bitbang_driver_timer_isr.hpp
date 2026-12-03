@@ -649,15 +649,12 @@ private:
     ///
     /// "The L_Data service shall be an acknowledged datagram service" for
     /// every destination, group and broadcast included (03_02_02 §2.4.2); TP1
-    /// has no meaningful ACK-request bit on the wire. The one exclusion, the
-    /// individual broadcast, mirrors armAckIfAddressed().
+    /// has no ACK-request bit on the wire (send() clears control bits 1..0).
+    /// The one exclusion, the individual broadcast, mirrors armAckIfAddressed().
     [[gnu::always_inline]] bool txFrameExpectsAck() const noexcept
     {
         if (_txTelegramLength == 0) {
             return false;
-        }
-        if ((_txBuffer[datalink::CTRL_FIELD_POS] & datalink::CTRL_ACK_REQ) != 0u) {
-            return true;
         }
 
         // Standard: CTRL SA SA DA DA NPCI ... — address type in the NPCI octet.

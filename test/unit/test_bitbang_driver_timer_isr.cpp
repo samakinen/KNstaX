@@ -9,6 +9,8 @@
 #include "knx/datalink/tp1_dl_common.hpp"
 #include "knx/physical/timer_gpio_hal_virtual.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <vector>
 
 using namespace knx::physical;
@@ -604,10 +606,12 @@ void test_rx_edge_in_receive_state_does_not_reschedule_timer()
 void test_tx_ack_window_clears_stale_rx_loopback_state()
 {
     driver.setSelfCheckEnabled(false);  // writes internal state directly
-    driver._txTelegramLength = 1u;
-    driver._txBytePosition = 0u;
+    // The last bit of a group-addressed frame: an ACK window follows.
+    const uint8_t header[] = {0xBC, 0x11, 0x01, 0x0A, 0x01, 0xE1};
+    std::copy(std::begin(header), std::end(header), driver._txBuffer.begin());
+    driver._txTelegramLength = sizeof(header);
+    driver._txBytePosition = sizeof(header) - 1u;
     driver._txBitPosition = 9;
-    driver._txBuffer[0] = datalink::CTRL_FRAME_TYPE | datalink::CTRL_ACK_REQ;
 
     driver._rxState = BitBangDriverTimerIsr::RX_RECEIVE;
     driver._rxByte = 0x6Du;
@@ -794,6 +798,21 @@ void test_own_group_frame_without_a_bit_opens_the_ack_window()
         }
     }
     TEST_ASSERT_TRUE(sawAckTimeout);
+}
+
+// 03_02_02 §2.2.2: control bits 1..0 are 0 on the wire. The codec's format
+// carries the cEMI ack-request and confirm flags there; send() clears them and
+// keeps the check octet right.
+void test_send_clears_control_bits_1_0_and_corrects_the_check_octet()
+{
+    auto frame = makeStandardFrame(kOwnAddressRaw, 0x0A01u, true);
+    const auto expected = frame;
+    frame[0] |= 0x03u;
+    frame.back() ^= 0x03u;
+    TEST_ASSERT_TRUE(driver.send(frame));
+    for (size_t i = 0; i < expected.size(); ++i) {
+        TEST_ASSERT_EQUAL_HEX8(expected[i], driver._txBuffer[i]);
+    }
 }
 
 void test_own_frame_to_individual_broadcast_needs_no_acknowledge()
@@ -1330,6 +1349,7 @@ int main()
     RUN_TEST(test_busy_device_answers_busy_and_marks_the_frame_refused);
     RUN_TEST(test_bus_monitor_mode_sends_no_acknowledge);
     RUN_TEST(test_own_group_frame_without_a_bit_opens_the_ack_window);
+    RUN_TEST(test_send_clears_control_bits_1_0_and_corrects_the_check_octet);
     RUN_TEST(test_own_frame_to_individual_broadcast_needs_no_acknowledge);
     RUN_TEST(test_lost_arbitration_restarts_the_frame_without_busy);
     RUN_TEST(test_frame_is_abandoned_after_ten_arbitration_losses);

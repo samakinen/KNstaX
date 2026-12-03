@@ -152,18 +152,29 @@ util::Result<uint32_t> Tp1MacPhysical::beginTransmit(std::span<const uint8_t> fr
 
     // On TP1 every L_Data frame is acknowledged, group and broadcast frames
     // included (03_02_02 §2.4.2), whether or not the sender set the A bit, so
-    // the outcome of the ACK window decides success.
+    // the outcome of the ACK window decides success. The one exception is
+    // individual address FFFFh, the address every unconfigured device shares,
+    // which therefore never acknowledges.
     //
-    // The one exception must be exactly the ISR's (txFrameExpectsAck): it
-    // opens no window for individual address FFFFh, the address every
-    // unconfigured device shares, which therefore never acknowledges. A
-    // mismatch would leave this waiting for an outcome the ISR never reports
-    // (docs/reference/tp1_bitbang_isr.md §6.1).
+    // A backend that reports an outcome for every frame (the bit-bang ISR
+    // sends TxComplete for a frame without an ACK window) is simply waited
+    // for, so the rule lives in the ISR alone. For the others the MAC applies
+    // it here and infers the outcome of an FFFFh frame from the medium state.
     const bool toUnconfiguredAddress =
         outgoing.destinationType == AddressType::Individual
         && isInitialIndividualAddress(IndividualAddress(outgoing.destination.raw));
-    _txAckRequested = (frame[0] & datalink::CTRL_ACK_REQ) != 0u || !toUnconfiguredAddress;
+    _txAwaitsOutcomeEvent =
+        _backend->getCapabilities().reportsEveryTxOutcome || !toUnconfiguredAddress;
 
+    // Take in whatever the medium still has queued before the snapshot: an
+    // outcome that belongs to an earlier frame (one that timed out here, say)
+    // must not be counted as this frame's.
+    if (_backend->getCapabilities().supportsDetailedTxConfirm) {
+        auto drainResult = _backend->service();
+        if (drainResult.isError()) {
+            return drainResult.error();
+        }
+    }
     const uint32_t initialTxOutcomeSequence = _txOutcomeSequence;
 
     auto sendResult = _backend->sendFrame(frame);
@@ -191,7 +202,7 @@ util::Result<TxOutcomeState> Tp1MacPhysical::pollTransmit(uint32_t initialSequen
         return tickResult.error();
     }
 
-    if (!_txAckRequested) {
+    if (!_txAwaitsOutcomeEvent) {
         // Wait until physical TX actually completes before declaring success.
         // Without this check, the caller immediately queues the next frame while the
         // bitbang driver is still sending bits, causing a TX collision.
@@ -447,6 +458,12 @@ void Tp1MacPhysical::latchTxOutcome(const Tp1RxEvent& event) {
             _lastTxAckDeadlineMiss = true;
             ++_txOutcomeSequence;
             break;
+        case Tp1RxEventType::TxComplete:
+            // Sent, with no acknowledge window to wait for: as good as an ACK.
+            _lastTxAckResponse = Tp1AckClass::Ack;
+            _lastTxAckDeadlineMiss = false;
+            ++_txOutcomeSequence;
+            break;
         default:
             break;
     }
@@ -555,7 +572,7 @@ util::Result<void> Tp1MacPhysical::waitForTxOutcome(uint32_t initialSequence) {
             return tickResult.error();
         }
 
-        if (!_txAckRequested) {
+        if (!_txAwaitsOutcomeEvent) {
             // No ACK window: the frame is done when the medium leaves
             // Transmitting. Returning earlier would let the caller stage the
             // next frame while this one is still on the wire, and the medium

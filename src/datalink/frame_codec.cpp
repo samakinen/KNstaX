@@ -82,12 +82,10 @@ util::Result<size_t> FrameCodec::encodeFrame(const LDataFrame& frame, std::span<
     if (!frame.repeated) ctrl |= CTRL_REPEAT_MASK;
     ctrl |= CTRL_BROADCAST_MASK;
     ctrl |= (static_cast<uint8_t>(frame.priority) << 2) & CTRL_PRIORITY_MASK;
-    // KNOWN DEVIATION: 03_02_02 defines ctrl bits 1..0 as fixed 0 on the TP1
-    // wire; this codec carries the cEMI-style ack-request/confirm flags there
-    // because Tp1MacPhysical derives its "await L_ACK" decision from bit 1 of
-    // the encoded frame. Certified receivers ignore these bits (verified in
-    // full ETS6 commissioning on a real bus). Removing them requires plumbing
-    // the ack expectation out-of-band from the DL to the MAC.
+    // Bits 1..0 carry the cEMI-style ack-request and confirm flags between
+    // the data link layer and the physical layers (the IP physicals read the
+    // confirm flag). On the TP1 wire they are fixed 0 (03_02_02 §2.2.2): both
+    // TP1 backends clear them on their own copy of the frame before sending.
     if (frame.ackRequested) ctrl |= CTRL_ACK_MASK;
     if (frame.confirmation) ctrl |= CTRL_CONFIRM_MASK;
     buffer[idx++] = ctrl;

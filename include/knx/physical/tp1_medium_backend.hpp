@@ -45,6 +45,10 @@ enum class Tp1RxEventType : uint8_t {
     RxAckObserved,
     TxAckResponse,
     TxAckDeadlineMiss,
+    /// The frame was sent and no acknowledge window follows it (individual
+    /// destination FFFFh). The outcome of that frame: success. Emitted only
+    /// by backends that set Tp1CapabilityProfile::reportsEveryTxOutcome.
+    TxComplete,
     AckDiagnosticsSnapshot,
     MediumStateChanged,
     /// Debounced change of medium health (bus power, interface/tunnel up-down).
@@ -76,6 +80,11 @@ struct Tp1CapabilityProfile {
     /// The data link layer then makes exactly one attempt per frame; repeating
     /// on top would send a frame up to 16 times.
     bool transceiverRepeats{false};
+    /// Every frame handed to sendFrame() ends with exactly one outcome event:
+    /// TxAckResponse, TxAckDeadlineMiss or TxComplete. The MAC then waits for
+    /// that event for every frame instead of inferring the outcome of a frame
+    /// without an acknowledge window from the medium state.
+    bool reportsEveryTxOutcome{false};
 };
 
 struct Tp1MediumConfig {

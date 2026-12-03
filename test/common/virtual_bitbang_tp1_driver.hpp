@@ -5,7 +5,7 @@
 
 // A TP1 bit-bang driver on the virtual bus: the portable timer-ISR core
 // (BitBangDriverTimerIsr) bound to TimerGpioHalVirtualBus, with the message
-// pump of BitBangDriverTimerIsrEspIdf in front of it. Everything above it --
+// shared message pump (BitBangEventPump) in front of it, as on the target. Everything above it --
 // Tp1MacPhysical, the data link layer, a whole stack port -- is the production
 // code, so a test built on it exercises the TP1 path down to the bit cells.
 // Shared by the data-link conformance test and the Data Secure end-to-end test.
@@ -14,6 +14,7 @@
 
 #include "knx/physical/bitbang_driver_interface.hpp"
 #include "knx/physical/bitbang_driver_timer_isr.hpp"
+#include "knx/physical/bitbang_event_pump.hpp"
 #include "knx/physical/bitbang_driver_tp1_interface.hpp"
 #include "knx/physical/timer_gpio_hal_virtual.hpp"
 #include "knx/physical/tp1_ack_utils.hpp"
@@ -55,17 +56,9 @@ public:
             return util::ErrorCode::OperationFailed;
         }
 
-        _state = DriverState::Idle;
+        _pump.reset(DriverState::Idle);
+        _pump.setObservedDroppedCount(_core.droppedMessageCount());
         _initialized = true;
-        _collisionDetected = false;
-        _observedDroppedCount = _core.droppedMessageCount();
-        _diagnostics = Tp1AckDiagnosticsSnapshot{};
-        _activeFrameLength = 0;
-        _activeFrameStarted = false;
-        _activeFrameErrorFlags = 0;
-        _eventHead = 0;
-        _eventTail = 0;
-        _eventCount = 0;
         _sentFrames.clear();
         return util::Result<void>::ok();
     }
@@ -75,14 +68,7 @@ public:
             _core.shutdown();
         }
         _initialized = false;
-        _state = DriverState::Uninitialized;
-        _collisionDetected = false;
-        _activeFrameLength = 0;
-        _activeFrameStarted = false;
-        _activeFrameErrorFlags = 0;
-        _eventHead = 0;
-        _eventTail = 0;
-        _eventCount = 0;
+        _pump.reset(DriverState::Uninitialized);
     }
 
     util::Result<void> send(std::span<const uint8_t> frame) override {
@@ -96,10 +82,10 @@ public:
             return util::ErrorCode::OperationNotSupported;
         }
 
-        _collisionDetected = false;
-        setState(DriverState::Transmitting);
+        _pump.clearCollision();
+        _pump.setState(DriverState::Transmitting);
         if (!_core.send(frame)) {
-            setState(DriverState::Idle);
+            _pump.setState(DriverState::Idle);
             return util::ErrorCode::Busy;
         }
 
@@ -111,8 +97,7 @@ public:
     }
 
     void setRxCallback(RxCallback callback, void* context) override {
-        _rxCallback = callback;
-        _rxContext = context;
+        _pump.setRxCallback(std::move(callback), context);
     }
 
     void setQueueNotifyCallback(QueueNotifyCallback callback, void* context) override {
@@ -131,29 +116,29 @@ public:
     }
 
     DriverState getState() const override {
-        return _state;
+        return _pump.state();
     }
 
     void reset() override {
         if (!_initialized) {
             return;
         }
-        _collisionDetected = false;
-        setState(DriverState::Idle);
+        _pump.clearCollision();
+        _pump.setState(DriverState::Idle);
     }
 
     bool isMediumIdle() const override {
-        return _state != DriverState::Transmitting;
+        return _pump.state() != DriverState::Transmitting;
     }
 
     bool isCollisionDetected() const override {
-        return _collisionDetected;
+        return _pump.collisionDetected();
     }
 
     void abortTransmission() override {
-        if (_state == DriverState::Transmitting) {
-            _collisionDetected = false;
-            setState(DriverState::Idle);
+        if (_pump.state() == DriverState::Transmitting) {
+            _pump.clearCollision();
+            _pump.setState(DriverState::Idle);
         }
     }
 
@@ -189,18 +174,15 @@ public:
     }
 
     bool popTp1Event(Tp1RxEvent& outEvent) override {
-        if (_eventCount == 0) {
-            return false;
-        }
-
-        outEvent = _eventQueue[_eventHead];
-        _eventHead = (_eventHead + 1u) % TP1_EVENT_QUEUE_CAPACITY;
-        --_eventCount;
-        return true;
+        return _pump.popEvent(outEvent);
     }
 
     Tp1AckDiagnosticsSnapshot getTp1AckDiagnostics() const override {
-        return _diagnostics;
+        return _pump.diagnostics();
+    }
+
+    bool reportsEveryTxOutcome() const override {
+        return true;
     }
 
     const BitBangConfig& config() const {
@@ -231,125 +213,7 @@ protected:
         if (!_initialized) {
             return;
         }
-
-        BitBangDriverTimerIsr::Message message{};
-        while (_core.popMessage(message)) {
-            switch (message.type) {
-                case BitBangDriverTimerIsr::MessageType::Data: {
-                    beginActiveFrameIfNeeded();
-                    if (_activeFrameLength < _activeFrame.size()) {
-                        _activeFrame[_activeFrameLength++] = message.data;
-                    }
-
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::DataByte;
-                    event.dataByte = message.data;
-                    (void)enqueueTp1Event(event);
-                    break;
-                }
-
-                case BitBangDriverTimerIsr::MessageType::ParityError: {
-                    beginActiveFrameIfNeeded();
-                    _activeFrameErrorFlags |= 0x01u;
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::ReceiveError;
-                    event.errorFlags = 0x01u;
-                    (void)enqueueTp1Event(event);
-                    break;
-                }
-
-                case BitBangDriverTimerIsr::MessageType::FramingError: {
-                    _activeFrameErrorFlags |= 0x02u;
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::ReceiveError;
-                    event.errorFlags = 0x02u;
-                    (void)enqueueTp1Event(event);
-                    break;
-                }
-
-                case BitBangDriverTimerIsr::MessageType::End: {
-                    if (_state != DriverState::Transmitting) {
-                        setState(DriverState::Idle);
-                    }
-
-                    // Mirrors BitBangDriverTimerIsrEspIdf: the BUSY marker is
-                    // not an error, and a frame refused with BUSY is not
-                    // delivered (the sender repeats it).
-                    const uint8_t errorFlags = static_cast<uint8_t>(
-                        message.data & ~BitBangDriverTimerIsr::END_FLAG_ANSWERED_BUSY);
-                    const bool answeredBusy =
-                        (message.data & BitBangDriverTimerIsr::END_FLAG_ANSWERED_BUSY) != 0u;
-
-                    if (errorFlags != 0u) {
-                        Tp1RxEvent errorEvent;
-                        errorEvent.type = Tp1RxEventType::ReceiveError;
-                        errorEvent.errorFlags = errorFlags;
-                        (void)enqueueTp1Event(errorEvent);
-                    }
-
-                    Tp1RxEvent endEvent;
-                    endEvent.type = Tp1RxEventType::TelegramEnd;
-                    (void)enqueueTp1Event(endEvent);
-
-                    if (_rxCallback && _activeFrameStarted && _activeFrameLength > 0u && !answeredBusy) {
-                        _rxCallback(std::span<const uint8_t>(_activeFrame).first(_activeFrameLength), _rxContext);
-                    }
-
-                    _activeFrameStarted = false;
-                    _activeFrameLength = 0;
-                    _activeFrameErrorFlags = 0;
-                    break;
-                }
-
-                case BitBangDriverTimerIsr::MessageType::TxAckResponse: {
-                    if (message.data == BitBangDriverTimerIsr::ACK_BYTE_NONE) {
-                        Tp1RxEvent event;
-                        event.type = Tp1RxEventType::TxAckDeadlineMiss;
-                        ++_diagnostics.deadlineMissCount;
-                        (void)enqueueTp1Event(event);
-                    } else {
-                        Tp1RxEvent event;
-                        event.type = Tp1RxEventType::TxAckResponse;
-                        event.ackClass = tp1AckClassFromByte(message.data);
-                        ++_diagnostics.responseEmittedCount;
-                        noteUnsupportedAckByte(message.data);
-                        (void)enqueueTp1Event(event);
-                    }
-                    setState(DriverState::Idle);
-                    break;
-                }
-
-                case BitBangDriverTimerIsr::MessageType::TxComplete: {
-                    // Frames sent without the CTRL A-bit finish via TxComplete
-                    // (no DL-ACK wait) — return to idle like the espidf wrapper.
-                    setState(DriverState::Idle);
-                    break;
-                }
-
-                case BitBangDriverTimerIsr::MessageType::TxArbitrationLost: {
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::TxAckResponse;
-                    event.ackClass = Tp1AckClass::None;
-                    (void)enqueueTp1Event(event);
-                    setState(DriverState::Idle);
-                    break;
-                }
-
-                case BitBangDriverTimerIsr::MessageType::Collision:
-                    _collisionDetected = true;
-                    (void)enqueueMediumStateChanged();
-                    break;
-
-                default:
-                    break;
-            }
-        }
-
-        const uint32_t droppedNow = _core.droppedMessageCount();
-        if (droppedNow >= _observedDroppedCount) {
-            _diagnostics.overflowErrorCount += (droppedNow - _observedDroppedCount);
-        }
-        _observedDroppedCount = droppedNow;
+        _pump.process(_core);
     }
 
     const char* getVersion() const override {
@@ -357,86 +221,15 @@ protected:
     }
 
 private:
-    static constexpr size_t TP1_EVENT_QUEUE_CAPACITY = 128u;
-
-    bool enqueueTp1Event(const Tp1RxEvent& event) {
-        if (_eventCount >= TP1_EVENT_QUEUE_CAPACITY) {
-            ++_diagnostics.overflowErrorCount;
-            return false;
-        }
-
-        _eventQueue[_eventTail] = event;
-        _eventTail = (_eventTail + 1u) % TP1_EVENT_QUEUE_CAPACITY;
-        ++_eventCount;
-        return true;
-    }
-
-    void setState(DriverState newState) {
-        if (_state == newState) {
-            return;
-        }
-
-        _state = newState;
-        (void)enqueueMediumStateChanged();
-    }
-
-    bool enqueueMediumStateChanged() {
-        Tp1RxEvent event;
-        event.type = Tp1RxEventType::MediumStateChanged;
-        return enqueueTp1Event(event);
-    }
-
-    void noteUnsupportedAckByte(uint8_t ackByte) {
-        if (!isTp1AckByte(ackByte)) {
-            ++_diagnostics.unsupportedRawIngressCount;
-        }
-    }
-
-    // As BitBangDriverTimerIsrEspIdf: the ISR marks only a telegram's end, so
-    // a receive-frame slot opens on the first message that belongs to one.
-    void beginActiveFrameIfNeeded() {
-        if (_activeFrameStarted) {
-            return;
-        }
-
-        _activeFrameStarted = true;
-        _activeFrameLength = 0;
-        _activeFrameErrorFlags = 0;
-
-        if (_state != DriverState::Transmitting) {
-            setState(DriverState::Receiving);
-        }
-
-        Tp1RxEvent event;
-        event.type = Tp1RxEventType::TelegramStart;
-        (void)enqueueTp1Event(event);
-    }
-
     TimerGpioHalVirtualBus& _bus;
-    DriverState _state{DriverState::Uninitialized};
     bool _initialized{false};
     bool _busMonitorMode{false};
     uint16_t _ownAddressRaw{0};
-    RxCallback _rxCallback{};
-    void* _rxContext{nullptr};
 
     BitBangConfig _config{};
     BitBangDriverTimerIsr _core;
     knx_timer_gpio_hal_t _hal{};
-    bool _collisionDetected{false};
-    uint32_t _observedDroppedCount{0};
-    Tp1AckDiagnosticsSnapshot _diagnostics{};
-
-    // Mirrors BitBangDriverTimerIsrEspIdf: a full L_Data_Extended telegram.
-    std::array<uint8_t, 263> _activeFrame{};
-    size_t _activeFrameLength{0};
-    bool _activeFrameStarted{false};
-    uint8_t _activeFrameErrorFlags{0};
-
-    std::array<Tp1RxEvent, TP1_EVENT_QUEUE_CAPACITY> _eventQueue{};
-    size_t _eventHead{0};
-    size_t _eventTail{0};
-    size_t _eventCount{0};
+    BitBangEventPump<128> _pump;
 
     mutable std::mutex _sentFramesMutex;
     std::vector<std::vector<uint8_t>> _sentFrames;

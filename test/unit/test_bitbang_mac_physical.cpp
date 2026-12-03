@@ -57,7 +57,11 @@ public:
 
         _lastSent.assign(frame.begin(), frame.end());
 
-        if (_txAckResponse.has_value()) {
+        if (_txCompleteWithoutWindow) {
+            Tp1RxEvent event;
+            event.type = Tp1RxEventType::TxComplete;
+            _events.push_back(event);
+        } else if (_txAckResponse.has_value()) {
             Tp1RxEvent event;
             event.type = Tp1RxEventType::TxAckResponse;
             event.ackClass = _txAckResponse.value();
@@ -143,6 +147,26 @@ public:
         return Tp1AckDiagnosticsSnapshot{};
     }
 
+    bool reportsEveryTxOutcome() const override {
+        return _reportsEveryTxOutcome;
+    }
+
+    /// Behave like a driver on BitBangEventPump: an outcome for every frame.
+    void setReportsEveryTxOutcome(bool enabled) {
+        _reportsEveryTxOutcome = enabled;
+    }
+
+    /// The next frames end with TxComplete (sent, no ACK window).
+    void setTxCompleteWithoutWindow(bool enabled) {
+        _txCompleteWithoutWindow = enabled;
+    }
+
+    /// An event already in the queue before the next send(), e.g. the late
+    /// outcome of an earlier frame.
+    void queueEvent(const Tp1RxEvent& event) {
+        _events.push_back(event);
+    }
+
     void simulateReceive(std::span<const uint8_t> frame) {
         if (_rxCallback) {
             _rxCallback(frame, _rxContext);
@@ -202,6 +226,8 @@ private:
     std::optional<Tp1AckClass> _txAckResponse{Tp1AckClass::Ack};
     std::vector<uint8_t> _lastSent{};
     std::vector<Tp1RxEvent> _events{};
+    bool _reportsEveryTxOutcome{false};
+    bool _txCompleteWithoutWindow{false};
 };
 
 std::unique_ptr<MockBitBangTp1Driver> mockDriver;
@@ -517,6 +543,44 @@ void test_group_frame_without_ack_request_reports_the_acknowledge() {
     TEST_ASSERT_TRUE(ack.isOk());
 }
 
+// A driver that reports every outcome is waited for even for FFFFh, so a
+// frame the ISR abandoned after losing arbitration ten times is a failure,
+// not a frame "sent" because the medium left Transmitting.
+void test_ffff_frame_abandoned_after_arbitration_loss_is_reported_failed() {
+    mockDriver->setReportsEveryTxOutcome(true);
+    TEST_ASSERT_TRUE(macPhysical->init().isOk());
+    mockDriver->setTxAckResponse(Tp1AckClass::None);  // what the pump reports for TxArbitrationLost
+
+    auto result = macPhysical->sendFrame(buildValidFrameWithoutAckRequest(true));
+    TEST_ASSERT_TRUE(result.isError());
+    TEST_ASSERT_EQUAL(static_cast<int>(util::ErrorCode::TransmissionFailed), static_cast<int>(result.error()));
+}
+
+void test_ffff_frame_completes_on_tx_complete() {
+    mockDriver->setReportsEveryTxOutcome(true);
+    TEST_ASSERT_TRUE(macPhysical->init().isOk());
+    mockDriver->setTxCompleteWithoutWindow(true);
+
+    auto result = macPhysical->sendFrame(buildValidFrameWithoutAckRequest(true));
+    TEST_ASSERT_TRUE(result.isOk());
+}
+
+// The late outcome of an earlier frame, still queued when the next frame is
+// sent, must not be taken for the new frame's.
+void test_stale_outcome_is_not_credited_to_the_next_frame() {
+    mockDriver->setReportsEveryTxOutcome(true);
+    TEST_ASSERT_TRUE(macPhysical->init().isOk());
+
+    Tp1RxEvent stale;
+    stale.type = Tp1RxEventType::TxAckResponse;
+    stale.ackClass = Tp1AckClass::Nack;
+    mockDriver->queueEvent(stale);
+    mockDriver->setTxAckResponse(Tp1AckClass::Ack);
+
+    auto result = macPhysical->sendFrame(buildValidFrame());
+    TEST_ASSERT_TRUE(result.isOk());
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -531,6 +595,9 @@ int main(void) {
     RUN_TEST(test_send_timeout_uses_configured_tx_outcome_timeout);
     RUN_TEST(test_send_frame_to_address_0xffff_completes_without_tx_ack_response);
     RUN_TEST(test_group_frame_without_ack_request_reports_the_acknowledge);
+    RUN_TEST(test_ffff_frame_abandoned_after_arbitration_loss_is_reported_failed);
+    RUN_TEST(test_ffff_frame_completes_on_tx_complete);
+    RUN_TEST(test_stale_outcome_is_not_credited_to_the_next_frame);
 
     return UNITY_END();
 }

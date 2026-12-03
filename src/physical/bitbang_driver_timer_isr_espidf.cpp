@@ -14,6 +14,7 @@
 #endif
 
 #include <algorithm>
+#include <utility>
 #include <cinttypes>
 
 static const char* TAG = "KNX.BitBang";
@@ -58,17 +59,7 @@ util::Result<void> BitBangDriverTimerIsrEspIdf::init(const BitBangConfig& config
 
     _config = config;
     _busMonitorMode = false;
-    _eventHead = 0;
-    _eventTail = 0;
-    _eventCount = 0;
-    _diagnostics = Tp1AckDiagnosticsSnapshot{};
-    _collisionDetected = false;
-    _collisionEventCount = 0;
-    _observedDroppedCount = 0;
-    _activeFrameLength = 0;
-    _activeFrameStarted = false;
-    _activeFrameErrorFlags = 0;
-    _activeFrameOverflowCount = 0;
+    _pump.reset(DriverState::Uninitialized);
     _lastRxErrorPartialLength = 0;
     _lastRxErrorFlag = 0;
     _lastRxErrorRepeatCount = 0;
@@ -91,8 +82,8 @@ util::Result<void> BitBangDriverTimerIsrEspIdf::init(const BitBangConfig& config
     }
 
     _initialized = true;
-    _state = DriverState::Idle;
-    _observedDroppedCount = _core.droppedMessageCount();
+    _pump.reset(DriverState::Idle);
+    _pump.setObservedDroppedCount(_core.droppedMessageCount());
 
     if (!initLinkSignal()) {
         // A missing or unusable link signal is not fatal: the driver simply
@@ -121,20 +112,10 @@ void BitBangDriverTimerIsrEspIdf::close() {
     }
 
     _initialized = false;
-    _state = DriverState::Uninitialized;
-    _collisionDetected = false;
-    _collisionEventCount = 0;
-    _activeFrameLength = 0;
-    _activeFrameStarted = false;
-    _activeFrameErrorFlags = 0;
-    _activeFrameOverflowCount = 0;
+    _pump.reset(DriverState::Uninitialized);
     _lastRxErrorPartialLength = 0;
     _lastRxErrorFlag = 0;
     _lastRxErrorRepeatCount = 0;
-    _eventHead = 0;
-    _eventTail = 0;
-    _eventCount = 0;
-    _observedDroppedCount = 0;
 }
 
 util::Result<void> BitBangDriverTimerIsrEspIdf::send(std::span<const uint8_t> frame) {
@@ -156,8 +137,8 @@ util::Result<void> BitBangDriverTimerIsrEspIdf::send(std::span<const uint8_t> fr
              util::formatHexBytes(frame).c_str());
 
     const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
-    _collisionDetected = false;
-    setState(DriverState::Transmitting);
+    _pump.clearCollision();
+    _pump.setState(DriverState::Transmitting);
 #ifdef CONFIG_KNX_TP1_BITBANG_TIMING_STATS
     // Bus-monitor: keep a copy of this frame's bytes to print with the BUS TX
     // line once the ISR core reports the frame's raw start/end timers.
@@ -169,7 +150,7 @@ util::Result<void> BitBangDriverTimerIsrEspIdf::send(std::span<const uint8_t> fr
                  "TX telegram request rejected by core len=%zu frame=%s",
                  frame.size(),
                  util::formatHexBytes(frame).c_str());
-        setState(DriverState::Idle);
+        _pump.setState(DriverState::Idle);
         return util::ErrorCode::Busy;
     }
 
@@ -177,8 +158,8 @@ util::Result<void> BitBangDriverTimerIsrEspIdf::send(std::span<const uint8_t> fr
 }
 
 void BitBangDriverTimerIsrEspIdf::setRxCallback(RxCallback callback, void* context) {
-    _rxCallback = callback;
-    _rxContext = context;
+    const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
+    _pump.setRxCallback(std::move(callback), context);
 }
 
 void BitBangDriverTimerIsrEspIdf::setQueueNotifyCallback(QueueNotifyCallback callback, void* context) {
@@ -198,7 +179,7 @@ void BitBangDriverTimerIsrEspIdf::setQueueNotifyCallback(QueueNotifyCallback cal
 }
 
 DriverState BitBangDriverTimerIsrEspIdf::getState() const {
-    return _state;
+    return _pump.state();
 }
 
 void BitBangDriverTimerIsrEspIdf::reset() {
@@ -206,23 +187,23 @@ void BitBangDriverTimerIsrEspIdf::reset() {
         return;
     }
     const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
-    _collisionDetected = false;
-    setState(DriverState::Idle);
+    _pump.clearCollision();
+    _pump.setState(DriverState::Idle);
 }
 
 bool BitBangDriverTimerIsrEspIdf::isMediumIdle() const {
-    return _state != DriverState::Transmitting;
+    return _pump.state() != DriverState::Transmitting;
 }
 
 bool BitBangDriverTimerIsrEspIdf::isCollisionDetected() const {
-    return _collisionDetected;
+    return _pump.collisionDetected();
 }
 
 void BitBangDriverTimerIsrEspIdf::abortTransmission() {
     const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
-    if (_state == DriverState::Transmitting) {
-        _collisionDetected = false;
-        setState(DriverState::Idle);
+    if (_pump.state() == DriverState::Transmitting) {
+        _pump.clearCollision();
+        _pump.setState(DriverState::Idle);
     }
 }
 
@@ -265,102 +246,39 @@ void BitBangDriverTimerIsrEspIdf::pollTp1() {
 
 bool BitBangDriverTimerIsrEspIdf::popTp1Event(Tp1RxEvent& outEvent) {
     const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
-    if (_eventCount == 0) {
-        return false;
-    }
-
-    outEvent = _eventQueue[_eventHead];
-    _eventHead = (_eventHead + 1) % TP1_EVENT_QUEUE_CAPACITY;
-    --_eventCount;
-    return true;
+    return _pump.popEvent(outEvent);
 }
 
 Tp1AckDiagnosticsSnapshot BitBangDriverTimerIsrEspIdf::getTp1AckDiagnostics() const {
     const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
-    return _diagnostics;
+    return _pump.diagnostics();
 }
 
-void BitBangDriverTimerIsrEspIdf::process() {
-    if (!_initialized) {
-        return;
+// The driver's logging, as trace hooks of the shared pump. onMessage runs
+// before the pump acts on a message, so on End the active frame is still the
+// telegram that just ended.
+struct BitBangDriverTimerIsrEspIdf::PumpTrace {
+    BitBangDriverTimerIsrEspIdf& self;
+
+    void onRxError(uint8_t flag, const Pump&) {
+        self.noteRxPartialError(flag, flag == 0x01u ? "RX parity error" : "RX framing error");
     }
 
-    const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
-    BitBangDriverTimerIsr::Message message{};
-    while (_core.popMessage(message)) {
+    void onMessage(const BitBangDriverTimerIsr::Message& message, const Pump& pump) {
+        using MessageType = BitBangDriverTimerIsr::MessageType;
         switch (message.type) {
-            case BitBangDriverTimerIsr::MessageType::Data: {
-                beginActiveFrameIfNeeded();
-                if (_activeFrameLength < _activeFrame.size()) {
-                    _activeFrame[_activeFrameLength++] = message.data;
-                } else if (_activeFrameOverflowCount++ == 0u) {
+            case MessageType::Data:
+                if (pump.activeFrameStarted() && pump.activeFrame().size() >= Pump::MAX_RX_TELEGRAM_SIZE
+                        && pump.activeFrameOverflowCount() == 0u) {
                     // Only possible if a peer sends a longer telegram than the
                     // medium defines; log once so it cannot pass silently.
                     KNX_LOGE(TAG, "RX telegram exceeds %zu octets — frame truncated",
-                             _activeFrame.size());
-                }
-                // No per-octet event: nothing consumes one, and at up to 263
-                // octets a telegram it was most of what filled the event queue.
-                break;
-            }
-
-            case BitBangDriverTimerIsr::MessageType::ParityError: {
-                beginActiveFrameIfNeeded();
-                _activeFrameErrorFlags |= 0x01;
-                Tp1RxEvent event;
-                event.type = Tp1RxEventType::ReceiveError;
-                event.errorFlags = 0x01;
-                (void)enqueueTp1Event(event);
-                noteRxPartialError(0x01, "RX parity error");
-                break;
-            }
-
-            case BitBangDriverTimerIsr::MessageType::FramingError: {
-                if (_activeFrameLength == 0u) {
-                    break;
-                }
-
-                if (_activeFrameLength == 1u && isTp1AckByte(_activeFrame[0])) {
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::RxAckObserved;
-                    event.ackClass = tp1AckClassFromByte(_activeFrame[0]);
-                    ++_diagnostics.rxAckObservedCount;
-                    noteUnsupportedAckByte(_activeFrame[0]);
-                    (void)enqueueTp1Event(event);
-                } else {
-                    _activeFrameErrorFlags |= 0x02;
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::ReceiveError;
-                    event.errorFlags = 0x02;
-                    (void)enqueueTp1Event(event);
-                    noteRxPartialError(0x02, "RX framing error");
+                             Pump::MAX_RX_TELEGRAM_SIZE);
                 }
                 break;
-            }
 
-            case BitBangDriverTimerIsr::MessageType::End: {
-                if (_state != DriverState::Transmitting) {
-                    setState(DriverState::Idle);
-                }
-
-                flushRxPartialErrorSummary();
-
-                const uint8_t rxErrorFlags = static_cast<uint8_t>(
-                    message.data & ~BitBangDriverTimerIsr::END_FLAG_ANSWERED_BUSY);
-                const bool answeredBusy =
-                    (message.data & BitBangDriverTimerIsr::END_FLAG_ANSWERED_BUSY) != 0u;
-
-                if (rxErrorFlags != 0) {
-                    Tp1RxEvent errorEvent;
-                    errorEvent.type = Tp1RxEventType::ReceiveError;
-                    errorEvent.errorFlags = rxErrorFlags;
-                    (void)enqueueTp1Event(errorEvent);
-                }
-
-                Tp1RxEvent endEvent;
-                endEvent.type = Tp1RxEventType::TelegramEnd;
-                (void)enqueueTp1Event(endEvent);
-
+            case MessageType::End:
+                self.flushRxPartialErrorSummary();
 #ifdef CONFIG_KNX_TP1_BITBANG_TIMING_STATS
                 // Bus-monitor trace. The timestamps travel with the message
                 // (raw free-running timer µs): t0 = start-bit edge of this
@@ -368,26 +286,25 @@ void BitBangDriverTimerIsrEspIdf::process() {
                 // fields would already describe a later event. idle = gap from
                 // the previous bus event's end. A single-octet reception is an
                 // L2 acknowledgement between two other devices.
-                if (_activeFrameStarted && _activeFrameLength >= 1) {
+                if (pump.activeFrameStarted() && !pump.activeFrame().empty()) {
+                    const auto frame = pump.activeFrame();
                     const uint32_t rxStart = message.t0;
                     const uint32_t rxEnd = message.t1;
-                    const int64_t idleBeforeUs = busIdleBefore(rxStart);
-                    if (_activeFrameLength == 1u) {
-                        const uint8_t b = _activeFrame[0];
+                    const int64_t idleBeforeUs = self.busIdleBefore(rxStart);
+                    if (frame.size() == 1u) {
                         KNX_LOGW(TAG, "BUS AKRX t0=%" PRIu32 "us idle=%" PRId64 "us byte=0x%02X(%s)",
-                                 rxStart, idleBeforeUs, b, busMonAckName(b));
+                                 rxStart, idleBeforeUs, frame[0], busMonAckName(frame[0]));
                     } else {
                         KNX_LOGW(TAG, "BUS RX   t0=%" PRIu32 "us t1=%" PRIu32 "us dur=%" PRIu32 "us idle=%" PRId64 "us len=%zu err=0x%02X data=%s",
                                  rxStart, rxEnd, rxEnd - rxStart, idleBeforeUs,
-                                 _activeFrameLength, _activeFrameErrorFlags,
-                                 util::formatHexBytes(
-                                     std::span<const uint8_t>(_activeFrame.data(), _activeFrameLength)).c_str());
+                                 frame.size(), pump.activeFrameErrorFlags(),
+                                 util::formatHexBytes(frame).c_str());
                     }
-                    _lastBusEndUs = rxEnd;
+                    self._lastBusEndUs = rxEnd;
                 }
 
                 {
-                    const auto& ts = _core.timingStats();
+                    const auto& ts = self._core.timingStats();
                     KNX_LOGD(TAG, "ISR jitter:   min=%" PRIu32 " max=%" PRIu32 " avg=%" PRIu32 " us  (n=%" PRIu32 ")",
                              ts.timerJitterUs.minVal, ts.timerJitterUs.maxVal,
                              ts.timerJitterUs.avg(),  ts.timerJitterUs.count);
@@ -406,24 +323,12 @@ void BitBangDriverTimerIsrEspIdf::process() {
                     KNX_LOGD(TAG, "TX echo:      min=%" PRIu32 " max=%" PRIu32 " avg=%" PRIu32 " us  (n=%" PRIu32 ")",
                              ts.txEchoDelayUs.minVal, ts.txEchoDelayUs.maxVal,
                              ts.txEchoDelayUs.avg(),  ts.txEchoDelayUs.count);
-                    _core.resetTimingStats();
+                    self._core.resetTimingStats();
                 }
 #endif
-
-                // A frame the ISR refused with BUSY is not delivered: the
-                // sender repeats it once this device has room again, and
-                // that repetition is the copy that counts (03_02_02 §2.4.2).
-                if (_rxCallback && _activeFrameStarted && _activeFrameLength > 0 && !answeredBusy) {
-                    _rxCallback(std::span<const uint8_t>(_activeFrame.data(), _activeFrameLength), _rxContext);
-                }
-
-                _activeFrameStarted = false;
-                _activeFrameLength = 0;
-                _activeFrameErrorFlags = 0;
                 break;
-            }
 
-            case BitBangDriverTimerIsr::MessageType::TxFrameEnd: {
+            case MessageType::TxFrameEnd:
 #ifdef CONFIG_KNX_TP1_BITBANG_TIMING_STATS
                 // Bus-monitor TX line, emitted for every transmitted frame,
                 // including those followed by an ACK window.
@@ -435,30 +340,18 @@ void BitBangDriverTimerIsrEspIdf::process() {
                 // comparable budget. A maxLate approaching that figure means the
                 // frame we keyed onto the bus was malformed, which looks
                 // identical to a lost acknowledgement from the far end.
-                const uint32_t txStart = message.t0;
-                const uint32_t txEnd = message.t1;
                 KNX_LOGW(TAG, "BUS TX   t0=%" PRIu32 "us t1=%" PRIu32 "us dur=%" PRIu32 "us idle=%" PRId64 "us maxLate=%uus len=%zu data=%s",
-                         txStart, txEnd, txEnd - txStart,
-                         busIdleBefore(txStart),
+                         message.t0, message.t1, message.t1 - message.t0,
+                         self.busIdleBefore(message.t0),
                          static_cast<unsigned>(message.data),
-                         _lastTxFrameLen,
+                         self._lastTxFrameLen,
                          util::formatHexBytes(
-                             std::span<const uint8_t>(_lastTxFrame.data(), _lastTxFrameLen)).c_str());
-                _lastBusEndUs = txEnd;
+                             std::span<const uint8_t>(self._lastTxFrame.data(), self._lastTxFrameLen)).c_str());
+                self._lastBusEndUs = message.t1;
 #endif
                 break;
-            }
 
-            case BitBangDriverTimerIsr::MessageType::TxComplete: {
-                // A frame without an ACK window is done; the MAC sees it as the
-                // state leaving Transmitting. Acknowledged frames reach Idle
-                // via TxAckResponse instead — TxFrameEnd above is only a timing
-                // record and must not release the state while the window is open.
-                setState(DriverState::Idle);
-                break;
-            }
-
-            case BitBangDriverTimerIsr::MessageType::TxAckResponse: {
+            case MessageType::TxAckResponse:
                 if (message.data == BitBangDriverTimerIsr::ACK_BYTE_NONE) {
                     // The counters distinguish the three ways this can happen:
                     // nothing on the bus, an edge whose start bit was rejected,
@@ -467,7 +360,7 @@ void BitBangDriverTimerIsrEspIdf::process() {
                     // than ACK-window ones, but they belong on this line: they
                     // are the two ways a "the peer sent nothing" verdict could
                     // be the receiver's fault instead of the truth.
-                    const auto& lc = _core.linkCounters();
+                    const auto& lc = self._core.linkCounters();
                     KNX_LOGD(TAG,
                              "TX ACK timeout: no usable response byte "
                              "(noEdge=%" PRIu32 " startRejected=%" PRIu32
@@ -476,73 +369,39 @@ void BitBangDriverTimerIsrEspIdf::process() {
                              lc.ackTimeoutNoEdge, lc.ackTimeoutStartRejected,
                              lc.ackTimeoutIncomplete, lc.ackCharacterErrors,
                              lc.startValidationRejects, lc.staleTimerAlarms);
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::TxAckDeadlineMiss;
-                    ++_diagnostics.deadlineMissCount;
-                    (void)enqueueTp1Event(event);
                 } else {
-                    KNX_LOGD(TAG,
-                             "TX ACK driven on bus ack=0x%02X class=%u",
-                             message.data,
+                    KNX_LOGD(TAG, "TX ACK driven on bus ack=0x%02X class=%u", message.data,
                              static_cast<unsigned>(tp1AckClassFromByte(message.data)));
-                    Tp1RxEvent event;
-                    event.type = Tp1RxEventType::TxAckResponse;
-                    event.ackClass = tp1AckClassFromByte(message.data);
-                    ++_diagnostics.responseEmittedCount;
-                    noteUnsupportedAckByte(message.data);
-                    (void)enqueueTp1Event(event);
                 }
-                setState(DriverState::Idle);
                 break;
-            }
 
-            case BitBangDriverTimerIsr::MessageType::TxArbitrationLost: {
-                // Every try lost arbitration (the ISR restarts single losses
-                // itself). Reported as an unusable acknowledgement, which the
-                // MAC turns into TransmissionFailed: the frame did not get
-                // through, and nothing the peer said was BUSY.
+            case MessageType::TxArbitrationLost:
                 KNX_LOGW(TAG, "TX abandoned after %u arbitration losses", static_cast<unsigned>(message.data));
-                Tp1RxEvent event;
-                event.type = Tp1RxEventType::TxAckResponse;
-                event.ackClass = Tp1AckClass::None;
-                (void)enqueueTp1Event(event);
-                setState(DriverState::Idle);
                 break;
-            }
 
-            case BitBangDriverTimerIsr::MessageType::Collision: {
-                _collisionDetected = true;
-                ++_collisionEventCount;
-                if (_collisionEventCount == 1u || (_collisionEventCount % 64u) == 0u) {
-                    KNX_LOGW(TAG, "TX collision detected (%" PRIu32 ")", _collisionEventCount);
+            case MessageType::Collision: {
+                const uint32_t count = pump.collisionEventCount() + 1u;
+                if (count == 1u || (count % 64u) == 0u) {
+                    KNX_LOGW(TAG, "TX collision detected (%" PRIu32 ")", count);
                 }
-                (void)enqueueMediumStateChanged();
                 break;
             }
 
-            case BitBangDriverTimerIsr::MessageType::EarlyAckArmed: {
-                // Fires for every addressed frame we intend to acknowledge;
-                // the outcome is reported by DlAckDone below instead.
-                break;
-            }
-
-            case BitBangDriverTimerIsr::MessageType::DlAckSuppressed: {
+            case MessageType::DlAckSuppressed:
                 KNX_LOGW(TAG, "DL-ACK suppressed: TX busy (txState=%u)", message.data);
                 break;
-            }
 
-            case BitBangDriverTimerIsr::MessageType::DlAckTxStart: {
+            case MessageType::DlAckTxStart:
 #ifdef CONFIG_KNX_TP1_BITBANG_TIMING_STATS
                 // Carries the octet about to be driven. The DlAckDone that
                 // follows carries the timing and the echo result; the ISR
                 // queues nothing between the two (tp1_bitbang_isr.md §6), so
                 // pairing them here is exact.
-                _pendingDlAckByte = message.data;
+                self._pendingDlAckByte = message.data;
 #endif
                 break;
-            }
 
-            case BitBangDriverTimerIsr::MessageType::DlAckDone: {
+            case MessageType::DlAckDone:
 #ifdef CONFIG_KNX_TP1_BITBANG_TIMING_STATS
                 // Bus-monitor: our OWN L2 DL-ACK for a received frame. t0/t1 are
                 // this ACK's own start/end instants, byte = ACK/BUSY/NACK we
@@ -551,59 +410,33 @@ void BitBangDriverTimerIsrEspIdf::process() {
                 // measured from here.
                 KNX_LOGW(TAG, "BUS AKTX t0=%" PRIu32 "us t1=%" PRIu32 "us byte=0x%02X(%s) echo=%u",
                          message.t0, message.t1,
-                         _pendingDlAckByte, busMonAckName(_pendingDlAckByte),
+                         self._pendingDlAckByte, busMonAckName(self._pendingDlAckByte),
                          static_cast<unsigned>(message.data));
-                _lastBusEndUs = message.t1;
+                self._lastBusEndUs = message.t1;
 #endif
                 if (message.data == 0) {
                     KNX_LOGW(TAG, "DL-ACK sent but bus echo MISSING — transceiver may not be driving bus");
                 }
                 break;
-            }
 
             default:
                 break;
         }
     }
+};
 
-    const uint32_t droppedNow = _core.droppedMessageCount();
-    if (droppedNow >= _observedDroppedCount) {
-        _diagnostics.overflowErrorCount += (droppedNow - _observedDroppedCount);
+void BitBangDriverTimerIsrEspIdf::process() {
+    if (!_initialized) {
+        return;
     }
-    _observedDroppedCount = droppedNow;
 
+    const std::lock_guard<std::recursive_mutex> lock(_serviceMutex);
+    _pump.process(_core, PumpTrace{*this});
     pollLinkSignal();
 }
 
 const char* BitBangDriverTimerIsrEspIdf::getVersion() const {
     return "knstax-timer-isr-espidf-0";
-}
-
-bool BitBangDriverTimerIsrEspIdf::enqueueTp1Event(const Tp1RxEvent& event) {
-    if (_eventCount >= TP1_EVENT_QUEUE_CAPACITY) {
-        ++_diagnostics.overflowErrorCount;
-        return false;
-    }
-
-    _eventQueue[_eventTail] = event;
-    _eventTail = (_eventTail + 1) % TP1_EVENT_QUEUE_CAPACITY;
-    ++_eventCount;
-    return true;
-}
-
-void BitBangDriverTimerIsrEspIdf::setState(DriverState newState) {
-    if (_state == newState) {
-        return;
-    }
-
-    _state = newState;
-    (void)enqueueMediumStateChanged();
-}
-
-bool BitBangDriverTimerIsrEspIdf::enqueueMediumStateChanged() {
-    Tp1RxEvent event;
-    event.type = Tp1RxEventType::MediumStateChanged;
-    return enqueueTp1Event(event);
 }
 
 bool BitBangDriverTimerIsrEspIdf::hasTp1LinkStateIndication() const {
@@ -754,7 +587,7 @@ void BitBangDriverTimerIsrEspIdf::pollLinkSignal() {
     Tp1RxEvent event;
     event.type = Tp1RxEventType::LinkStateChanged;
     event.linkStatus = status;
-    (void)enqueueTp1Event(event);
+    (void)_pump.enqueueEvent(event);
 }
 
 // Interrupt context. Deliberately minimal: the debounced decision is made in
@@ -782,8 +615,9 @@ void KNX_TIMER_GPIO_HAL_ISR_ATTR BitBangDriverTimerIsrEspIdf::linkSignalEdgeIsr(
 }
 
 void BitBangDriverTimerIsrEspIdf::noteRxPartialError(uint8_t errorFlag, const char* label) {
-    const size_t partialLen = std::min(_activeFrameLength, _lastRxErrorPartial.size());
-    const auto partialSpan = std::span<const uint8_t>(_activeFrame.data(), partialLen);
+    const auto activeFrame = _pump.activeFrame();
+    const size_t partialLen = std::min(activeFrame.size(), _lastRxErrorPartial.size());
+    const auto partialSpan = activeFrame.first(partialLen);
 
     const bool sameAsLast = (_lastRxErrorFlag == errorFlag)
         && (_lastRxErrorPartialLength == partialLen)
@@ -831,30 +665,6 @@ void BitBangDriverTimerIsrEspIdf::flushRxPartialErrorSummary() {
              util::formatHexBytes(partialSpan).c_str(),
              _lastRxErrorRepeatCount);
     _lastRxErrorRepeatCount = 0u;
-}
-
-void BitBangDriverTimerIsrEspIdf::noteUnsupportedAckByte(uint8_t ackByte) {
-    if (!isTp1AckByte(ackByte)) {
-        ++_diagnostics.unsupportedRawIngressCount;
-    }
-}
-
-void BitBangDriverTimerIsrEspIdf::beginActiveFrameIfNeeded() {
-    if (_activeFrameStarted) {
-        return;
-    }
-
-    _activeFrameStarted = true;
-    _activeFrameLength = 0;
-    _activeFrameErrorFlags = 0;
-
-    if (_state != DriverState::Transmitting) {
-        setState(DriverState::Receiving);
-    }
-
-    Tp1RxEvent event;
-    event.type = Tp1RxEventType::TelegramStart;
-    (void)enqueueTp1Event(event);
 }
 
 int64_t BitBangDriverTimerIsrEspIdf::busIdleBefore(uint32_t startUs) const {

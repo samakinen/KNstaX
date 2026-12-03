@@ -42,6 +42,10 @@ public:
 
     virtual Tp1AckDiagnosticsSnapshot getTp1AckDiagnostics() const = 0;
 
+    /// See Tp1CapabilityProfile::reportsEveryTxOutcome. Drivers built on
+    /// BitBangEventPump report TxComplete for a frame without an ACK window.
+    virtual bool reportsEveryTxOutcome() const { return false; }
+
     // Link health, when the board wires the transceiver's bus-health output
     // (STKNX KNX_OK and equivalents) to the driver. Defaulted so drivers
     // without the signal need no changes.

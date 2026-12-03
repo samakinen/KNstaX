@@ -9,6 +9,8 @@
 
 #include "knx/physical/timer_gpio_hal_virtual.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <vector>
 
 using namespace knx::physical;
@@ -27,6 +29,21 @@ void assertTransitionTimestampWithin(const TimerGpioHalVirtualBus::TxTransition&
     const uint64_t upper = expectedUs + toleranceUs;
     TEST_ASSERT_TRUE(transition.timestampUs >= lower);
     TEST_ASSERT_TRUE(transition.timestampUs <= upper);
+}
+
+// A group-addressed standard frame: the ISR opens an acknowledge window after
+// it because of its destination, as for every frame except one to FFFFh.
+const uint8_t kGroupFrame[] = {0xBC, 0x11, 0x01, 0x0A, 0x01, 0xE1, 0x00, 0x81, 0x00};
+
+std::vector<uint8_t> groupFrame()
+{
+    std::vector<uint8_t> frame(std::begin(kGroupFrame), std::end(kGroupFrame));
+    uint8_t check = 0xFF;
+    for (size_t i = 0; i + 1u < frame.size(); ++i) {
+        check ^= frame[i];
+    }
+    frame.back() = check;
+    return frame;
 }
 
 } // namespace
@@ -108,9 +125,9 @@ void test_VTP1_005_multiple_frames_sequential_no_state_leakage()
 
 void test_VTP1_006_nominal_path_no_internal_message_drop()
 {
-    const uint8_t frame[1] = {0x42};
+    const auto frame = groupFrame();
     TEST_ASSERT_TRUE(driver.send(frame));
-    virtualBus.advanceTimeUs(16000);
+    virtualBus.advanceTimeUs(30000);
 
     BitBangDriverTimerIsr::Message message{};
     bool sawAckOutcome = false;
@@ -193,12 +210,12 @@ void test_VTP1_009_wait_slot_defers_tx_start()
 
 void test_VTP1_004_medium_state_transitions()
 {
-    const uint8_t frame[1] = {0x5A};
+    const auto frame = groupFrame();
     TEST_ASSERT_TRUE(driver.send(frame));
 
     TEST_ASSERT_EQUAL_INT(BitBangDriverTimerIsr::TX_WAITING_SLOT, driver._txState);
 
-    virtualBus.advanceTimeUs(16000);
+    virtualBus.advanceTimeUs(30000);
 
     TEST_ASSERT_EQUAL_INT(BitBangDriverTimerIsr::TX_IDLE, driver._txState);
 

@@ -442,21 +442,23 @@ timeout (`setTxOutcomeTimeoutMs`).
 
 ### 6.1 How the layers above use the events
 
-| ISR event | Task-side pump (`BitBangDriverTimerIsrEspIdf::process`) | MAC (`Tp1MacPhysical`) |
+| ISR event | Task-side pump (`BitBangEventPump`, shared by the target and host drivers) | MAC (`Tp1MacPhysical`) |
 |---|---|---|
 | `Data` … `End` | assembles the telegram; delivers it unless `END_FLAG_ANSWERED_BUSY` | queues it; asserts `setLocalBusy` when the queue nears full |
 | `ParityError`, `FramingError` | `ReceiveError` event; a single-octet framing "error" that is an ACK octet becomes `RxAckObserved` | logs |
 | `TxAckResponse` | `TxAckResponse` (ACK class) or `TxAckDeadlineMiss`; state → Idle | latches the outcome: ACK → ok, BUSY → `Busy`, NAK/none → `TransmissionFailed`, miss → `Timeout` |
 | `TxArbitrationLost` | `TxAckResponse` with class `None`; state → Idle | `TransmissionFailed` |
-| `TxComplete` | state → Idle (no event) | the frame expected no ACK: waits for the state to leave `Transmitting` |
+| `TxComplete` | `TxComplete` event; state → Idle | ok |
 | `Collision` | `MediumStateChanged` | — |
 | `DlAck*`, `EarlyAckArmed` | diagnostics and bus-monitor trace only | — |
 
-Both sides must agree on whether a frame opens an ACK window. The ISR decides
-in `txFrameExpectsAck()` (every frame except one to the individual address
-FFFFh, unless the A bit is set). The MAC repeats the same rule in
-`beginTransmit()` to choose between waiting for an outcome event and waiting
-for the state. See §9 for the consequence.
+Every terminal ISR event becomes exactly one outcome event, so the MAC waits
+for that event for every frame (the backend reports
+`Tp1CapabilityProfile::reportsEveryTxOutcome`) and does not need to know
+whether the frame opened an ACK window. Only the ISR decides that, in
+`txFrameExpectsAck()`: every frame except one to the individual address FFFFh.
+TP1 has no acknowledge-request bit; `send()` clears control bits 1..0, which
+are fixed 0 on the wire (03_02_02 §2.2.2), on its copy of the frame.
 
 ## 7. Platform and performance
 
@@ -531,15 +533,6 @@ test of §3.5 passes on an idle bus.
 
 ## 9. Known limits
 
-- **Duplicated ACK-window rule (open).** The MAC duplicates the ISR's "does
-  this frame open an ACK window" rule, and `TxComplete` produces no event, so
-  a frame without an ACK window is confirmed by polling the medium state. A
-  frame to FFFFh that is abandoned after repeated arbitration loss is
-  therefore reported as sent. The fix is one TX-outcome event for every
-  terminal ISR event, consumed uniformly by the MAC.
-- **Two copies of the event pump (open).** The task-side pump exists twice,
-  in `BitBangDriverTimerIsrEspIdf` and in the host test driver
-  `VirtualBitBangTp1Driver`. They have to be kept in step by hand.
 - **No access fairness (open, §2.3.4).** The standard asks that devices do
   not all access the bus exactly 50 or 53 bit times after it went idle, and
   allows a start anywhere in a window of less than 3 bit times after that
