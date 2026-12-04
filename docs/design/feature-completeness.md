@@ -219,7 +219,9 @@ In addition to the lists in the reference documents:
 6. G15: TP-UART2 §3.8 items 1–5.
 7. W9: a TP-UART coupler with PHYS_IACK = 3 NACKs a frame to its own address (the chip
    acknowledges that address by itself).
-8. W12/W13: ETS6 adding a Habinari IP device to a secured backbone.
+8. W12/W13: ETS6 adding a Habinari IP device to a secured backbone: the secure session over TCP
+   (FDSK as Device Authentication Code), the backbone key and passwords written through it, then
+   secured routing.
 
 ## 6. Open questions (answered 4 December 2026)
 
@@ -265,12 +267,14 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 | W12 (G21), plain | `KNXnet/IP Device Management server` | On the routing socket of a routing product; Device Management v1 (M_Prop*, M_FuncProp*, M_Reset). The secure session (W13) is still needed on a secured backbone |
 | W9 (G17) | `Coupler: point-to-point frames acknowledged by PHYS_IACK` | The ISR form agrees with `ackPolicy()` over every role, port, PHYS_FRAME, PHYS_IACK, destination and hop count (test); no change on the H8i8o image |
 | W8 (G2) | `Property descriptions carry the Datapoint Type...` | The 19 properties for which 03/05/01 names one; +112 B on the H8i8o standard image |
+| W13 (G22, G23) | `KNXnet/IP Secure: the server side of a secure session` … `Secured Device Management: TCP and KNXnet/IP Secure sessions in IP routing products` | Session server, TCP endpoint (Linux and ESP32), Device Management over TCP and in sessions, PIDs 92/93 and the 008/008 key policy (PID_BACKBONE_KEY was readable in plain), IP Secure crypto through PSA on mbedTLS 4 |
+| W14 (G7) | — | Set aside: no product composes the tunnelling server and interface bridge, so there is no device to carry a live cEMI Server object yet. When one does, its Device Management goes through the same server (shared channel numbers with the tunnelling connections) |
 | O5 | — | Measured and dropped: a length and 32-bit hash in place of the TPDU copy cost 40 B of flash on the H8i8o standard image, where flash is the scarce resource, to save heap nobody is short of |
 
 Not done: W10's LTE services, W11
 (kept: profile-foreign services still reach the product, which the standard
-allows), W12's cEMI Transport Layer (Device Management v2) and TCP, W13
-(secure session server), W14 (cEMI Server object), O3, O4, O7, O8, O10, O12.
+allows), W12's cEMI Transport Layer (Device Management v2), W14 (cEMI Server
+object, see above), the secure tunnelling server, O3, O4, O7, O8, O10, O12.
 
 ## 8. The H8i8o flash budget
 

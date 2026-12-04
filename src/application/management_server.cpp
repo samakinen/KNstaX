@@ -1250,6 +1250,7 @@ bool ManagementServer::isPropertyAccessPermitted(uint16_t objectType,
         // value", and key material is never readable in plain either.
         return securityObjectAccessPermitted(propertyId, write, security);
     }
+#if KNX_FEATURE_NETIP
     if (objectType == kKnxNetIpParameterObjectType) {
         switch (propertyId) {
             case 91:  // PID_BACKBONE_KEY
@@ -1265,6 +1266,7 @@ bool ManagementServer::isPropertyAccessPermitted(uint16_t objectType,
                 break;
         }
     }
+#endif
 #else
     // No Security Interface Object in this build: there is nothing to protect.
     (void)objectType;
