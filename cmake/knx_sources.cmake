@@ -119,6 +119,7 @@ set(KNX_SOURCES_NETIP
     "src/netip/core_discovery_codec.cpp"
     "src/netip/core_server_responder.cpp"
     "src/netip/device_management_server.cpp"
+    "src/netip/tcp_server_endpoint.cpp"
     "src/bau/cemi_local_management.cpp"
 )
 

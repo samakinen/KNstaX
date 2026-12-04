@@ -785,6 +785,7 @@ else()
         # KNXnet/IP
         knx_add_test(test_netip_tunneling_server_endpoint SOURCES test/unit/test_netip_tunneling_server_endpoint.cpp)
         knx_add_test(test_netip_device_management_server SOURCES test/unit/test_netip_device_management_server.cpp LABELS unit)
+        knx_add_test(test_netip_tcp_server_endpoint SOURCES test/unit/test_netip_tcp_server_endpoint.cpp LABELS unit)
         knx_add_test(test_cemi_local_management NEEDS SECURITY SOURCES test/integration/test_cemi_local_management.cpp LABELS integration)
         knx_add_test(test_tp1_ip_interface_bridge SOURCES test/unit/test_tp1_ip_interface_bridge.cpp)
         knx_add_test(test_netip_header_codec SOURCES test/unit/test_netip_header_codec.cpp LABELS unit)
