@@ -51,6 +51,39 @@ private:
     std::vector<IpAddress> _multicastAddresses;
 };
 
+/// A TCP connection a listener accepted. Reads never block; it cannot
+/// connect on its own.
+class Esp32TcpSocket : public TcpSocket {
+public:
+    explicit Esp32TcpSocket(int acceptedSocket);
+    ~Esp32TcpSocket() override;
+
+    knx::util::Result<void> connect(IpAddress destAddr, uint16_t destPort) override;
+    void close() override;
+    bool isOpen() const override;
+    int send(std::span<const uint8_t> data) override;
+    int receive(std::span<uint8_t> buffer) override;
+    size_t available() const override;
+    int readAvailable(std::span<uint8_t> buffer) override;
+
+private:
+    int _socket;
+};
+
+class Esp32TcpListener : public TcpListener {
+public:
+    Esp32TcpListener() = default;
+    ~Esp32TcpListener() override;
+
+    knx::util::Result<void> open(uint16_t port) override;
+    void close() override;
+    bool isOpen() const override;
+    std::unique_ptr<TcpSocket> accept() override;
+
+private:
+    int _socket{-1};
+};
+
 class Esp32Network : public NetworkInterface {
 public:
     Esp32Network();
@@ -65,6 +98,7 @@ public:
     void macAddress(std::span<uint8_t> mac) const override;
     
     std::unique_ptr<UdpSocket> createUdpSocket() override;
+    std::unique_ptr<TcpListener> createTcpListener() override;
     
 private:
     /// Resolve the station interface on demand.

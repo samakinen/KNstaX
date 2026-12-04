@@ -16,6 +16,8 @@
 #include "lwip/netdb.h"
 #include <cstring>
 #include <sys/select.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 static const char* TAG = "KNX.Network";
 
@@ -382,6 +384,150 @@ void Esp32Network::macAddress(std::span<uint8_t> mac) const {
 
 std::unique_ptr<UdpSocket> Esp32Network::createUdpSocket() {
     return std::make_unique<Esp32UdpSocket>();
+}
+
+std::unique_ptr<TcpListener> Esp32Network::createTcpListener() {
+    return std::make_unique<Esp32TcpListener>();
+}
+
+// ---------------------------------------------------------------------------
+// TCP, server side (KNXnet/IP over TCP, 03/08/02 §8.4.3)
+// ---------------------------------------------------------------------------
+
+Esp32TcpSocket::Esp32TcpSocket(int acceptedSocket) : _socket(acceptedSocket) {
+    const int flags = fcntl(_socket, F_GETFL, 0);
+    (void)fcntl(_socket, F_SETFL, flags | O_NONBLOCK);
+}
+
+Esp32TcpSocket::~Esp32TcpSocket() {
+    close();
+}
+
+knx::util::Result<void> Esp32TcpSocket::connect(IpAddress, uint16_t) {
+    return knx::util::ErrorCode::OperationNotSupported;
+}
+
+void Esp32TcpSocket::close() {
+    if (_socket >= 0) {
+        ::close(_socket);
+        _socket = -1;
+    }
+}
+
+bool Esp32TcpSocket::isOpen() const {
+    return _socket >= 0;
+}
+
+int Esp32TcpSocket::send(std::span<const uint8_t> data) {
+    if (_socket < 0 || data.empty()) {
+        return -1;
+    }
+    // The socket does not block for reading; a frame is written whole, so
+    // wait for room rather than return a partial count to a caller that
+    // would have to keep the rest.
+    size_t written = 0;
+    while (written < data.size()) {
+        const int rc = ::send(_socket, data.data() + written, data.size() - written, 0);
+        if (rc > 0) {
+            written += static_cast<size_t>(rc);
+            continue;
+        }
+        if (rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            fd_set writable;
+            FD_ZERO(&writable);
+            FD_SET(_socket, &writable);
+            struct timeval wait;
+            wait.tv_sec = 1;
+            wait.tv_usec = 0;
+            if (select(_socket + 1, nullptr, &writable, nullptr, &wait) > 0) {
+                continue;
+            }
+        }
+        return -1;
+    }
+    return static_cast<int>(written);
+}
+
+int Esp32TcpSocket::receive(std::span<uint8_t> buffer) {
+    const int rc = readAvailable(buffer);
+    return rc > 0 ? rc : -1;
+}
+
+size_t Esp32TcpSocket::available() const {
+    // Readiness, as for UDP: FIONREAD is compiled out of lwIP by default.
+    if (_socket < 0) {
+        return 0;
+    }
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(_socket, &readable);
+    struct timeval immediate;
+    immediate.tv_sec = 0;
+    immediate.tv_usec = 0;
+    const int ready = select(_socket + 1, &readable, nullptr, nullptr, &immediate);
+    return (ready > 0 && FD_ISSET(_socket, &readable)) ? 1u : 0u;
+}
+
+int Esp32TcpSocket::readAvailable(std::span<uint8_t> buffer) {
+    if (_socket < 0 || buffer.empty()) {
+        return -1;
+    }
+    const int rc = recv(_socket, buffer.data(), buffer.size(), MSG_DONTWAIT);
+    if (rc > 0) {
+        return rc;
+    }
+    if (rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+        return 0;
+    }
+    return -1;  // 0: the peer closed the stream
+}
+
+Esp32TcpListener::~Esp32TcpListener() {
+    close();
+}
+
+knx::util::Result<void> Esp32TcpListener::open(uint16_t port) {
+    close();
+    _socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (_socket < 0) {
+        return knx::util::ErrorCode::ResourceUnavailable;
+    }
+    const int reuse = 1;
+    (void)setsockopt(_socket, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    struct sockaddr_in local;
+    std::memset(&local, 0, sizeof(local));
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    local.sin_port = htons(port);
+    if (bind(_socket, reinterpret_cast<struct sockaddr*>(&local), sizeof(local)) != 0 || listen(_socket, 2) != 0) {
+        close();
+        return knx::util::ErrorCode::OperationFailed;
+    }
+    const int flags = fcntl(_socket, F_GETFL, 0);
+    (void)fcntl(_socket, F_SETFL, flags | O_NONBLOCK);
+    return knx::util::Result<void>::ok();
+}
+
+void Esp32TcpListener::close() {
+    if (_socket >= 0) {
+        ::close(_socket);
+        _socket = -1;
+    }
+}
+
+bool Esp32TcpListener::isOpen() const {
+    return _socket >= 0;
+}
+
+std::unique_ptr<TcpSocket> Esp32TcpListener::accept() {
+    if (_socket < 0) {
+        return nullptr;
+    }
+    const int accepted = ::accept(_socket, nullptr, nullptr);
+    if (accepted < 0) {
+        return nullptr;
+    }
+    return std::make_unique<Esp32TcpSocket>(accepted);
 }
 
 } // namespace platform
