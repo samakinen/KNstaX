@@ -204,6 +204,43 @@ public:
      * @brief Get local IPv4 address (network byte order). Returns 0 if unknown.
      */
     virtual IpAddress localAddress() const { return IpAddress(0); }
+
+    /**
+     * @brief Read what has arrived, without waiting.
+     *
+     * For a server's polling loop: the number of octets read, 0 when nothing
+     * is waiting, -1 when the peer has closed the stream or it failed. The
+     * default answers from available() and receive(); a socket that can read
+     * without blocking overrides it.
+     */
+    virtual int readAvailable(std::span<uint8_t> buffer)
+    {
+        if (!isOpen()) {
+            return -1;
+        }
+        if (available() == 0) {
+            return 0;
+        }
+        const int received = receive(buffer);
+        return received > 0 ? received : -1;
+    }
+};
+
+/**
+ * @brief A listening TCP socket, for a KNXnet/IP server (03/08/02 §8.4.3:
+ *        "TCP connections shall always be initiated by the KNXnet/IP Client").
+ */
+class TcpListener {
+public:
+    virtual ~TcpListener() = default;
+
+    /// Listen on @p port on every local address.
+    virtual knx::util::Result<void> open(uint16_t port) = 0;
+    virtual void close() = 0;
+    virtual bool isOpen() const = 0;
+    /// The next connection waiting, as a stream whose readAvailable() never
+    /// blocks; null when none is waiting. Never blocks.
+    virtual std::unique_ptr<TcpSocket> accept() = 0;
 };
 
 /**
@@ -255,6 +292,12 @@ public:
      * @return TCP socket instance or nullptr if not supported on this platform
      */
     virtual std::unique_ptr<TcpSocket> createTcpSocket() { return nullptr; }
+
+    /**
+     * @brief Create a TCP listening socket
+     * @return listener, or nullptr if this platform cannot accept connections
+     */
+    virtual std::unique_ptr<TcpListener> createTcpListener() { return nullptr; }
     
 protected:
     NetworkInterface() = default;

@@ -18,6 +18,15 @@ using control_packet::Codec;
 using control_packet::HpaiEndpoint;
 using control_packet::HpaiProtocol;
 
+/// The HPAI of a connection in a TCP stream: TCP route back (03/08/02
+/// §6.5.1.1.3).
+constexpr HpaiEndpoint kTcpRouteBack{HpaiProtocol::Tcp, IpAddress(0), 0};
+
+bool isTcpRouteBack(const HpaiEndpoint& endpoint)
+{
+    return endpoint.protocol == HpaiProtocol::Tcp && Codec::isRouteBack(endpoint);
+}
+
 void resolveRouteBack(HpaiEndpoint& endpoint, IpAddress source, uint16_t sourcePort)
 {
     // "Route Back" (03/08/02 §8.6.2.2): reply to where the packet came from.
@@ -67,6 +76,45 @@ void DeviceManagementServer::sendTo(const HpaiEndpoint& endpoint, std::span<cons
     }
 }
 
+void DeviceManagementServer::sendStream(const StreamRoute& route, std::span<const uint8_t> frame)
+{
+    if (_streamSend) {
+        _streamSend(route, frame);
+    }
+}
+
+void DeviceManagementServer::sendData(const Connection& connection, std::span<const uint8_t> frame)
+{
+    if (connection.stream) {
+        sendStream(connection.route, frame);
+    } else {
+        sendTo(connection.dataEndpoint, frame);
+    }
+}
+
+DeviceManagementServer::Connection* DeviceManagementServer::openConnection()
+{
+    for (auto& connection : _connections) {
+        if (!connection.active) {
+            connection = Connection{};
+            connection.active = true;
+            connection.channelId = ChannelId(static_cast<uint8_t>(&connection - _connections.data() + 1));
+            return &connection;
+        }
+    }
+    return nullptr;
+}
+
+void DeviceManagementServer::queueRequest(Connection& connection, std::span<const uint8_t> cemi)
+{
+    auto& slot = _requests[(_requestHead + _requestCount) % kRequestQueueDepth];
+    slot.channelId = connection.channelId;
+    (void)slot.cemi.assign(cemi);
+    slot.secured = connection.stream && connection.route.session != 0;
+    slot.user = slot.secured ? connection.route.user : uint8_t{0};
+    ++_requestCount;
+}
+
 void DeviceManagementServer::sendChannelStatus(NetIpServiceType serviceType, const HpaiEndpoint& destination,
                                                uint8_t channelId, uint8_t status)
 {
@@ -82,7 +130,7 @@ void DeviceManagementServer::sendAck(const Connection& connection, uint8_t seque
     if (Codec::encodeConnectionHeaderFrame(packet, control_packet::kServiceDeviceConfigurationAck,
                                            connection.channelId.value(), sequence, status, {})
             .isOk()) {
-        sendTo(connection.dataEndpoint, packet.span());
+        sendData(connection, packet.span());
     }
 }
 
@@ -178,21 +226,11 @@ void DeviceManagementServer::handleConnectRequest(std::span<const uint8_t> /*dat
         return;
     }
 
-    Connection* slot = nullptr;
-    for (auto& connection : _connections) {
-        if (!connection.active) {
-            slot = &connection;
-            break;
-        }
-    }
+    Connection* slot = openConnection();
     if (slot == nullptr) {
         refuse(control_packet::kStatusNoMoreConnections);
         return;
     }
-
-    *slot = Connection{};
-    slot->active = true;
-    slot->channelId = ChannelId(static_cast<uint8_t>(slot - _connections.data() + 1));
     slot->remoteAddress = source;
     slot->controlEndpoint = control;
     slot->dataEndpoint = data;
@@ -218,7 +256,7 @@ bool DeviceManagementServer::handleConnectionState(std::span<const uint8_t> data
     resolveRouteBack(control, source, sourcePort);
 
     auto* connection = findConnection(request.value().channelId);
-    if (connection == nullptr || connection->remoteAddress != source) {
+    if (connection == nullptr || connection->stream || connection->remoteAddress != source) {
         sendChannelStatus(control_packet::kServiceConnectionStateResponse, control, request.value().channelId,
                           control_packet::kStatusConnectionId);
         return true;
@@ -240,7 +278,7 @@ bool DeviceManagementServer::handleDisconnect(std::span<const uint8_t> datagram,
     resolveRouteBack(control, source, sourcePort);
 
     auto* connection = findConnection(request.value().channelId);
-    if (connection == nullptr || connection->remoteAddress != source) {
+    if (connection == nullptr || connection->stream || connection->remoteAddress != source) {
         sendChannelStatus(control_packet::kServiceDisconnectResponse, control, request.value().channelId,
                           control_packet::kStatusConnectionId);
         return true;
@@ -257,7 +295,7 @@ void DeviceManagementServer::handleConfigurationRequest(const control_packet::Co
                                                         IpAddress source, uint32_t nowMs)
 {
     auto* connection = findConnection(frame.channelId);
-    if (connection == nullptr || connection->remoteAddress != source) {
+    if (connection == nullptr || connection->stream || connection->remoteAddress != source) {
         return;  // no data endpoint to answer
     }
 
@@ -279,10 +317,7 @@ void DeviceManagementServer::handleConfigurationRequest(const control_packet::Co
         return;
     }
 
-    auto& slot = _requests[(_requestHead + _requestCount) % kRequestQueueDepth];
-    slot.channelId = connection->channelId;
-    (void)slot.cemi.assign(frame.body);
-    ++_requestCount;
+    queueRequest(*connection, frame.body);
 
     connection->expectedRxSequence = static_cast<uint8_t>(expected + 1u);
     connection->lastActivityMs = nowMs;
@@ -293,7 +328,7 @@ void DeviceManagementServer::handleConfigurationAck(const control_packet::Connec
                                                     IpAddress source, uint32_t nowMs)
 {
     auto* connection = findConnection(frame.channelId);
-    if (connection == nullptr || connection->remoteAddress != source || !connection->inFlight
+    if (connection == nullptr || connection->stream || connection->remoteAddress != source || !connection->inFlight
         || frame.sequence != connection->txSequence) {
         return;
     }
@@ -320,22 +355,27 @@ void DeviceManagementServer::transmitCurrent(Connection& connection, uint32_t no
     if (Codec::encodeConnectionHeaderFrame(packet, control_packet::kServiceDeviceConfigurationRequest,
                                            connection.channelId.value(), connection.txSequence, 0x00, cemi)
             .isOk()) {
-        sendTo(connection.dataEndpoint, packet.span());
+        sendData(connection, packet.span());
     }
     connection.sentMs = nowMs;
 }
 
 void DeviceManagementServer::startNext(Connection& connection, uint32_t nowMs)
 {
-    if (connection.inFlight || connection.queueCount == 0) {
-        return;
+    while (!connection.inFlight && connection.queueCount > 0) {
+        connection.current = connection.queue[connection.queueHead];
+        connection.queueHead = (connection.queueHead + 1u) % kResponseQueueDepth;
+        --connection.queueCount;
+        connection.repetitions = 0;
+        if (connection.stream) {
+            // TCP delivers it; there is no ACK to wait for.
+            transmitCurrent(connection, nowMs);
+            connection.txSequence = static_cast<uint8_t>(connection.txSequence + 1u);
+            continue;
+        }
+        connection.inFlight = true;
+        transmitCurrent(connection, nowMs);
     }
-    connection.current = connection.queue[connection.queueHead];
-    connection.queueHead = (connection.queueHead + 1u) % kResponseQueueDepth;
-    --connection.queueCount;
-    connection.inFlight = true;
-    connection.repetitions = 0;
-    transmitCurrent(connection, nowMs);
 }
 
 void DeviceManagementServer::dropRequestsOf(ChannelId channelId)
@@ -362,7 +402,11 @@ void DeviceManagementServer::terminate(Connection& connection, bool tellClient)
         KNX_LOGI(TAG, "Device Management connection %u closed by the server",
                  static_cast<unsigned>(connection.channelId.value()));
         PacketWriter packet(_txBuffer.span());
-        if (Codec::encodeDisconnectRequest(packet, connection.channelId.value(), _localEndpoint).isOk()) {
+        if (connection.stream) {
+            if (Codec::encodeDisconnectRequest(packet, connection.channelId.value(), kTcpRouteBack).isOk()) {
+                sendStream(connection.route, packet.span());
+            }
+        } else if (Codec::encodeDisconnectRequest(packet, connection.channelId.value(), _localEndpoint).isOk()) {
             sendTo(connection.controlEndpoint, packet.span());
         }
     }
@@ -440,6 +484,167 @@ bool DeviceManagementServer::hasPendingRequest() const
 {
     std::lock_guard<std::mutex> lock(_mutex);
     return _requestCount > 0;
+}
+
+bool DeviceManagementServer::handleStreamFrame(std::span<const uint8_t> frame, const StreamRoute& route)
+{
+    const uint32_t nowMs = now();
+    KnxNetIpHeader header{};
+    if (KnxNetIpCodec::decodeHeader(frame, header).isError()) {
+        return false;
+    }
+    bool notify = false;
+    bool handled = true;
+    {
+        std::lock_guard<std::mutex> lock(_mutex);
+        const size_t requestsBefore = _requestCount;
+        switch (header.serviceType.value()) {
+            case control_packet::kServiceConnectionRequest.value(): {
+                auto request = Codec::decodeConnectRequest(frame);
+                if (request.isError()) {
+                    break;  // malformed: discarded
+                }
+                if (request.value().connectionType != Codec::kConnectionTypeDeviceManagement) {
+                    handled = false;  // another connection type: the owner's
+                    break;
+                }
+                handleStreamConnect(request.value(), route, nowMs);
+                break;
+            }
+            case control_packet::kServiceConnectionStateRequest.value():
+            case control_packet::kServiceDisconnectRequest.value():
+                handleStreamChannelRequest(frame, header.serviceType, route, nowMs);
+                break;
+            case control_packet::kServiceDisconnectResponse.value():
+            case control_packet::kServiceDeviceConfigurationAck.value():
+                // The answer to a DISCONNECT_REQUEST of ours; and "Received
+                // DEVICE_CONFIGURATION_ACK Frames shall be ignored" on TCP.
+                break;
+            case control_packet::kServiceDeviceConfigurationRequest.value(): {
+                auto request =
+                    Codec::decodeConnectionHeaderFrame(frame, control_packet::kServiceDeviceConfigurationRequest);
+                if (request.isError()) {
+                    break;
+                }
+                auto* connection = findConnection(request.value().channelId);
+                if (connection == nullptr || !connection->stream || !connection->route.sameChannel(route)) {
+                    break;  // not this stream's: discarded
+                }
+                connection->lastActivityMs = nowMs;
+                const auto& body = request.value().body;
+                if (body.empty() || body.size() > kMaxCemiBytes) {
+                    break;
+                }
+                if (_requestCount >= kRequestQueueDepth) {
+                    // TCP has no repetition to fall back on.
+                    KNX_LOGW(TAG, "DEVICE_CONFIGURATION_REQUEST dropped: request queue full");
+                    break;
+                }
+                queueRequest(*connection, body);
+                break;
+            }
+            default:
+                handled = false;
+                break;
+        }
+        notify = _requestCount > requestsBefore;
+    }
+    if (notify && _notify) {
+        _notify();
+    }
+    return handled;
+}
+
+void DeviceManagementServer::handleStreamConnect(const control_packet::ConnectRequest& request,
+                                                 const StreamRoute& route, uint32_t nowMs)
+{
+    // "If Control Endpoint is 'Route Back', Data Endpoint must also be
+    // 'Route Back'" (03/08/02 §6.5.1.1.3): over TCP both are.
+    if (!isTcpRouteBack(request.controlEndpoint) || !isTcpRouteBack(request.dataEndpoint)) {
+        return;
+    }
+    const auto refuse = [&](uint8_t status) {
+        KNX_LOGW(TAG, "CONNECT_REQUEST over TCP refused: status 0x%02X", static_cast<unsigned>(status));
+        PacketWriter packet(_txBuffer.span());
+        if (Codec::encodeChannelStatusResponse(packet, control_packet::kServiceConnectionResponse, 0, status).isOk()) {
+            sendStream(route, packet.span());
+        }
+    };
+    // A plain connection, outside any session, is held to the same rule as
+    // over UDP (03/08/09 §2.2.1.4.2).
+    if (route.session == 0 && _plainAllowed && !_plainAllowed()) {
+        refuse(control_packet::kStatusConnectionType);
+        return;
+    }
+    Connection* slot = openConnection();
+    if (slot == nullptr) {
+        refuse(control_packet::kStatusNoMoreConnections);
+        return;
+    }
+    slot->stream = true;
+    slot->route = route;
+    slot->controlEndpoint = kTcpRouteBack;
+    slot->dataEndpoint = kTcpRouteBack;
+    slot->lastActivityMs = nowMs;
+    KNX_LOGI(TAG, "Device Management connection %u opened over TCP%s", static_cast<unsigned>(slot->channelId.value()),
+             route.session != 0 ? " in a secure session" : "");
+    PacketWriter packet(_txBuffer.span());
+    if (Codec::encodeDeviceManagementConnectResponse(packet, slot->channelId.value(), control_packet::kStatusNoError,
+                                                     kTcpRouteBack)
+            .isOk()) {
+        sendStream(route, packet.span());
+    }
+}
+
+void DeviceManagementServer::handleStreamChannelRequest(std::span<const uint8_t> frame, NetIpServiceType service,
+                                                        const StreamRoute& route, uint32_t nowMs)
+{
+    auto request = Codec::decodeChannelEndpointRequest(frame, service);
+    if (request.isError()) {
+        return;
+    }
+    const bool state = service == control_packet::kServiceConnectionStateRequest;
+    const NetIpServiceType responseType =
+        state ? control_packet::kServiceConnectionStateResponse : control_packet::kServiceDisconnectResponse;
+    auto* connection = findConnection(request.value().channelId);
+    // "E_CONNECTION_ID if the referenced connection identifier is used
+    // outside the associated session" (03/08/09 §2.4.1).
+    const bool ours = connection != nullptr && connection->stream && connection->route.sameChannel(route);
+    if (ours) {
+        if (state) {
+            connection->lastActivityMs = nowMs;
+        } else {
+            KNX_LOGI(TAG, "Device Management connection %u closed by the client",
+                     static_cast<unsigned>(connection->channelId.value()));
+            terminate(*connection, false);
+        }
+    }
+    PacketWriter packet(_txBuffer.span());
+    if (Codec::encodeChannelStatusResponse(packet, responseType, request.value().channelId,
+                                           ours ? control_packet::kStatusNoError : control_packet::kStatusConnectionId)
+            .isOk()) {
+        sendStream(route, packet.span());
+    }
+}
+
+void DeviceManagementServer::closeSession(uint8_t connection, uint16_t session)
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    for (auto& entry : _connections) {
+        if (entry.active && entry.stream && entry.route.connection == connection && entry.route.session == session) {
+            terminate(entry, false);
+        }
+    }
+}
+
+void DeviceManagementServer::closeStream(uint8_t connection)
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    for (auto& entry : _connections) {
+        if (entry.active && entry.stream && entry.route.connection == connection) {
+            terminate(entry, false);
+        }
+    }
 }
 
 void DeviceManagementServer::closeAll()

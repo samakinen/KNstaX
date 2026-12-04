@@ -114,6 +114,52 @@ uint8_t connect(Fixture& f)
     return channel;
 }
 
+/// The stream side: frames a stream connection sent, per route.
+struct StreamSent {
+    DeviceManagementServer::StreamRoute route;
+    std::vector<uint8_t> frame;
+
+    uint16_t service() const { return static_cast<uint16_t>((frame[2] << 8) | frame[3]); }
+};
+
+struct StreamFixture : Fixture {
+    std::vector<StreamSent> streamSent;
+    DeviceManagementServer::StreamRoute session{4, 0x0102, 1};
+
+    StreamFixture()
+    {
+        server.setStreamSender([this](const DeviceManagementServer::StreamRoute& route, std::span<const uint8_t> f) {
+            streamSent.push_back(StreamSent{route, std::vector<uint8_t>(f.begin(), f.end())});
+        });
+    }
+
+    bool feedStream(const std::vector<uint8_t>& frame) { return server.handleStreamFrame(frame, session); }
+};
+
+/// A CONNECT_REQUEST over TCP: both HPAIs TCP route back.
+std::vector<uint8_t> tcpConnectRequest()
+{
+    std::vector<uint8_t> body{0x08, 0x02, 0, 0, 0, 0, 0, 0, 0x08, 0x02, 0, 0, 0, 0, 0, 0, 0x02, 0x03};
+    return withHeader(0x0205, body);
+}
+
+std::vector<uint8_t> tcpChannelRequest(uint16_t service, uint8_t channel)
+{
+    return withHeader(service, {channel, 0x00, 0x08, 0x02, 0, 0, 0, 0, 0, 0});
+}
+
+uint8_t connectStream(StreamFixture& f)
+{
+    TEST_ASSERT_TRUE(f.feedStream(tcpConnectRequest()));
+    TEST_ASSERT_EQUAL_UINT32(1, f.streamSent.size());
+    const auto& response = f.streamSent.back();
+    TEST_ASSERT_EQUAL_HEX16(0x0206, response.service());
+    TEST_ASSERT_EQUAL_HEX8(0x00, response.frame[7]);
+    const uint8_t channel = response.frame[6];
+    f.streamSent.clear();
+    return channel;
+}
+
 } // namespace
 
 void setUp(void) {}
@@ -310,6 +356,107 @@ void test_other_services_are_left_to_the_caller(void)
     TEST_ASSERT_EQUAL_UINT32(0, f.sent.size());
 }
 
+// --- Over TCP, in a secure session (03/08/03 §2.3.2 "On TCP") ---------------
+
+void test_tcp_connect_answers_down_the_stream_with_a_tcp_route_back_hpai(void)
+{
+    StreamFixture f;
+    TEST_ASSERT_TRUE(f.feedStream(tcpConnectRequest()));
+    TEST_ASSERT_EQUAL_UINT32(1, f.streamSent.size());
+    TEST_ASSERT_TRUE(f.sent.empty());
+    const std::vector<uint8_t> expected{0x06, 0x10, 0x02, 0x06, 0x00, 0x12, 0x01, 0x00, 0x08,
+                                        0x02, 0,    0,    0,    0,    0,    0,    0x02, 0x03};
+    TEST_ASSERT_EQUAL_UINT32(expected.size(), f.streamSent[0].frame.size());
+    TEST_ASSERT_EQUAL_MEMORY(expected.data(), f.streamSent[0].frame.data(), expected.size());
+    TEST_ASSERT_TRUE(f.streamSent[0].route.sameChannel(f.session));
+}
+
+void test_tcp_connect_with_a_udp_hpai_is_ignored(void)
+{
+    StreamFixture f;
+    TEST_ASSERT_TRUE(f.feedStream(connectRequest(0x03)));
+    TEST_ASSERT_TRUE(f.streamSent.empty());
+    TEST_ASSERT_EQUAL_UINT32(0, f.server.activeConnectionCount());
+}
+
+void test_tcp_requests_are_not_acknowledged_carry_the_session_user_and_answers_need_no_ack(void)
+{
+    StreamFixture f;
+    const uint8_t channel = connectStream(f);
+    TEST_ASSERT_TRUE(f.feedStream(configurationRequest(channel, 0x37, kPropRead)));
+    TEST_ASSERT_TRUE(f.streamSent.empty());  // no DEVICE_CONFIGURATION_ACK
+    // The sequence counter is not evaluated over TCP (03/08/02 §6.5.1.1.1).
+    TEST_ASSERT_TRUE(f.feedStream(configurationRequest(channel, 0x00, kPropRead)));
+    DeviceManagementServer::Request request;
+    TEST_ASSERT_TRUE(f.server.takeRequest(request));
+    TEST_ASSERT_TRUE(request.secured);
+    TEST_ASSERT_EQUAL_UINT8(1, request.user);
+    TEST_ASSERT_TRUE(f.server.takeRequest(request));
+
+    TEST_ASSERT_TRUE(f.server.submitResponse(ChannelId(channel), kPropReadCon).isOk());
+    TEST_ASSERT_TRUE(f.server.submitResponse(ChannelId(channel), kPropReadCon).isOk());
+    TEST_ASSERT_EQUAL_UINT32(2, f.streamSent.size());
+    TEST_ASSERT_EQUAL_HEX16(0x0310, f.streamSent[0].service());
+    // A received ACK is ignored, and nothing is ever repeated.
+    TEST_ASSERT_TRUE(f.feedStream(configurationAck(channel, 0)));
+    f.now += DeviceManagementServer::kRequestTimeoutMs * 4;
+    f.server.poll();
+    TEST_ASSERT_EQUAL_UINT32(2, f.streamSent.size());
+}
+
+void test_tcp_connection_is_reachable_only_through_its_own_session(void)
+{
+    StreamFixture f;
+    const uint8_t channel = connectStream(f);
+    // Another session on the same stream.
+    DeviceManagementServer::StreamRoute other = f.session;
+    other.session = 0x0999;
+    TEST_ASSERT_TRUE(f.server.handleStreamFrame(tcpChannelRequest(0x0207, channel), other));
+    TEST_ASSERT_EQUAL_HEX8(0x21, f.streamSent.back().frame[7]);  // E_CONNECTION_ID
+    TEST_ASSERT_TRUE(f.server.handleStreamFrame(configurationRequest(channel, 0, kPropRead), other));
+    TEST_ASSERT_FALSE(f.server.hasPendingRequest());
+    // Over UDP.
+    TEST_ASSERT_TRUE(f.feed(channelRequest(0x0209, channel)));
+    TEST_ASSERT_EQUAL_HEX8(0x21, f.sent.back().datagram[7]);
+    TEST_ASSERT_EQUAL_UINT32(1, f.server.activeConnectionCount());
+    // Its own session.
+    TEST_ASSERT_TRUE(f.feedStream(tcpChannelRequest(0x0207, channel)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, f.streamSent.back().frame[7]);
+    TEST_ASSERT_TRUE(f.feedStream(tcpChannelRequest(0x0209, channel)));
+    TEST_ASSERT_EQUAL_HEX8(0x00, f.streamSent.back().frame[7]);
+    TEST_ASSERT_EQUAL_UINT32(0, f.server.activeConnectionCount());
+}
+
+void test_session_end_closes_its_connections_without_a_word(void)
+{
+    StreamFixture f;
+    (void)connectStream(f);
+    TEST_ASSERT_TRUE(f.feedStream(configurationRequest(1, 0, kPropRead)));
+    f.server.closeSession(f.session.connection, f.session.session);
+    TEST_ASSERT_TRUE(f.streamSent.empty());
+    TEST_ASSERT_EQUAL_UINT32(0, f.server.activeConnectionCount());
+    TEST_ASSERT_FALSE(f.server.hasPendingRequest());
+
+    (void)connectStream(f);
+    f.server.closeStream(f.session.connection);
+    TEST_ASSERT_EQUAL_UINT32(0, f.server.activeConnectionCount());
+}
+
+void test_secured_service_families_refuse_plain_tcp_but_not_a_session(void)
+{
+    StreamFixture f;
+    f.plainAllowed = false;
+    DeviceManagementServer::StreamRoute plain = f.session;
+    plain.session = 0;
+    plain.user = 0;
+    TEST_ASSERT_TRUE(f.server.handleStreamFrame(tcpConnectRequest(), plain));
+    TEST_ASSERT_EQUAL_HEX8(0x22, f.streamSent.back().frame[7]);
+    TEST_ASSERT_EQUAL_UINT32(0, f.server.activeConnectionCount());
+    f.streamSent.clear();
+    (void)connectStream(f);
+    TEST_ASSERT_EQUAL_UINT32(1, f.server.activeConnectionCount());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -328,5 +475,11 @@ int main(void)
     RUN_TEST(test_heartbeat_for_an_unknown_channel_is_connection_id_error);
     RUN_TEST(test_client_disconnect_closes_and_drops_unanswered_requests);
     RUN_TEST(test_other_services_are_left_to_the_caller);
+    RUN_TEST(test_tcp_connect_answers_down_the_stream_with_a_tcp_route_back_hpai);
+    RUN_TEST(test_tcp_connect_with_a_udp_hpai_is_ignored);
+    RUN_TEST(test_tcp_requests_are_not_acknowledged_carry_the_session_user_and_answers_need_no_ack);
+    RUN_TEST(test_tcp_connection_is_reachable_only_through_its_own_session);
+    RUN_TEST(test_session_end_closes_its_connections_without_a_word);
+    RUN_TEST(test_secured_service_families_refuse_plain_tcp_but_not_a_session);
     return UNITY_END();
 }

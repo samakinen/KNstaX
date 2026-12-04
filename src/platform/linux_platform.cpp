@@ -30,6 +30,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/ioctl.h>
 #include <array>
 #include <bit>
@@ -325,7 +326,33 @@ public:
     class LinuxTcpSocket : public TcpSocket {
     public:
         LinuxTcpSocket() = default;
+        /// An accepted connection; reads never block.
+        explicit LinuxTcpSocket(int acceptedFd) : _fd(acceptedFd)
+        {
+            const int flags = ::fcntl(_fd, F_GETFL, 0);
+            (void)::fcntl(_fd, F_SETFL, flags | O_NONBLOCK);
+            struct sockaddr_in local{};
+            socklen_t llen = sizeof(local);
+            if (::getsockname(_fd, reinterpret_cast<struct sockaddr*>(&local), &llen) == 0) {
+                _localAddr = IpAddress(local.sin_addr.s_addr);
+                _localPort = ntohs(local.sin_port);
+            }
+        }
         ~LinuxTcpSocket() override { close(); }
+
+        int readAvailable(std::span<uint8_t> buffer) override {
+            if (_fd < 0 || buffer.empty()) {
+                return -1;
+            }
+            const ssize_t rc = ::recv(_fd, buffer.data(), buffer.size(), MSG_DONTWAIT);
+            if (rc > 0) {
+                return static_cast<int>(rc);
+            }
+            if (rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+                return 0;
+            }
+            return -1;  // 0: the peer closed the stream
+        }
 
         knx::util::Result<void> connect(IpAddress destAddr, uint16_t destPort) override {
             if (_fd >= 0) {
@@ -413,6 +440,56 @@ public:
         int _fd{-1};
         IpAddress _localAddr{IpAddress(0)};
         uint16_t _localPort{0};
+    };
+
+    class LinuxTcpListener : public TcpListener {
+    public:
+        ~LinuxTcpListener() override { close(); }
+
+        knx::util::Result<void> open(uint16_t port) override {
+            close();
+            _fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (_fd < 0) {
+                return knx::util::ErrorCode::ResourceUnavailable;
+            }
+            const int reuse = 1;
+            (void)::setsockopt(_fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+            struct sockaddr_in local{};
+            local.sin_family = AF_INET;
+            local.sin_addr.s_addr = htonl(INADDR_ANY);
+            local.sin_port = htons(port);
+            if (::bind(_fd, reinterpret_cast<struct sockaddr*>(&local), sizeof(local)) != 0
+                || ::listen(_fd, 2) != 0) {
+                close();
+                return knx::util::ErrorCode::OperationFailed;
+            }
+            const int flags = ::fcntl(_fd, F_GETFL, 0);
+            (void)::fcntl(_fd, F_SETFL, flags | O_NONBLOCK);
+            return knx::util::Result<void>::ok();
+        }
+
+        void close() override {
+            if (_fd >= 0) {
+                ::close(_fd);
+                _fd = -1;
+            }
+        }
+
+        bool isOpen() const override { return _fd >= 0; }
+
+        std::unique_ptr<TcpSocket> accept() override {
+            if (_fd < 0) {
+                return nullptr;
+            }
+            const int accepted = ::accept(_fd, nullptr, nullptr);
+            if (accepted < 0) {
+                return nullptr;
+            }
+            return std::make_unique<LinuxTcpSocket>(accepted);
+        }
+
+    private:
+        int _fd{-1};
     };
 
     class LinuxUdpSocket : public UdpSocket {
@@ -696,6 +773,10 @@ public:
 
     std::unique_ptr<TcpSocket> createTcpSocket() override {
         return std::make_unique<LinuxTcpSocket>();
+    }
+
+    std::unique_ptr<TcpListener> createTcpListener() override {
+        return std::make_unique<LinuxTcpListener>();
     }
 };
 

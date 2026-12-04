@@ -38,6 +38,14 @@ namespace netip {
  * the confirmation back (submitResponse()). Both sides are guarded by one
  * mutex.
  *
+ * Over TCP (handleStreamFrame()) the same connection lives in a stream, most
+ * often inside a KNXnet/IP Secure session: both HPAIs are TCP route back, no
+ * DEVICE_CONFIGURATION_ACK is sent and received ones are ignored (03/08/03
+ * §2.3.2, "On TCP"), the sequence counter is not evaluated (03/08/02
+ * §6.5.1.1.1), and the connection is reachable only through the stream and
+ * session that opened it: a CONNECTIONSTATE_REQUEST or DISCONNECT_REQUEST
+ * from anywhere else gets E_CONNECTION_ID (03/08/09 §2.4.1).
+ *
  * Device Management version 1: the cEMI Transport Layer of version 2 is not
  * offered, so a cEMI T_Data request is acknowledged and ignored (03/08/03
  * §2.6.1.2, "General exception handling").
@@ -64,15 +72,35 @@ public:
 
     using Cemi = util::FixedVector<uint8_t, kMaxCemiBytes>;
 
+    /// Where a connection opened over a stream answers: the owner's number
+    /// for the TCP connection, and the secure session in it (0: plain TCP)
+    /// with that session's user.
+    struct StreamRoute {
+        uint8_t connection{0};
+        uint16_t session{0};
+        uint8_t user{0};
+
+        bool sameChannel(const StreamRoute& other) const
+        {
+            return connection == other.connection && session == other.session;
+        }
+    };
+
     struct Request {
         ChannelId channelId{ChannelId::invalid()};
         Cemi cemi{};
+        /// Received in a KNXnet/IP Secure session, as @ref user.
+        bool secured{false};
+        uint8_t user{0};
     };
 
     /// Sends one datagram to an endpoint.
     using DatagramSender =
         util::InplaceFunction<void(IpAddress address, uint16_t port, std::span<const uint8_t> datagram),
                               ::knx::config::callbackBytes(32)>;
+    /// Sends one frame on a stream, wrapped for its session if it has one.
+    using StreamSender = util::InplaceFunction<void(const StreamRoute& route, std::span<const uint8_t> frame),
+                                               ::knx::config::callbackBytes(32)>;
     /// Whether a plain (unsecured) connection may be opened now: false while
     /// PID_SECURED_SERVICE_FAMILIES requires security for Device Management
     /// (03/08/09 §2.2.1.4.2).
@@ -89,6 +117,7 @@ public:
 
     /// Set before the first datagram.
     void setDatagramSender(DatagramSender sender) { _send = std::move(sender); }
+    void setStreamSender(StreamSender sender) { _streamSend = std::move(sender); }
     void setPlainAccessCheck(PlainAccessCheck check) { _plainAllowed = std::move(check); }
     void setRequestNotifier(RequestNotifier notifier) { _notify = std::move(notifier); }
     void setClock(Clock clock) { _clock = std::move(clock); }
@@ -104,6 +133,19 @@ public:
      * another type), for the caller to pass on.
      */
     bool handleDatagram(std::span<const uint8_t> datagram, IpAddress source, uint16_t sourcePort);
+
+    /**
+     * Handle a frame received on a stream, through @p route (inside a secure
+     * session the frame as unwrapped). Returns false when it is not Device
+     * Management.
+     */
+    bool handleStreamFrame(std::span<const uint8_t> frame, const StreamRoute& route);
+
+    /// The secure session @p session on stream @p connection ended: its
+    /// connections close without a word (03/08/09 §2.4.2).
+    void closeSession(uint8_t connection, uint16_t session);
+    /// The stream ended: every connection in it closes (03/08/02 §6.5.1.2).
+    void closeStream(uint8_t connection);
 
     /// Run the timers: repetition of unacknowledged confirmations, and the
     /// end of connections that stopped sending heartbeats.
@@ -131,6 +173,8 @@ private:
         IpAddress remoteAddress{IpAddress(0)};
         control_packet::HpaiEndpoint controlEndpoint{};
         control_packet::HpaiEndpoint dataEndpoint{};
+        bool stream{false};
+        StreamRoute route{};
         uint8_t expectedRxSequence{0};
         uint8_t txSequence{0};
         uint32_t lastActivityMs{0};
@@ -165,9 +209,19 @@ private:
     void terminate(Connection& connection, bool tellClient);
     void dropRequestsOf(ChannelId channelId);
     void sendTo(const control_packet::HpaiEndpoint& endpoint, std::span<const uint8_t> datagram);
+    /// To the client's data endpoint, or down its stream.
+    void sendData(const Connection& connection, std::span<const uint8_t> frame);
+    void sendStream(const StreamRoute& route, std::span<const uint8_t> frame);
+    Connection* openConnection();
+    void queueRequest(Connection& connection, std::span<const uint8_t> cemi);
+    void handleStreamConnect(const control_packet::ConnectRequest& request, const StreamRoute& route,
+                             uint32_t nowMs);
+    void handleStreamChannelRequest(std::span<const uint8_t> frame, NetIpServiceType service,
+                                    const StreamRoute& route, uint32_t nowMs);
 
     mutable std::mutex _mutex;
     DatagramSender _send{};
+    StreamSender _streamSend{};
     PlainAccessCheck _plainAllowed{};
     RequestNotifier _notify{};
     Clock _clock{};
