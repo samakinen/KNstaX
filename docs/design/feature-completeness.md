@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed**, 3 December 2026. Nothing implemented. Sizes and savings are estimates from the source, not measurements |
+| Status | **In progress**, 4 December 2026: phase A, most of phases B and C, and the size work of §8 done (§7); KNXnet/IP Device Management, the cEMI Server object, PHYS_IACK and the structural optimisations open. Bench checks of §5 not run (no bus) |
 | Goal | KNstaX feature complete for the profiles it presents (System B 07B0 on TP1, KNX IP Device Class C, the TP1 coupler), as close to the specification as the hardware at hand allows, and leaner on the hot paths |
 | Builds on | [knx_conformance_status.md](../reference/knx_conformance_status.md) "Known gaps", [tp1_bitbang_isr.md](../reference/tp1_bitbang_isr.md) §9, [cortex-m-tpuart2-support.md](cortex-m-tpuart2-support.md) §3.8, [memory-reductions.md](memory-reductions.md) |
 
@@ -219,7 +219,64 @@ In addition to the lists in the reference documents:
 6. G15: TP-UART2 §3.8 items 1–5.
 7. W12/W13: ETS6 adding a Habinari IP device to a secured backbone.
 
-## 6. Open questions
+## 6. Open questions (answered 4 December 2026)
+
+Settled from The KNX Standard v3.0.0:
+
+- **G24.** 03/05/01, Association Table Realisation Type 6: "In case of
+  transmission the first matching entry in the Association Table shall be
+  used"; "No other sorting shall be required". 03/03/07 §2.2.2: the other
+  ASAPs on that TSAP are updated locally.
+- **G3.** 03/03/07 defines A_PropertyExtValue_InfoReport as an unconfirmed
+  point-to-point report that the receiver "shall not respond" to, and names no
+  sender, trigger, destination or property; the Data Security profile's test
+  column reads "To be completed". Nothing to send; a received one is not
+  answered.
+- **G19.** PID_L2_COUPLER_TYPE and PID_HOP_COUNT are set by the tool
+  (DMP_InterfaceObject_Write_R); PID_HOP_COUNT is the hop count used towards
+  media without one. Kept and persisted.
+- **G20.** TP1 is a closed medium without the system broadcast mode (03/03/03:
+  "KNX closed media ... only support the broadcast communication mode");
+  ROUTE_LAST applies towards PL110 and RF only. No change.
+- **G6.** A_Link is E-Mode device linking (Volume 6); Coupler Model 2.0 asks a
+  coupler only for the Type 3 filter table. Out of profile.
+- **G4.** 03/05/02 §2.17.1.4: "between 0 s and 1 s". A_SystemNetworkParameter_
+  Write is defined only for the RF Medium Object.
+- **G13.** 03/02/02 §2.3.4 gives no window beyond "< 3 bit times".
+- **G1.** Volume 6 Annex A (07B0h, 57B0h, the coupler column) and the Data
+  Security profile; transcribed into `property_access_levels.hpp`.
+
+## 7. Progress (4 December 2026)
+
+All on KNstaX `main`, local. Host tests 172/172 after every package.
+
+| Package | Commit | Notes |
+|---|---|---|
+| W3, W4 | `TP1: one outcome event per frame...` | `BitBangEventPump` shared by the ESP-IDF and virtual drivers; `reportsEveryTxOutcome`; control bits 1..0 cleared in the ISR core |
+| W1 (G24), O1, O2, O6, O9 | `Group objects transmit on their first association only` | **Changes the wire**: one telegram per publish instead of one per association |
+| — (found on the way) | `Application Program object: private properties above 200` | The object used PIDs 14-25, general property identifiers |
+| W2 (G1), W0, G3 | `Property access levels from the profile tables...` | Reads are level-checked too |
+| W5 (G4, G5) | `NM_Read_SerialNumber_By_ProgrammingMode answers after a random wait` | |
+| W6 (G18), G19, G20, G6 | `Coupler: configuration applied as written...` | |
+| W7 (G13) | `TP1 bit-bang: bus accesses spread at random` | Kconfig `KNX_TP1_BITBANG_ACCESS_FAIRNESS`, default on |
+| O11, §8 | `Smaller: unused private properties gone...` | |
+
+Not done: W8 (DPT in descriptions), W9 (PHYS_IACK), W10's LTE services, W11
+(kept: profile-foreign services still reach the product, which the standard
+allows), W12-W14 (KNXnet/IP Device Management, secure session server, cEMI
+Server object), O3-O5, O7, O8, O10, O12.
+
+## 8. The H8i8o flash budget
+
+The H8i8o standard variant (GD32F103, Data Secure, 120 KiB for the image) had
+88 B free at `c88cead`. Phase A added about 1 KiB and overflowed it by 944 B.
+Recovered: the Application Program object's eleven unused private properties
+(handlers, persisted records, the string writer that allocated), the unused
+`ConnectionStateMachine` event handler and two other `std::function`s, and a
+packed, feature-gated access-level table. Result: 121,568 B, 1,312 B free.
+Any further package that reaches `tp1-small` must be measured against this.
+
+## 9. Open questions (as first written)
 
 - **G24:** how ETS6 orders a System B association table, so the sending address can be recognised.
 - **G3:** which properties send `A_PropertyExtValue_InfoReport`, when, and to whom.
