@@ -111,6 +111,8 @@ enum class ReferencePropertyId : uint8_t {
     // KNXnet/IP Secure PIDs (DIN EN ISO 22510:2021, §5.7.2.5)
     KnxNetIpTunnellingUsers = 97,           // PID_TUNNELLING_USERS (03_08_09 §2.3.1.8): access control table for non-management tunnel users
     KnxNetIpBackboneKey = 91,               // PID_BACKBONE_KEY: 16-byte AES-128 key for secure multicast group
+    KnxNetIpDeviceAuthenticationCode = 92,  // PID_DEVICE_AUTHENTICATION_CODE (03_08_09 §2.3.1.3)
+    KnxNetIpPasswordHashes = 93,            // PID_PASSWORD_HASHES (03_08_09 §2.3.1.4): one per user, user 1 first
     KnxNetIpMulticastLatencyTolerance = 95, // PID_MULTICAST_LATENCY_TOLERANCE (03_08_09 §2.3.1.6): ms, default 2000
     KnxNetIpSyncLatencyFraction = 96,       // PID_SYNC_LATENCY_FRACTION (03_08_09 §2.3.1.7): PDT_SCALING, default 1Ah
     KnxNetIpSecuredServiceFamilies = 94,    // PID_SECURED_SERVICE_FAMILIES: per-family secure enforcement flags
@@ -344,6 +346,11 @@ std::span<const PropertyDeclaration> referenceObjectProperties(InterfaceObjectTy
             entry(toPid(ReferencePropertyId::KnxNetIpTunnellingUsers), PDT::GenericData, PA::ReadWrite, 0xFFFFu),
             // Persisted: see InterfaceObjectManager::persistedProperties().
             entry(toPid(ReferencePropertyId::KnxNetIpBackboneKey), PDT::Generic16, PA::ReadWrite, 1),
+            // Secure unicast sessions (03/08/09 §2.3.1.3, §2.3.1.4); never
+            // readable, written only with the Tool Key. Eight users: the
+            // management user and seven more.
+            entry(toPid(ReferencePropertyId::KnxNetIpDeviceAuthenticationCode), PDT::Generic16, PA::ReadWrite, 1),
+            entry(toPid(ReferencePropertyId::KnxNetIpPasswordHashes), PDT::Generic16, PA::ReadWrite, 8),
             entry(toPid(ReferencePropertyId::KnxNetIpMulticastLatencyTolerance), PDT::UnsignedInt, PA::ReadWrite, 1),
             entry(toPid(ReferencePropertyId::KnxNetIpSyncLatencyFraction), PDT::UnsignedChar, PA::ReadWrite, 1),
             // PDT_FUNCTION, not stored data: 03/08/09 §2.3.1.5 defines it as a

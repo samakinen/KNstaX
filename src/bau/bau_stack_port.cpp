@@ -490,6 +490,12 @@ util::Result<void> BusAccessStackPort::localMasterReset(application::EraseCode e
     return _application->managementServer().localMasterReset(eraseCode);
 }
 
+bool BusAccessStackPort::permitsToolManagement(uint16_t objectType, uint16_t propertyId, bool write)
+{
+    return _application != nullptr
+        && _application->managementServer().permitsToolPropertyAccess(objectType, propertyId, write);
+}
+
 bool BusAccessStackPort::permitsAnonymousManagement(application::APCIService service, uint16_t objectType,
                                                     uint16_t propertyId, bool write, uint8_t requiredLevel)
 {

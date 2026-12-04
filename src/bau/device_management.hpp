@@ -102,7 +102,8 @@ public:
     void setRoutingMulticastAddressCallback(ManagementControl::RoutingMulticastAddressCallback callback);
     /// Answer one cEMI local management message (KNXnet/IP Device
     /// Management); see ManagementControl::handleLocalManagement().
-    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response);
+    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response,
+                                               bool managementUser = false);
 #endif
 
 private:

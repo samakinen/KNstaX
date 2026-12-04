@@ -100,6 +100,10 @@ public:
     /// Whether an anonymous, unsecured management client may use @p service
     /// on this property (Security Mode, Access Policy, A_Authorize level);
     /// see ManagementServer::permitsAnonymousPropertyAccess().
+    /// Whether the Tool (secured with the Tool Key, A+C) may make this
+    /// property access: what the management user of a KNXnet/IP Secure
+    /// session gets.
+    bool permitsToolManagement(uint16_t objectType, uint16_t propertyId, bool write);
     bool permitsAnonymousManagement(application::APCIService service, uint16_t objectType, uint16_t propertyId,
                                     bool write, uint8_t requiredLevel);
     void processBackgroundWork();

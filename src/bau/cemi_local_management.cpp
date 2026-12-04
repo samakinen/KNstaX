@@ -103,15 +103,25 @@ CemiError readError(util::ErrorCode code)
 } // namespace
 
 util::Result<size_t> DeviceManagement::handleLocalManagement(std::span<const uint8_t> request,
-                                                             std::span<uint8_t> response)
+                                                             std::span<uint8_t> response, bool managementUser)
 {
-    // Device Management v1 is anonymous: no Data Security, role "unlisted"
-    // (03/08/09 §2.2.1.4.3). It gets what an unsecured request over the bus
-    // from a partner that has not authorised gets, and no more.
-    const auto permitted = [this](application::APCIService service, InterfaceObjectType objectType,
-                                  application::PropertyID propertyId, bool write, uint8_t requiredLevel) {
-        return _stackPort != nullptr
-            && _stackPort->permitsAnonymousManagement(service, objectType.value(),
+    // Plain Device Management is anonymous: no Data Security, role
+    // "unlisted" (03/08/09 §2.2.1.4.3). It gets what an unsecured request over
+    // the bus from a partner that has not authorised gets, and no more. In a
+    // secure session authenticated as the management user it has the Tool's
+    // rights ("The management user (= User ID 01h) shall always be granted
+    // full access", §2.2.1.4): only the Access Policies that admit nobody,
+    // such as reading key material, still refuse it.
+    const auto permitted = [this, managementUser](application::APCIService service, InterfaceObjectType objectType,
+                                                  application::PropertyID propertyId, bool write,
+                                                  uint8_t requiredLevel) {
+        if (_stackPort == nullptr) {
+            return false;
+        }
+        if (managementUser) {
+            return _stackPort->permitsToolManagement(objectType.value(), static_cast<uint16_t>(propertyId), write);
+        }
+        return _stackPort->permitsAnonymousManagement(service, objectType.value(),
                                                       static_cast<uint16_t>(propertyId), write, requiredLevel);
     };
 
@@ -252,9 +262,10 @@ util::Result<size_t> DeviceManagement::handleLocalManagement(std::span<const uin
 
         case kMResetReq:
             // No confirmation; the DEVICE_CONFIGURATION_ACK is already out.
-            if (_stackPort == nullptr || !_stackPort->permitsAnonymousManagement(
-                                             application::APCIService::Restart, 0, 0, true,
-                                             0xFFu)) {
+            if (!managementUser
+                && (_stackPort == nullptr
+                    || !_stackPort->permitsAnonymousManagement(application::APCIService::Restart, 0, 0, true,
+                                                               0xFFu))) {
                 KNX_LOGW(TAG, "M_Reset.req refused: Security Mode is on");
                 return size_t{0};
             }

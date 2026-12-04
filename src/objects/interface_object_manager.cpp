@@ -150,6 +150,8 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         // that did not survive that reset would never become active at all.
         {knxNetIp, static_cast<PID>(66)},
         {knxNetIp, static_cast<PID>(91)},  // PID_BACKBONE_KEY
+        {knxNetIp, static_cast<PID>(92)},  // PID_DEVICE_AUTHENTICATION_CODE
+        {knxNetIp, static_cast<PID>(93)},  // PID_PASSWORD_HASHES
         {knxNetIp, static_cast<PID>(95)},  // PID_MULTICAST_LATENCY_TOLERANCE
         {knxNetIp, static_cast<PID>(96)},  // PID_SYNC_LATENCY_FRACTION
         // 03/05/01 §4.5.5, §4.5.6, §4.5.13, and the two a tool sets with

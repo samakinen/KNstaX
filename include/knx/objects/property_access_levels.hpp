@@ -88,6 +88,8 @@ inline constexpr PropertyAccessLevelEntry kPropertyAccessLevels[] = {
     {11, 56, 3, 1},  // PID_IP_CAPABILITIES
     {11, 78, 3, 1},  // PID_ROUTING_BUSY_WAIT_TIME
     {11, 91, 2, 2},  // PID_BACKBONE_KEY (not readable at all)
+    {11, 92, 2, 2},  // PID_DEVICE_AUTHENTICATION_CODE (not readable at all)
+    {11, 93, 2, 2},  // PID_PASSWORD_HASHES (not readable at all)
     {11, 94, 3, 2},  // PID_SECURED_SERVICE_FAMILIES
     {11, 95, 3, 2},  // PID_MULTICAST_LATENCY_TOLERANCE
     {11, 96, 3, 2},  // PID_SYNC_LATENCY_FRACTION

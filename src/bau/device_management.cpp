@@ -1611,9 +1611,9 @@ void ManagementControl::setRoutingMulticastAddressCallback(RoutingMulticastAddre
 }
 
 util::Result<size_t> ManagementControl::handleLocalManagement(std::span<const uint8_t> request,
-                                                              std::span<uint8_t> response)
+                                                              std::span<uint8_t> response, bool managementUser)
 {
-    return _management.handleLocalManagement(request, response);
+    return _management.handleLocalManagement(request, response, managementUser);
 }
 #endif
 

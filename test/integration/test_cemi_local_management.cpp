@@ -47,10 +47,10 @@ struct Device {
     }
     ~Device() { bau->close(); }
 
-    std::vector<uint8_t> exchange(std::vector<uint8_t> request)
+    std::vector<uint8_t> exchange(std::vector<uint8_t> request, bool managementUser = false)
     {
         std::array<uint8_t, 300> response{};
-        const auto answered = bau->management().handleLocalManagement(request, response);
+        const auto answered = bau->management().handleLocalManagement(request, response, managementUser);
         TEST_ASSERT_TRUE(answered.isOk());
         return {response.begin(), response.begin() + static_cast<std::ptrdiff_t>(answered.value())};
     }
@@ -168,6 +168,48 @@ void test_key_material_is_not_readable(void)
     TEST_ASSERT_EQUAL_UINT32(8, response.size());
     TEST_ASSERT_EQUAL_HEX8(0x00, response[5] & 0xF0);  // NoE 0: refused
 }
+
+// In a KNXnet/IP Secure session authenticated as the management user the
+// Tool's rights apply (03/08/09 §2.2.1.4).
+void test_management_user_writes_in_security_mode(void)
+{
+    Device device;
+    device.bau->securityObject().setSecurityMode(objects::SecurityMode::Enabled);
+    const auto write = device.exchange({0xF6, 0x00, 0x00, 0x01, 0x36, 0x10, 0x01, 0x01}, true);
+    assertBytes({0xF5, 0x00, 0x00, 0x01, 0x36, 0x10, 0x01}, write);
+    TEST_ASSERT_TRUE(device.bau->management().commissioningModeEnabled());
+}
+
+#if KNX_FEATURE_NETIP
+// KNXnet/IP Parameter Object (11): PID_BACKBONE_KEY (91), PID_DEVICE_
+// AUTHENTICATION_CODE (92), PID_PASSWORD_HASHES (93), Access Policy 008/008:
+// never readable, written only with the Tool Key (03/08/09 §2.3.1).
+void test_ip_secure_keys_are_never_read_and_written_only_by_the_management_user(void)
+{
+    Device device;
+    std::vector<uint8_t> write{0xF6, 0x00, 0x0B, 0x01, 0x5C, 0x10, 0x01};
+    write.insert(write.end(), 16, 0x5A);
+    // Plain: refused, Security Mode or not.
+    const auto plain = device.exchange(write);
+    TEST_ASSERT_EQUAL_UINT32(8, plain.size());
+    TEST_ASSERT_EQUAL_HEX8(0x05, plain[7]);  // Read Only
+    // The management user writes it ...
+    const auto secured = device.exchange(write, true);
+    assertBytes({0xF5, 0x00, 0x0B, 0x01, 0x5C, 0x10, 0x01}, secured);
+    const auto stored = device.bau->management().referenceObjectPropertyValue(
+        InterfaceObjectType::knxNetIpParameter(), static_cast<application::PropertyID>(92));
+    TEST_ASSERT_EQUAL_UINT32(16, stored.size());
+    TEST_ASSERT_EQUAL_HEX8(0x5A, stored[0]);
+    // ... and nobody reads it, the management user included.
+    for (const uint8_t pid : {uint8_t{91}, uint8_t{92}, uint8_t{93}}) {
+        for (const bool managementUser : {false, true}) {
+            const auto read = device.exchange({0xFC, 0x00, 0x0B, 0x01, pid, 0x10, 0x01}, managementUser);
+            TEST_ASSERT_EQUAL_UINT32(8, read.size());
+            TEST_ASSERT_EQUAL_HEX8(0x00, read[5] & 0xF0);
+        }
+    }
+}
+#endif
 #endif
 
 int main(void)
@@ -186,6 +228,10 @@ int main(void)
 #if KNX_SECURE_ENABLED
     RUN_TEST(test_security_mode_refuses_writes_but_not_reads);
     RUN_TEST(test_key_material_is_not_readable);
+    RUN_TEST(test_management_user_writes_in_security_mode);
+#if KNX_FEATURE_NETIP
+    RUN_TEST(test_ip_secure_keys_are_never_read_and_written_only_by_the_management_user);
+#endif
 #endif
     return UNITY_END();
 }

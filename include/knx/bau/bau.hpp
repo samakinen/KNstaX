@@ -779,7 +779,10 @@ public:
      * the message has none (M_Reset.req, which restarts the device, and the
      * cEMI Transport Layer requests of Device Management v2, ignored).
      */
-    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response);
+    /// @p managementUser: received in a KNXnet/IP Secure session
+    /// authenticated as the management user (User ID 1).
+    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response,
+                                               bool managementUser = false);
 #endif
 
     /// Write a property of a reference interface object (Router, KNXnet/IP

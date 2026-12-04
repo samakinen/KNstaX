@@ -1250,6 +1250,21 @@ bool ManagementServer::isPropertyAccessPermitted(uint16_t objectType,
         // value", and key material is never readable in plain either.
         return securityObjectAccessPermitted(propertyId, write, security);
     }
+    if (objectType == kKnxNetIpParameterObjectType) {
+        switch (propertyId) {
+            case 91:  // PID_BACKBONE_KEY
+            case 92:  // PID_DEVICE_AUTHENTICATION_CODE
+            case 93:  // PID_PASSWORD_HASHES
+                // Access Policy 008/008: "shall not be readable and shall
+                // only be writable using Application Layer services secured
+                // with the Tool Key" (03/08/09 §2.3.1.2-§2.3.1.4).
+                return write && security.toolSecured();
+            case 97:  // PID_TUNNELLING_USERS, 00C/00C (§2.3.1.8)
+                return security.toolSecured();
+            default:
+                break;
+        }
+    }
 #else
     // No Security Interface Object in this build: there is nothing to protect.
     (void)objectType;

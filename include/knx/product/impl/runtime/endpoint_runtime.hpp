@@ -313,12 +313,13 @@ public:
     }
 
     /// See bau::ManagementControl::handleLocalManagement.
-    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response)
+    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response,
+                                               bool managementUser = false)
     {
         if (!_bau) {
             return util::ErrorCode::NotInitialized;
         }
-        return _bau->management().handleLocalManagement(request, response);
+        return _bau->management().handleLocalManagement(request, response, managementUser);
     }
 
     /// See bau::ManagementControl::securedServiceFamilyVersion.

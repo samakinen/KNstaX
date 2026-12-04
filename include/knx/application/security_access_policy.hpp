@@ -30,6 +30,9 @@ namespace application {
 
 /// Interface Object Type of the Security Interface Object (03/05/01 §6.3).
 inline constexpr uint16_t kSecurityInterfaceObjectType = 17u;
+/// The KNXnet/IP Parameter Object, whose IP Secure properties have Access
+/// Policies of their own (03/08/09 §2.3.1).
+inline constexpr uint16_t kKnxNetIpParameterObjectType = 11u;
 
 /**
  * @brief May this request touch a property of the Security Interface Object?
