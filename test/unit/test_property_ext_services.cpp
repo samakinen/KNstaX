@@ -21,6 +21,7 @@
 #include "knx/objects/interface_object_manager.hpp"
 #include "knx/objects/application_program_object.hpp"
 #include "knx/objects/property_access_levels.hpp"
+#include "knx/objects/property_datapoint_types.hpp"
 #include <unity.h>
 
 #include <array>
@@ -603,6 +604,37 @@ void test_PropertyExtDescription_MissingPropertyIsAllZero(void) {
     TEST_ASSERT_EQUAL(0, response.writeLevel);
 }
 
+void test_PropertyExtDescription_ReportsTheDatapointTypeOf0305_01(void) {
+    // 03/05/01 §4.2.1: PID_OBJECT_TYPE is DPT_PropDataType (7.010), on every
+    // object.
+    Fixture f;
+    for (const auto type : kCoreObjects) {
+        const auto response = f.extDescribe(type.value(), static_cast<uint16_t>(PropertyID::ObjectType), 0);
+        TEST_ASSERT_EQUAL(7, response.dptMain);
+        TEST_ASSERT_EQUAL(10, response.dptSub);
+    }
+    // PID_PROGMODE names none: "both DPT fields shall be set to zero".
+    const auto progMode = f.extDescribe(kDeviceObjectType, static_cast<uint16_t>(kProgMode), 0);
+    TEST_ASSERT_EQUAL(0, progMode.dptMain);
+    TEST_ASSERT_EQUAL(0, progMode.dptSub);
+}
+
+void test_PropertyDatapointType_TableLookups(void) {
+    using knx::objects::propertyDatapointType;
+    static_assert(propertyDatapointType(InterfaceObjectType(0), PropertyID::SerialNumber).main == 221);
+    static_assert(propertyDatapointType(InterfaceObjectType(0), PropertyID::SerialNumber).sub == 1);
+    // A Device Object property, not a general one.
+    static_assert(propertyDatapointType(InterfaceObjectType(0), static_cast<PropertyID>(71)).main == 7);
+    static_assert(propertyDatapointType(InterfaceObjectType(1), static_cast<PropertyID>(71)).main == 0);
+#if KNX_FEATURE_NETIP
+    // A sub number above 999.
+    static_assert(propertyDatapointType(InterfaceObjectType(8), static_cast<PropertyID>(53)).main == 22);
+    static_assert(propertyDatapointType(InterfaceObjectType(8), static_cast<PropertyID>(53)).sub == 1000);
+    static_assert(propertyDatapointType(InterfaceObjectType(8), static_cast<PropertyID>(54)).sub == 1001);
+#endif
+    TEST_ASSERT_EQUAL(7, propertyDatapointType(InterfaceObjectType(3), PropertyID::ObjectType).main);
+}
+
 // ---------------------------------------------------------------------------
 // Classic and extended services describe the same objects
 // ---------------------------------------------------------------------------
@@ -828,6 +860,8 @@ int main(void) {
     RUN_TEST(test_PropertyExtDescription_IndexZeroIsObjectType);
     RUN_TEST(test_PropertyExtDescription_OtherTypeIsAnsweredAsTypeZero);
     RUN_TEST(test_PropertyExtDescription_MissingPropertyIsAllZero);
+    RUN_TEST(test_PropertyExtDescription_ReportsTheDatapointTypeOf0305_01);
+    RUN_TEST(test_PropertyDatapointType_TableLookups);
 
     RUN_TEST(test_ClassicAndExtendedDescriptionsAgreeOnEveryIndex);
     RUN_TEST(test_GroupObjectTableBehavesTheSameThroughBothFamilies);

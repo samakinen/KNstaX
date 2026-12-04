@@ -261,9 +261,10 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 | W7 (G13) | `TP1 bit-bang: bus accesses spread at random` | Kconfig `KNX_TP1_BITBANG_ACCESS_FAIRNESS`, default on |
 | O11, §8 | `Smaller: unused private properties gone...` | |
 | W12 (G21), plain | `KNXnet/IP Device Management server` | On the routing socket of a routing product; Device Management v1 (M_Prop*, M_FuncProp*, M_Reset). The secure session (W13) is still needed on a secured backbone |
+| W8 (G2) | `Property descriptions carry the Datapoint Type...` | The 19 properties for which 03/05/01 names one; +112 B on the H8i8o standard image |
 | O5 | — | Measured and dropped: a length and 32-bit hash in place of the TPDU copy cost 40 B of flash on the H8i8o standard image, where flash is the scarce resource, to save heap nobody is short of |
 
-Not done: W8 (DPT in descriptions), W9 (PHYS_IACK), W10's LTE services, W11
+Not done: W9 (PHYS_IACK), W10's LTE services, W11
 (kept: profile-foreign services still reach the product, which the standard
 allows), W12's cEMI Transport Layer (Device Management v2) and TCP, W13
 (secure session server), W14 (cEMI Server object), O3, O4, O7, O8, O10, O12.

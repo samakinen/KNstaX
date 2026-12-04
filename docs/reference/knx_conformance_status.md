@@ -57,7 +57,7 @@ function property services use E_EXCEED_MAX_APDU_LENGTH, the classic function pr
 | A_PropertyExtValue_Read / _Response | 0x1CC / 0x1CD | 12-bit object instance and property ID; start_index 0 answers the element count. The Device Object's PID_IO_LIST (71), mandatory with these services (03/05/01 §4.3.22), lists the interface object types in object-index order |
 | A_PropertyExtValue_WriteCon / _WriteConRes | 0x1CE / 0x1CF | Confirmed write; answers with a return code even on refusal |
 | A_PropertyExtValue_WriteUnCon | 0x1D0 | Unconfirmed; never answers, not even on failure |
-| A_PropertyExtDescription_Read / _Response | 0x1D2 / 0x1D3 | Description type zero; DPT main/sub reported as 0 (not tracked per property) |
+| A_PropertyExtDescription_Read / _Response | 0x1D2 / 0x1D3 | Description type zero; DPT main/sub as 03/05/01 names them, otherwise 0 |
 | A_FunctionPropertyExtCommand | 0x1D4 | Answers with A_FunctionPropertyExtState_Response |
 | A_FunctionPropertyExtState_Read / _Response | 0x1D5 / 0x1D6 | Return code precedes the data, unlike the value services. Reaches the same object functions as the classic services, but addressed by object type + instance and answering in the unified return-code space of §3.4.8.3 — the two sets are different code spaces, not the same numbers at different widths |
 | A_NetworkParameter_Read / _Response / _Write | 0x3DA / 0x3DB / 0x3E4 | Silent when the device does not expose the parameter |
@@ -125,10 +125,10 @@ differs, so the classic and extended services report the same property at the
 same index with the same datatype, access and size (the classic
 `max_nr_of_elem` has 12 bits and saturates at 4095; the extended one has 16).
 
-Known limitation: `A_PropertyExtDescription_Response` reports DPT main and sub
-as zero ("If no DPT is available, both DPT fields shall be set to zero"),
-because the property handlers do not carry a DPT. The access flags, PDT and
-max-element count are real.
+`A_PropertyExtDescription_Response` reports the Datapoint Type that 03/05/01
+names for the property (`property_datapoint_types.hpp`: the general properties,
+the Device, Router and cEMI Server objects), and zero for every other ("If no
+DPT is available, both DPT fields shall be set to zero").
 
 ### Property index
 

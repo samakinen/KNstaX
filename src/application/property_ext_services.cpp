@@ -10,6 +10,7 @@
 
 #include "knx/application/property_ext_services.hpp"
 #include "knx/config.hpp"
+#include "knx/objects/property_datapoint_types.hpp"
 #include "knx/util/log.hpp"
 
 #include <array>
@@ -343,9 +344,12 @@ util::Result<void> PropertyExtServices::handleDescriptionRead(
     response.maxElements = description->maxElements;
     response.readLevel = description->readLevel & 0x0Fu;
     response.writeLevel = description->writeLevel & 0x0Fu;
-    // "If no DPT is available, both DPT fields shall be set to zero."
-    response.dptMain = 0;
-    response.dptSub = 0;
+    // 03/05/01's Datapoint Type of the property; "If no DPT is available,
+    // both DPT fields shall be set to zero."
+    const auto dpt = objects::propertyDatapointType(InterfaceObjectType(request.header.objectType),
+                                                    description->propertyId);
+    response.dptMain = dpt.main;
+    response.dptSub = dpt.sub;
 
     respond();
     return util::Result<void>::ok();
