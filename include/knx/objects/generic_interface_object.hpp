@@ -15,7 +15,8 @@
 #include "knx/util/inplace_function.hpp"
 #include "knx/objects/reference_object_registry.hpp"
 #include "knx/util/result.hpp"
-#include <map>
+#include <array>
+#include <memory>
 #include "knx/platform/mutex.hpp"
 #include <vector>
 
@@ -55,6 +56,11 @@ public:
     /// Current stored value, or an empty span when the property was never set.
     /// The copy is taken under the value mutex, so the caller owns the result.
     std::vector<uint8_t> propertyValue(application::PropertyID propertyId) const;
+
+    /// The stored value copied into @p out, without allocating: its length,
+    /// NotFound for a property the object does not declare, BufferTooSmall
+    /// when @p out cannot hold it.
+    util::Result<size_t> copyPropertyValue(application::PropertyID propertyId, std::span<uint8_t> out) const;
 
     /**
      * @brief Called after a remote write lands in this object.
@@ -131,14 +137,32 @@ private:
         uint16_t maxElements{1};
         uint8_t elementSize{1};
         application::PropertyDataType type{application::PropertyDataType::GenericData};
+        /// Where the value lives in the arena, and how much room it has.
+        uint16_t offset{0};
+        uint16_t capacity{0};
     };
 
     static constexpr size_t kMaxRegistrationCount = 64u;
     static constexpr size_t kMaxHandlerCount = kMaxRegistrationCount + 1u;
 
+public:
+    /// The most a stored property holds. Room is set aside for each property
+    /// when the object is built, up to this; nothing is allocated afterwards.
+    static constexpr size_t kMaxStoredValue = 256u;
+
+private:
+    size_t slotOf(const GenericPropertyInfo* info) const
+    {
+        return static_cast<size_t>(info - _handlerInfo.data());
+    }
+    const GenericPropertyInfo* infoOf(application::PropertyID propertyId) const;
+
     InterfaceObjectType _type;
     mutable platform::LocalMutex _valuesMutex;
-    std::map<application::PropertyID, std::vector<uint8_t>> _values;
+    /// Every stored property's value, side by side; allocated once.
+    std::unique_ptr<uint8_t[]> _arena{};
+    /// Current length of each property's value, by its slot in _handlerInfo.
+    std::array<uint16_t, kMaxRegistrationCount> _lengths{};
     util::FixedVector<GenericPropertyInfo, kMaxRegistrationCount> _handlerInfo;
     util::FixedVector<PropertyHandler, kMaxHandlerCount> _handlers;
     WriteObserver _writeObserver{};

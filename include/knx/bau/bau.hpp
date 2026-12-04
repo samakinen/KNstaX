@@ -795,6 +795,10 @@ public:
     /// Current value of a reference object property; empty if never written.
     std::vector<uint8_t> referenceObjectPropertyValue(
         InterfaceObjectType objectType, application::PropertyID propertyId) const;
+    /// The same, copied into @p out without allocating; returns its length.
+    util::Result<size_t> copyReferenceObjectProperty(InterfaceObjectType objectType,
+                                                     application::PropertyID propertyId,
+                                                     std::span<uint8_t> out) const;
 
     /// Optional standard interface objects this device exposes.
     void setReferenceInterfaceObjectTypes(std::vector<InterfaceObjectType> objectTypes);

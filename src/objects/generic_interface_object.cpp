@@ -29,7 +29,6 @@ static const ScalarPropertyData<GenericInterfaceObject, uint16_t> kObjectTypeDat
 
 GenericInterfaceObject::GenericInterfaceObject(InterfaceObjectType type)
     : _type(type)
-    , _values()
     , _handlerInfo()
     , _handlers()
 {
@@ -43,6 +42,7 @@ void GenericInterfaceObject::initFromDeclarations_(std::span<const PropertyDecla
         _handlersValid = false;
     };
 
+    size_t arenaBytes = 0;
     if (declarations.size() > kMaxRegistrationCount) {
         KNX_LOGE(TAG,
                  "Property declaration count %u exceeds fixed bound %u for object type %u",
@@ -52,8 +52,6 @@ void GenericInterfaceObject::initFromDeclarations_(std::span<const PropertyDecla
         markInvalid();
         return;
     }
-
-    _values.emplace(application::PropertyID::ObjectType, std::vector<uint8_t>{});
 
     if (!_handlers.push_back(ScalarProperty<GenericInterfaceObject, uint16_t>::make(
             application::PropertyID::ObjectType,
@@ -75,8 +73,6 @@ void GenericInterfaceObject::initFromDeclarations_(std::span<const PropertyDecla
             continue;
         }
 
-        _values.emplace(reg.propertyId, std::vector<uint8_t>{});
-
         const uint16_t maxElements = reg.maxElements;
         uint8_t elementSize = propertyElementSize(reg.dataType);
         uint8_t overrideSize = 0;
@@ -90,6 +86,10 @@ void GenericInterfaceObject::initFromDeclarations_(std::span<const PropertyDecla
         info.maxElements = maxElements;
         info.elementSize = elementSize;
         info.type = reg.dataType;
+        info.offset = static_cast<uint16_t>(arenaBytes);
+        info.capacity = static_cast<uint16_t>(
+            std::min<size_t>(static_cast<size_t>(maxElements) * elementSize, kMaxStoredValue));
+        arenaBytes += info.capacity;
         if (!_handlerInfo.push_back(info)) {
             KNX_LOGE(TAG,
                      "Property handler info capacity exceeded for object type %u",
@@ -123,6 +123,19 @@ void GenericInterfaceObject::initFromDeclarations_(std::span<const PropertyDecla
             return;
         }
     }
+    // The one allocation: at construction, which belongs to start-up.
+    _arena = std::make_unique<uint8_t[]>(std::max<size_t>(arenaBytes, 1u));
+}
+
+const GenericInterfaceObject::GenericPropertyInfo* GenericInterfaceObject::infoOf(
+    application::PropertyID propertyId) const
+{
+    for (const auto& candidate : _handlerInfo) {
+        if (candidate.id == propertyId) {
+            return &candidate;
+        }
+    }
+    return nullptr;
 }
 
 bool GenericInterfaceObject::validateHandlersOnce_() const {
@@ -172,22 +185,20 @@ util::Result<void> GenericInterfaceObject::readGeneric(
     const size_t offset = static_cast<size_t>(startIndex.value) * info->elementSize;
     const size_t count = static_cast<size_t>(elementCount) * info->elementSize;
 
-    std::vector<uint8_t> data;
     if (const auto* binding = domain->findBinding(info->id); binding != nullptr && binding->read) {
-        data = binding->read();
-    } else {
-        platform::LocalLock<platform::LocalMutex> lock(domain->_valuesMutex);
-        auto it = domain->_values.find(info->id);
-        if (it == domain->_values.end()) {
-            return util::Result<void>::err(util::ErrorCode::OperationNotSupported);
+        const std::vector<uint8_t> data = binding->read();
+        if (offset > data.size() || count > (data.size() - offset)) {
+            return util::Result<void>::err(util::ErrorCode::OutOfRange);
         }
-        data = it->second;
+        return out.writeBytes(std::span<const uint8_t>(data).subspan(offset, count));
     }
 
-    if (offset > data.size() || count > (data.size() - offset)) {
+    platform::LocalLock<platform::LocalMutex> lock(domain->_valuesMutex);
+    const size_t length = domain->_lengths[domain->slotOf(info)];
+    if (offset > length || count > (length - offset)) {
         return util::Result<void>::err(util::ErrorCode::OutOfRange);
     }
-    return out.writeBytes(std::span<const uint8_t>(data).subspan(offset, count));
+    return out.writeBytes(std::span<const uint8_t>(domain->_arena.get() + info->offset + offset, count));
 }
 
 util::Result<void> GenericInterfaceObject::writeGeneric(
@@ -211,12 +222,15 @@ util::Result<void> GenericInterfaceObject::writeGeneric(
         && info->type == application::PropertyDataType::Control) {
         // The kernel hands a PDT_CONTROL write over as the whole control
         // block (elementCount = octets), whatever maxElements says.
-        std::vector<uint8_t> block(elementCount, 0);
-        auto res = in.readBytes(block);
+        std::array<uint8_t, kMaxStoredValue> block{};
+        if (elementCount > block.size()) {
+            return util::Result<void>::err(util::ErrorCode::OutOfRange);
+        }
+        auto res = in.readBytes(std::span<uint8_t>(block.data(), elementCount));
         if (res.isError()) {
             return res;
         }
-        return binding->write(block);
+        return binding->write(std::span<const uint8_t>(block.data(), elementCount));
     }
 
     const uint32_t endIndexExclusive = static_cast<uint32_t>(startIndex.value) + static_cast<uint32_t>(elementCount);
@@ -231,7 +245,11 @@ util::Result<void> GenericInterfaceObject::writeGeneric(
 
     const size_t offset = static_cast<size_t>(startIndex.value) * info->elementSize;
     const size_t count = static_cast<size_t>(elementCount) * info->elementSize;
-    std::vector<uint8_t> chunk(count, 0);
+    if (count > kMaxStoredValue) {
+        return util::Result<void>::err(util::ErrorCode::OutOfRange);
+    }
+    std::array<uint8_t, kMaxStoredValue> chunkBuffer{};
+    const std::span<uint8_t> chunk(chunkBuffer.data(), count);
     auto res = in.readBytes(chunk);
     if (res.isError()) {
         return res;
@@ -249,30 +267,29 @@ util::Result<void> GenericInterfaceObject::writeGeneric(
         return binding->write(updated);
     }
 
-    std::vector<uint8_t> previous;
-    std::vector<uint8_t> observed;
+    // The value the write leaves behind, built beside the stored one: the
+    // validator judges it whole, and a refused write changes nothing.
+    std::array<uint8_t, kMaxStoredValue> previous{};
+    std::array<uint8_t, kMaxStoredValue> updated{};
+    size_t previousLength = 0;
+    size_t updatedLength = 0;
     bool notify = false;
     {
         platform::LocalLock<platform::LocalMutex> lock(domain->_valuesMutex);
-        auto it = domain->_values.find(info->id);
-        if (it == domain->_values.end()) {
-            return util::Result<void>::err(util::ErrorCode::OperationNotSupported);
-        }
-
-        auto& stored = it->second;
-        if (offset > stored.size()) {
+        uint8_t* stored = domain->_arena.get() + info->offset;
+        uint16_t& storedLength = domain->_lengths[domain->slotOf(info)];
+        if (offset > storedLength || offset + count > info->capacity) {
             return util::Result<void>::err(util::ErrorCode::OutOfRange);
         }
-        std::vector<uint8_t> updated = stored;
-        if (offset + count > updated.size()) {
-            updated.resize(offset + count, 0);
-        }
-        std::copy(chunk.begin(), chunk.end(), updated.begin() + offset);
+        updatedLength = std::max<size_t>(storedLength, offset + count);
+        std::copy_n(stored, storedLength, updated.begin());
+        std::copy(chunk.begin(), chunk.end(), updated.begin() + static_cast<std::ptrdiff_t>(offset));
 
         // Checked against the whole value the write would leave behind, so a
         // property written in parts is judged as it will be read.
         if (domain->_writeValidator) {
-            const auto verdict = domain->_writeValidator(info->id, updated);
+            const auto verdict =
+                domain->_writeValidator(info->id, std::span<const uint8_t>(updated.data(), updatedLength));
             if (verdict.isError()) {
                 return verdict;
             }
@@ -280,17 +297,19 @@ util::Result<void> GenericInterfaceObject::writeGeneric(
 
         if (domain->_writeObserver) {
             notify = true;
-            previous = stored;
-            observed = updated;
+            previousLength = storedLength;
+            std::copy_n(stored, storedLength, previous.begin());
         }
-        stored = std::move(updated);
+        std::copy_n(updated.begin(), updatedLength, stored);
+        storedLength = static_cast<uint16_t>(updatedLength);
     }
 
     // Outside the mutex, and on a copy: an observer that reaches back into the
     // object — to read a sibling property, say — would otherwise deadlock on a
     // lock this thread already holds.
     if (notify) {
-        domain->_writeObserver(info->id, previous, observed);
+        domain->_writeObserver(info->id, std::span<const uint8_t>(previous.data(), previousLength),
+                               std::span<const uint8_t>(updated.data(), updatedLength));
     }
 
     return util::Result<void>::ok();
@@ -355,32 +374,45 @@ util::Result<void> GenericInterfaceObject::setPropertyValue(application::Propert
 {
     // The property must be one this object declares; seeding an unknown
     // property would create a value no read handler can ever serve.
-    const GenericPropertyInfo* info = nullptr;
-    for (const auto& candidate : _handlerInfo) {
-        if (candidate.id == propertyId) {
-            info = &candidate;
-            break;
-        }
-    }
+    const GenericPropertyInfo* info = infoOf(propertyId);
     if (info == nullptr) {
         return util::ErrorCode::InvalidParameter;
     }
-
-    const size_t capacity = static_cast<size_t>(info->maxElements) * info->elementSize;
-    if (capacity != 0u && value.size() > capacity) {
+    if (value.size() > info->capacity) {
         return util::ErrorCode::BufferTooSmall;
     }
 
     platform::LocalLock<platform::LocalMutex> lock(_valuesMutex);
-    _values[propertyId].assign(value.begin(), value.end());
+    std::copy(value.begin(), value.end(), _arena.get() + info->offset);
+    _lengths[slotOf(info)] = static_cast<uint16_t>(value.size());
     return util::Result<void>::ok();
 }
 
 std::vector<uint8_t> GenericInterfaceObject::propertyValue(application::PropertyID propertyId) const
 {
+    const GenericPropertyInfo* info = infoOf(propertyId);
+    if (info == nullptr) {
+        return {};
+    }
     platform::LocalLock<platform::LocalMutex> lock(_valuesMutex);
-    const auto it = _values.find(propertyId);
-    return it == _values.end() ? std::vector<uint8_t>{} : it->second;
+    const uint8_t* stored = _arena.get() + info->offset;
+    return std::vector<uint8_t>(stored, stored + _lengths[slotOf(info)]);
+}
+
+util::Result<size_t> GenericInterfaceObject::copyPropertyValue(application::PropertyID propertyId,
+                                                               std::span<uint8_t> out) const
+{
+    const GenericPropertyInfo* info = infoOf(propertyId);
+    if (info == nullptr) {
+        return util::ErrorCode::NotFound;
+    }
+    platform::LocalLock<platform::LocalMutex> lock(_valuesMutex);
+    const size_t length = _lengths[slotOf(info)];
+    if (length > out.size()) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    std::copy_n(_arena.get() + info->offset, length, out.begin());
+    return length;
 }
 
 } // namespace objects

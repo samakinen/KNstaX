@@ -389,6 +389,17 @@ std::vector<uint8_t> DeviceModel::referenceObjectPropertyValue(InterfaceObjectTy
     return object->propertyValue(propertyId);
 }
 
+util::Result<size_t> DeviceModel::copyReferenceObjectProperty(InterfaceObjectType objectType,
+                                                              application::PropertyID propertyId,
+                                                              std::span<uint8_t> out) const
+{
+    const auto* object = referenceObject(objectType);
+    if (object == nullptr) {
+        return util::ErrorCode::NotFound;
+    }
+    return object->copyPropertyValue(propertyId, out);
+}
+
 // ─── Property access ─────────────────────────────────────────────────────────
 
 util::Result<size_t> DeviceModel::readProperty(InterfaceObjectType objectType,

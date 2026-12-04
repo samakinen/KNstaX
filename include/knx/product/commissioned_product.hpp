@@ -2213,10 +2213,9 @@ private:
     /// on the device (03/08/09 §2.3.1.3.3).
     bool deviceAuthenticationCode(netip::ip_secure::SecureSession::DeviceAuthenticationCode& code) const
     {
-        const auto stored = _runtime.referenceObjectPropertyValue(InterfaceObjectType::knxNetIpParameter(),
-                                                                  kPidDeviceAuthenticationCode);
-        if (stored.size() == code.size()) {
-            std::copy(stored.begin(), stored.end(), code.begin());
+        const auto stored = _runtime.copyReferenceObjectProperty(InterfaceObjectType::knxNetIpParameter(),
+                                                                 kPidDeviceAuthenticationCode, code);
+        if (stored.isOk() && stored.value() == code.size()) {
             return true;
         }
         if (_secureOptions.factoryToolKey) {
@@ -2230,14 +2229,16 @@ private:
     /// user's is the empty password's (03/08/09 §2.3.1.4.3).
     bool passwordHash(uint8_t user, netip::ip_secure::SecureSession::UserPasswordKey& hash) const
     {
-        const auto stored = _runtime.referenceObjectPropertyValue(InterfaceObjectType::knxNetIpParameter(),
-                                                                  kPidPasswordHashes);
+        std::array<uint8_t, 8 * 16> hashes{};
+        const auto copied = _runtime.copyReferenceObjectProperty(InterfaceObjectType::knxNetIpParameter(),
+                                                                 kPidPasswordHashes, hashes);
+        const size_t length = copied.isOk() ? copied.value() : 0u;
         const size_t offset = static_cast<size_t>(user - 1u) * hash.size();
-        if (user >= 1 && stored.size() >= offset + hash.size()) {
-            std::copy_n(stored.begin() + static_cast<std::ptrdiff_t>(offset), hash.size(), hash.begin());
+        if (user >= 1 && length >= offset + hash.size()) {
+            std::copy_n(hashes.begin() + static_cast<std::ptrdiff_t>(offset), hash.size(), hash.begin());
             return true;
         }
-        if (stored.empty() && user == 1) {
+        if (length == 0 && user == 1) {
             hash = {0xE9, 0xC3, 0x04, 0xB9, 0x14, 0xA3, 0x51, 0x75,
                     0xFD, 0x7D, 0x1C, 0x67, 0x3A, 0xB5, 0x2F, 0xE1};
             return true;
@@ -2269,19 +2270,22 @@ private:
     /// IpRoutingPhysical::setLatencySettingsSource.
     physical::IpRoutingPhysical::LatencySettings secureRoutingLatencySettings() const
     {
+        // Once a second on the receive task: copied, not allocated.
         physical::IpRoutingPhysical::LatencySettings settings{};
-        const auto tolerance = _runtime.referenceObjectPropertyValue(InterfaceObjectType::knxNetIpParameter(),
-                                                                     kPidMulticastLatencyTolerance);
-        if (tolerance.size() == 2) {
+        std::array<uint8_t, 2> tolerance{};
+        const auto toleranceLength = _runtime.copyReferenceObjectProperty(
+            InterfaceObjectType::knxNetIpParameter(), kPidMulticastLatencyTolerance, tolerance);
+        if (toleranceLength.isOk() && toleranceLength.value() == 2) {
             const uint16_t value = static_cast<uint16_t>((tolerance[0] << 8) | tolerance[1]);
             // Zero would discard every frame not from the future; read it as unset.
             if (value != 0) {
                 settings.latencyToleranceMs = value;
             }
         }
-        const auto fraction = _runtime.referenceObjectPropertyValue(InterfaceObjectType::knxNetIpParameter(),
-                                                                    kPidSyncLatencyFraction);
-        if (fraction.size() == 1) {
+        std::array<uint8_t, 1> fraction{};
+        const auto fractionLength = _runtime.copyReferenceObjectProperty(
+            InterfaceObjectType::knxNetIpParameter(), kPidSyncLatencyFraction, fraction);
+        if (fractionLength.isOk() && fractionLength.value() == 1) {
             settings.syncLatencyFraction = fraction[0];
         }
         return settings;

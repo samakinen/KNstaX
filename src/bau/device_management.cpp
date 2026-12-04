@@ -1573,6 +1573,13 @@ std::vector<uint8_t> ManagementControl::referenceObjectPropertyValue(InterfaceOb
     return _management.model().referenceObjectPropertyValue(objectType, propertyId);
 }
 
+util::Result<size_t> ManagementControl::copyReferenceObjectProperty(InterfaceObjectType objectType,
+                                                                    application::PropertyID propertyId,
+                                                                    std::span<uint8_t> out) const
+{
+    return _management.model().copyReferenceObjectProperty(objectType, propertyId, out);
+}
+
 void ManagementControl::setReferenceInterfaceObjectTypes(std::vector<InterfaceObjectType> objectTypes)
 {
     _management.model().setReferenceObjectTypes(std::move(objectTypes));

@@ -530,6 +530,17 @@ public:
         return _bau->management().referenceObjectPropertyValue(objectType, propertyId);
     }
 
+    /// The same, copied into @p out without allocating; returns its length.
+    util::Result<size_t> copyReferenceObjectProperty(InterfaceObjectType objectType,
+                                                     application::PropertyID propertyId,
+                                                     std::span<uint8_t> out) const
+    {
+        if (!_bau) {
+            return util::ErrorCode::NotInitialized;
+        }
+        return _bau->management().copyReferenceObjectProperty(objectType, propertyId, out);
+    }
+
     /// Seed a reference object property, through the path ETS writes it.
     util::Result<void> setReferenceObjectProperty(InterfaceObjectType objectType,
                                                   application::PropertyID propertyId,
