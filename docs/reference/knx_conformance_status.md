@@ -311,13 +311,17 @@ device:
    - The LTE services. (`A_Link_Read/_Write/_Response` are not a coupler
      service: Volume 6 lists them for E-Mode device linking, and Coupler
      Model 2.0 asks a coupler only for the Type 3 filter table.)
-   - The layer-2 acknowledge of group frames (`GROUP_IACK_ROUT` and the
-     Filter Table) is enforced: `TwoPortCoupler` installs a
-     `physical::GroupAckFilter` per port, which the bit-bang ISR and the
-     TP-UART backend evaluate. `PHYS_IACK` is only computed and reported
-     through `TwoPortCoupler::setAckPolicyCallback()`: the backends decide the
-     acknowledge of individually addressed frames in the receive interrupt and
-     cannot consult a per-frame decision made in the coupler.
+   - The layer-2 acknowledge is enforced for group frames (`GROUP_IACK_ROUT`
+     and the Filter Table) and for point-to-point frames (`PHYS_IACK`):
+     `TwoPortCoupler` installs a `physical::GroupAckFilter` per port, which
+     the bit-bang ISR and the TP-UART backend evaluate. In normal mode a
+     point-to-point frame is acknowledged when it will be routed, which comes
+     down to the destination lying inside (from the primary side) or outside
+     (from the secondary side) the coupler's own subnetwork; mode 2
+     acknowledges all and mode 3 NACKs all, the coupler's own address
+     included. On the TP-UART the NACK is the N bit of `U_AckInformation`;
+     whether the chip lets it override its own acknowledge of the address set
+     with `U_SetAddress` is not yet seen on a bus.
    - System broadcast is routed as broadcast. That is the standard's rule,
      not a gap: TP1 is a closed medium without the system broadcast mode
      (03/03/03 §2.4.2.4: "KNX closed media ... only support the broadcast

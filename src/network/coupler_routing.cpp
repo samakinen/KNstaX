@@ -321,11 +321,57 @@ bool CouplerRoutingPolicy::filterTableEvaluation(uint16_t address) const
     return filterTableUsable() && _filterTable->passes(GroupAddress(address));
 }
 
+void CouplerRoutingPolicy::deriveIndividualAck(CouplerPort origin, physical::GroupAckFilter& filter) const
+{
+    // The ISR form of ackPolicy() for point-to-point frames; the coupler's own
+    // address is acknowledged by the backend's own-address rule.
+    using Mode = physical::GroupAckFilter::IndividualMode;
+    const LineCouplerConfig& config = lineConfig(origin);
+    switch (config.physAck) {
+        case PhysAckHandling::Nack:
+            filter.individual = Mode::Nack;
+            return;
+        case PhysAckHandling::All:
+            filter.individual = Mode::Always;
+            return;
+        case PhysAckHandling::Normal:
+            break;
+    }
+    // Normal: what decidePointToPoint() routes, or ignores acknowledged
+    // (hopAction() never ignores totally).
+    switch (config.physFrame) {
+        case PhysFrameHandling::Unlock:
+            filter.individual = Mode::Always;
+            return;
+        case PhysFrameHandling::Lock:
+            filter.individual = Mode::Never;
+            return;
+        case PhysFrameHandling::Route:
+            break;
+    }
+    switch (_role) {
+        case CouplerRole::Repeater:
+            filter.individual = Mode::Always;
+            return;
+        case CouplerRole::LineCoupler:
+            filter.subnetworkMask = 0xFF00u;
+            break;
+        case CouplerRole::BackboneCoupler:
+            filter.subnetworkMask = 0xF000u;
+            break;
+    }
+    filter.subnetwork = static_cast<uint16_t>(_ownAddress.raw & filter.subnetworkMask);
+    // From the primary side only what goes into the own subnetwork; from the
+    // secondary side only what leaves it.
+    filter.individual = origin == CouplerPort::Primary ? Mode::InsideSubnetwork : Mode::OutsideSubnetwork;
+}
+
 physical::GroupAckFilter CouplerRoutingPolicy::groupAckFilter(CouplerPort origin) const
 {
     using Mode = physical::GroupAckFilter::Mode;
     physical::GroupAckFilter filter{};
     filter.filterTable = _filterTable != nullptr ? _filterTable->octets().data() : nullptr;
+    deriveIndividualAck(origin, filter);
 
     // GROUP_IACK_ROUT = 0: "all multicast frames will be acknowledged,
     // independently of the routing" (03/05/01 §4.5.5, bit 5).

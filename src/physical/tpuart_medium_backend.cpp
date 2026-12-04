@@ -133,6 +133,7 @@ TpUartMediumBackend::~TpUartMediumBackend()
     const uint32_t sequenceBefore = _ackTableSequence.load(std::memory_order_acquire);
     bool addressed = false;
     bool own = false;
+    bool refuse = false;
     bool stable = true;
     if (groupAddressed) {
         addressed = destination == GROUP_BROADCAST || groupTableContains(destination, stable);
@@ -146,6 +147,16 @@ TpUartMediumBackend::~TpUartMediumBackend()
         const uint16_t ownAddress = _ownAddress.load(std::memory_order_relaxed);
         own = ownAddress != 0u && destination == ownAddress;
         addressed = own || individualTableContains(destination);
+#if KNX_FEATURE_COUPLER
+        // PHYS_IACK: what the coupler routes is acknowledged; mode 3 refuses
+        // every point-to-point frame, its own included.
+        const GroupAckFilter* coupler = _groupAckFilter.load(std::memory_order_acquire);
+        if (coupler != nullptr) {
+            const auto decision = coupler->individualAcknowledge(destination);
+            refuse = decision == GroupAckFilter::Acknowledge::Nack;
+            addressed = addressed || refuse || decision == GroupAckFilter::Acknowledge::Ack;
+        }
+#endif
     }
     std::atomic_thread_fence(std::memory_order_acquire);
     if (!stable || (sequenceBefore & 1u) != 0u ||
@@ -161,11 +172,12 @@ TpUartMediumBackend::~TpUartMediumBackend()
     // after the one being assembled: the sender then repeats it.
     const bool ringFull = nextSlot(_rxTail.load(std::memory_order_relaxed)) == _rxHead.load(std::memory_order_acquire);
     const bool busy = _localBusy.load(std::memory_order_relaxed) != 0u || ringFull;
-    if (own && !busy) {
+    if (own && !busy && !refuse) {
         return;
     }
 
-    const uint8_t ack = static_cast<uint8_t>(U_ACK_INFORMATION | U_ACK_ADDRESSED | (busy ? U_ACK_BUSY : 0u));
+    const uint8_t ack = static_cast<uint8_t>(U_ACK_INFORMATION | U_ACK_ADDRESSED
+                                             | (refuse ? U_ACK_NACK : (busy ? U_ACK_BUSY : 0u)));
     if (_hal.ops.write(_hal.context, &ack, 1u)) {
         (busy ? _busySent : _acksSent).increment();
     } else {

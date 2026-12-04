@@ -345,6 +345,7 @@ private:
     /// The tail shared by every rule in §2.4.2.4.
     static RoutingAction hopAction(uint8_t hopCount);
 
+    void deriveIndividualAck(CouplerPort origin, physical::GroupAckFilter& filter) const;
     RoutingAction decidePointToPoint(CouplerPort origin,
                                      const datalink::LDataFrame& frame) const;
     RoutingAction decideMulticast(CouplerPort origin, const datalink::LDataFrame& frame) const;

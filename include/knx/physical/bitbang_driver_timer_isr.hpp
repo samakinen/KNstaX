@@ -757,6 +757,20 @@ private:
             addressed = destRaw != 0xFFFFu
                 && ((_ownAddressRaw != 0 && destRaw == _ownAddressRaw)
                     || ackIndividualTableContains(destRaw));
+#if KNX_FEATURE_COUPLER
+            // PHYS_IACK: what the coupler routes is acknowledged; mode 3
+            // refuses every point-to-point frame, its own included.
+            const GroupAckFilter* coupler = _groupAckFilter;
+            if (coupler != nullptr && destRaw != 0xFFFFu) {
+                const auto decision = coupler->individualAcknowledge(destRaw);
+                if (decision == GroupAckFilter::Acknowledge::Nack) {
+                    _rxAckIntent = ACK_BYTE_NACK;
+                    (void)queueMessage(MessageType::EarlyAckArmed, ACK_BYTE_NACK);
+                    return;
+                }
+                addressed = addressed || decision == GroupAckFilter::Acknowledge::Ack;
+            }
+#endif
         }
 
         if (addressed) {

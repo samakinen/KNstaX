@@ -745,6 +745,39 @@ void test_coupler_group_ack_filter_acknowledges_routed_group_frames()
     driver.setGroupAckFilter(nullptr);
     driver.setAckGroupAddresses(nullptr, 0u);
 }
+
+// PHYS_IACK (03/05/01 §4.5.5): a line coupler acknowledges the point-to-point
+// frames it routes, here those into its subnetwork 1.1, and in mode 3 refuses
+// every one with NACK.
+void test_coupler_individual_ack_filter_acknowledges_routed_point_to_point_frames()
+{
+    GroupAckFilter filter{};
+    filter.individual = GroupAckFilter::IndividualMode::InsideSubnetwork;
+    filter.subnetworkMask = 0xFF00u;
+    filter.subnetwork = 0x1100u;
+    driver.setGroupAckFilter(&filter);
+    driver.setOwnAddress(0x1100u);
+
+    receiveTelegram(makeStandardFrame(kRemoteAddressRaw, 0x1105u, false));
+    TEST_ASSERT_EQUAL_INT(BitBangDriverTimerIsr::ACK_BYTE_ACK, sentAckByte(drainMessages()));
+    receiveTelegram(makeStandardFrame(kRemoteAddressRaw, 0x1205u, false));
+    TEST_ASSERT_EQUAL_INT(-1, sentAckByte(drainMessages()));
+    // The individual broadcast is never acknowledged.
+    receiveTelegram(makeStandardFrame(kRemoteAddressRaw, 0xFFFFu, false));
+    TEST_ASSERT_EQUAL_INT(-1, sentAckByte(drainMessages()));
+    // Group frames are the other rule's.
+    receiveTelegram(makeStandardFrame(kRemoteAddressRaw, 0x1105u, true));
+    TEST_ASSERT_EQUAL_INT(-1, sentAckByte(drainMessages()));
+
+    filter.individual = GroupAckFilter::IndividualMode::Nack;
+    receiveTelegram(makeStandardFrame(kRemoteAddressRaw, 0x1105u, false));
+    TEST_ASSERT_EQUAL_INT(BitBangDriverTimerIsr::ACK_BYTE_NACK, sentAckByte(drainMessages()));
+    // "the Coupler shall be protected": its own address too.
+    receiveTelegram(makeStandardFrame(kRemoteAddressRaw, 0x1100u, false));
+    TEST_ASSERT_EQUAL_INT(BitBangDriverTimerIsr::ACK_BYTE_NACK, sentAckByte(drainMessages()));
+
+    driver.setGroupAckFilter(nullptr);
+}
 #endif
 
 // While the receive queue is full the device answers BUSY, and End tells the
@@ -1370,6 +1403,7 @@ int main()
     RUN_TEST(test_group_address_beyond_the_64th_is_acknowledged);
 #if KNX_FEATURE_COUPLER
     RUN_TEST(test_coupler_group_ack_filter_acknowledges_routed_group_frames);
+    RUN_TEST(test_coupler_individual_ack_filter_acknowledges_routed_point_to_point_frames);
 #endif
     RUN_TEST(test_busy_device_answers_busy_and_marks_the_frame_refused);
     RUN_TEST(test_bus_monitor_mode_sends_no_acknowledge);

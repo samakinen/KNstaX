@@ -711,6 +711,42 @@ void test_group_frames_are_acknowledged_from_the_rx_interrupt_when_in_the_table(
     TEST_ASSERT_EQUAL_UINT32(4u, f.backend->statistics().acksSent);
 }
 
+#if KNX_FEATURE_COUPLER
+// PHYS_IACK (03/05/01 §4.5.5): the point-to-point frames a coupler routes are
+// acknowledged, and in mode 3 every one is refused with NACK, its own address
+// included (the chip would acknowledge that one by itself).
+void test_coupler_acknowledges_routed_point_to_point_frames_and_nacks_in_mode_3(void)
+{
+    Fixture f;
+    TEST_ASSERT_TRUE(f.init().isOk());
+    TEST_ASSERT_TRUE(f.backend->setOwnAddress(0x1100u).isOk());
+    knx::physical::GroupAckFilter filter{};
+    filter.individual = knx::physical::GroupAckFilter::IndividualMode::OutsideSubnetwork;
+    filter.subnetworkMask = 0xFF00u;
+    filter.subnetwork = 0x1100u;
+    f.backend->setGroupAckFilter(&filter);
+
+    f.deliver(encode(individualRead(PEER_ADDRESS, 0x1205u)));  // leaves 1.1: routed
+    f.serviceRound();
+    f.deliver(encode(individualRead(PEER_ADDRESS, 0x1105u)));  // stays in 1.1
+    f.serviceRound();
+    f.chip.pump();
+    TEST_ASSERT_EQUAL_UINT32(1u, f.chip.acks.size());
+    TEST_ASSERT_EQUAL_HEX8(ACK_ADDRESSED, f.chip.acks[0]);
+
+    filter.individual = knx::physical::GroupAckFilter::IndividualMode::Nack;
+    f.deliver(encode(individualRead(PEER_ADDRESS, 0x1205u)));
+    f.serviceRound();
+    f.deliver(encode(individualRead(PEER_ADDRESS, 0x1100u)));
+    f.serviceRound();
+    f.chip.pump();
+    TEST_ASSERT_EQUAL_UINT32(3u, f.chip.acks.size());
+    TEST_ASSERT_EQUAL_HEX8(ACK_ADDRESSED | 0x04u, f.chip.acks[1]);
+    TEST_ASSERT_EQUAL_HEX8(ACK_ADDRESSED | 0x04u, f.chip.acks[2]);
+    f.backend->setGroupAckFilter(nullptr);
+}
+#endif
+
 void test_acknowledge_follows_a_rewritten_table(void)
 {
     Fixture f;
@@ -1293,6 +1329,9 @@ int main(void)
     RUN_TEST(test_extended_frame_is_received);
     RUN_TEST(test_frame_longer_than_a_slot_is_neither_acknowledged_nor_delivered);
     RUN_TEST(test_group_frames_are_acknowledged_from_the_rx_interrupt_when_in_the_table);
+#if KNX_FEATURE_COUPLER
+    RUN_TEST(test_coupler_acknowledges_routed_point_to_point_frames_and_nacks_in_mode_3);
+#endif
     RUN_TEST(test_acknowledge_follows_a_rewritten_table);
     RUN_TEST(test_sorted_list_is_binary_searched);
     RUN_TEST(test_no_acknowledge_while_the_list_is_being_changed);

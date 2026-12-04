@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Sami Mäkinen
 
 #include <array>
+#include <atomic>
 #include <span>
 
 #include "knx/network/two_port_coupler.hpp"
@@ -74,15 +75,25 @@ util::Result<void> TwoPortCoupler::setOwnAddress(const IndividualAddress& addres
 #if KNX_FEATURE_COUPLER
 void TwoPortCoupler::refreshAckFilters() {
     // Each filter is updated field by field while an ISR may be reading it.
-    // Every field is one octet or a pointer, so a reader sees either the
-    // old or the new value of each; a frame decided across the update gets
-    // the acknowledge of one of the two configurations, never a third.
+    // Every field is at most two aligned octets or a pointer, so a reader
+    // sees either the old or the new value of each. The point-to-point mode
+    // is parked at Never while the subnetwork pair changes, so no frame is
+    // matched against half of it.
+    using IndividualMode = physical::GroupAckFilter::IndividualMode;
     for (const Port port : {Port::Primary, Port::Secondary}) {
         const physical::GroupAckFilter derived = policy_.groupAckFilter(port);
         physical::GroupAckFilter& installed = ackFilters_[static_cast<size_t>(port)];
         installed.filterTable = derived.filterTable;
         installed.low = derived.low;
         installed.high = derived.high;
+        if (installed.subnetworkMask != derived.subnetworkMask || installed.subnetwork != derived.subnetwork) {
+            installed.individual = IndividualMode::Never;
+            std::atomic_signal_fence(std::memory_order_seq_cst);
+            installed.subnetworkMask = derived.subnetworkMask;
+            installed.subnetwork = derived.subnetwork;
+            std::atomic_signal_fence(std::memory_order_seq_cst);
+        }
+        installed.individual = derived.individual;
     }
     if (initialized_.load()) {
         primary_.setGroupAckFilter(&ackFilters_[static_cast<size_t>(Port::Primary)]);

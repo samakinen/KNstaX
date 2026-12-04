@@ -167,6 +167,7 @@ public:
     static constexpr uint8_t U_ACK_INFORMATION = 0x10u;
     static constexpr uint8_t U_ACK_ADDRESSED = 0x01u;
     static constexpr uint8_t U_ACK_BUSY = 0x02u;
+    static constexpr uint8_t U_ACK_NACK = 0x04u;
     static constexpr uint8_t U_MXRSTCNT_REQ = 0x24u;
     /// Busy mode: the chip answers addressed frames BUSY for 700 ms, or until
     /// U_ResetBusyMode or a U_AckInformation (manual §3.2.3.1.5).

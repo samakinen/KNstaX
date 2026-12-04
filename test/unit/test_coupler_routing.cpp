@@ -570,6 +570,65 @@ void test_group_forwarding_decision_table(void)
     }
 }
 
+void test_individual_ack_filter_agrees_with_the_ack_policy(void)
+{
+    // The ISR rule (GroupAckFilter::individualAcknowledge) must give, for every
+    // role, port, PHYS_FRAME, PHYS_IACK, destination and hop count, what
+    // ackPolicy() gives for the routing decision. The coupler's own address is
+    // the backend's own-address rule, except under PHYS_IACK = 3.
+    using Acknowledge = knx::physical::GroupAckFilter::Acknowledge;
+    const PhysFrameHandling frames[] = {PhysFrameHandling::Route, PhysFrameHandling::Unlock,
+                                        PhysFrameHandling::Lock};
+    const PhysAckHandling acks[] = {PhysAckHandling::Normal, PhysAckHandling::All, PhysAckHandling::Nack};
+    const CouplerRole roles[] = {CouplerRole::LineCoupler, CouplerRole::BackboneCoupler, CouplerRole::Repeater};
+    const uint16_t destinations[] = {ia(1, 1, 5), ia(1, 1, 0), ia(1, 2, 5), ia(1, 0, 0), ia(1, 0, 7),
+                                     ia(2, 1, 5), ia(2, 0, 0), ia(15, 15, 255)};
+    for (const CouplerRole role : roles) {
+        for (const CouplerPort port : {CouplerPort::Primary, CouplerPort::Secondary}) {
+            for (const PhysFrameHandling physFrame : frames) {
+                for (const PhysAckHandling physAck : acks) {
+                    auto policy = role == CouplerRole::BackboneCoupler ? backboneCoupler() : lineCoupler();
+                    policy.setRole(role);
+                    policy.lineConfig(port).physFrame = physFrame;
+                    policy.lineConfig(port).physAck = physAck;
+                    const auto filter = policy.groupAckFilter(port);
+                    for (const uint16_t destination : destinations) {
+                        for (const uint8_t hop : {uint8_t{0}, uint8_t{6}, uint8_t{7}}) {
+                            const auto frame = individualFrame(destination, hop);
+                            const auto expected =
+                                policy.ackPolicy(port, frame, policy.decide(port, frame));
+                            const auto decision = filter.individualAcknowledge(destination);
+                            const bool own = destination == policy.ownAddress().raw;
+                            const auto expectEqual = [](int wanted, int got, const char* what) {
+                                if (wanted != got) {
+                                    TEST_FAIL_MESSAGE(what);
+                                }
+                            };
+                            char message[96];
+                            std::snprintf(message, sizeof(message), "role %d port %d frame %d ack %d dest %04X hop %u",
+                                          static_cast<int>(role), static_cast<int>(port),
+                                          static_cast<int>(physFrame), static_cast<int>(physAck), destination,
+                                          static_cast<unsigned>(hop));
+                            if (expected == AckPolicy::NegativeAcknowledge) {
+                                expectEqual(static_cast<int>(Acknowledge::Nack),
+                                                          static_cast<int>(decision), message);
+                            } else if (own) {
+                                expectEqual(static_cast<int>(AckPolicy::Acknowledge),
+                                                          static_cast<int>(expected), message);
+                            } else {
+                                expectEqual(
+                                    static_cast<int>(expected == AckPolicy::Acknowledge ? Acknowledge::Ack
+                                                                                        : Acknowledge::None),
+                                    static_cast<int>(decision), message);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 void test_group_ack_filter_follows_each_ports_configuration(void)
 {
     using Mode = knx::physical::GroupAckFilter::Mode;
@@ -863,6 +922,7 @@ int main(void)
     RUN_TEST(test_load_states_gate_the_filter_table_evaluation);
     RUN_TEST(test_group_forwarding_decision_table);
     RUN_TEST(test_group_ack_filter_follows_each_ports_configuration);
+    RUN_TEST(test_individual_ack_filter_agrees_with_the_ack_policy);
 
     RUN_TEST(test_broadcast_is_routed_by_default);
     RUN_TEST(test_broadcast_lock_blocks_broadcast);
