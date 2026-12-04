@@ -78,7 +78,8 @@ public:
     void poll();
 
     /// Write one frame on @p connection. False when it is not open or the
-    /// write failed (which closes it).
+    /// write failed; a failed connection is closed in the next poll(), so
+    /// the owner never hears of the close from inside its own send.
     bool send(ConnectionId connection, std::span<const uint8_t> frame);
     void closeConnection(ConnectionId connection);
 
@@ -90,6 +91,7 @@ private:
         std::array<uint8_t, kMaxFrame> buffer{};
         size_t filled{0};
         uint32_t lastActivityMs{0};
+        bool failed{false};
     };
 
     uint32_t now() const;

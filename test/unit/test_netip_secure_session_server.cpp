@@ -66,7 +66,10 @@ struct Fixture {
         server.setRandomSource([this](std::span<uint8_t> out) {
             for (auto& b : out) b = randomCounter++;
         });
-        server.setDeviceAuthenticationCodeSource([](SecureSession::DeviceAuthenticationCode& code) { code = kDeviceCode; });
+        server.setDeviceAuthenticationCodeSource([](SecureSession::DeviceAuthenticationCode& code) {
+            code = kDeviceCode;
+            return true;
+        });
         server.setPasswordHashSource([](uint8_t user, SecureSession::UserPasswordKey& hash) {
             if (user != SecureSessionServer::kManagementUser) return false;
             hash = kEmptyPasswordHash;

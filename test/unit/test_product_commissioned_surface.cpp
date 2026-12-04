@@ -12,6 +12,14 @@
 #include "knx/platform/linux_platform.hpp"
 #include "knx/product/commissioned_product.hpp"
 #include "knx/product/commissioned_product_export.hpp"
+#if KNX_SECURE_ENABLED && KNX_IP_TUNNELING
+#include "knx/netip/ip_secure/secure_session.hpp"
+#include "knx/netip/ip_secure/secure_session_bootstrap.hpp"
+#include "knx/netip/ip_secure/secure_wrapper.hpp"
+#include "knx/security/data_secure.hpp"
+#endif
+#include <chrono>
+#include <thread>
 
 #include <algorithm>
 #include <array>
@@ -989,6 +997,144 @@ void test_product_commissioned_ip_routing_serves_device_management(void)
     TEST_ASSERT_EQUAL_HEX8(0x00, disconnected[7]);
 }
 
+#if KNX_SECURE_ENABLED && KNX_IP_TUNNELING
+// Device Management over TCP in a KNXnet/IP Secure session (03/08/09 §2.2.3),
+// end to end over the loopback: the session is opened with the FDSK as the
+// Device Authentication Code and the management user's ex-factory (empty)
+// password, a Device Management connection is opened inside it and a
+// property read.
+void test_product_commissioned_ip_routing_serves_device_management_in_a_secure_session(void)
+{
+    using netip::ip_secure::SecureSession;
+    using netip::ip_secure::SecureSessionBootstrap;
+    using netip::ip_secure::SecureWrapper;
+
+    platform::LinuxPlatform platform;
+    constexpr uint16_t kPort = 23672;
+    const std::array<uint8_t, 16> fdsk{0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+                                       0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F};
+
+    auto result = startCommissionedProduct(
+        platform,
+        kCommissionedSurfaceProduct,
+        makeCommissionedBindings(kCommissionedSurfaceProduct),
+        IpRoutingOptions{
+            .multicastGroup = IpAddress::fromString("224.0.23.12"),
+            .port = NetIpPort(kPort),
+            .secure = SecureCommissioningOptions{.factoryToolKey = fdsk},
+        });
+    if (result.isError()) {
+        TEST_FAIL_MESSAGE("routing socket not available on this host");
+    }
+    auto runtime = std::move(result.value());
+
+    auto client = platform.network()->createTcpSocket();
+    TEST_ASSERT_NOT_NULL(client.get());
+    TEST_ASSERT_TRUE(client->connect(IpAddress::fromOctets(127, 0, 0, 1), kPort).isOk());
+
+    std::vector<uint8_t> pending;
+    const auto await = [&](uint16_t service) -> std::vector<uint8_t> {
+        for (int i = 0; i < 400; ++i) {
+            runtime->loop();
+            while (client->available() > 0) {
+                std::array<uint8_t, 256> chunk{};
+                const int n = client->receive(chunk);
+                if (n <= 0) break;
+                pending.insert(pending.end(), chunk.begin(), chunk.begin() + n);
+            }
+            if (pending.size() >= 6) {
+                const size_t total = static_cast<size_t>((pending[4] << 8) | pending[5]);
+                if (pending.size() >= total) {
+                    std::vector<uint8_t> frame(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(total));
+                    pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(total));
+                    if (static_cast<uint16_t>((frame[2] << 8) | frame[3]) == service) {
+                        return frame;
+                    }
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return {};
+    };
+
+    knx::security::X25519::Scalar secret{};
+    for (size_t i = 0; i < secret.size(); ++i) secret[i] = static_cast<uint8_t>(0x30 + i);
+    SecureSession::PublicKey publicKey{};
+    TEST_ASSERT_TRUE(SecureSessionBootstrap::deriveClientPublicKey(secret, publicKey).isOk());
+    std::array<uint8_t, SecureSession::kSessionRequestFrameLen> request{};
+    TEST_ASSERT_TRUE(SecureSession::encodeSessionRequest(publicKey, request).isOk());
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(request.size()), client->send(request));
+    const auto response = await(0x0952);
+    TEST_ASSERT_EQUAL_UINT32(SecureSession::kSessionResponseFrameLen, response.size());
+
+    // The FDSK authenticates the device; the empty password the client.
+    const std::array<uint8_t, 6> clientSerial{0x00, 0xFA, 0x01, 0x02, 0x03, 0x04};
+    const SecureSession::DeviceAuthenticationCode deviceCode = fdsk;
+    std::array<uint8_t, 128> wrapped{};
+    const auto authenticate = SecureSessionBootstrap::buildAuthenticateRequest(
+        secret, {}, UserId(1), clientSerial, 0, publicKey, response, wrapped, &deviceCode);
+    TEST_ASSERT_TRUE(authenticate.isOk());
+    const auto session = authenticate.value().session;
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(authenticate.value().wrappedFrameLength),
+                          client->send(std::span<const uint8_t>(wrapped.data(), authenticate.value().wrappedFrameLength)));
+    std::array<uint8_t, 256> plain{};
+    const auto status = SecureSessionBootstrap::decodeSessionStatus(session.wrapperKey, session.sessionId,
+                                                                     await(0x0950), plain);
+    TEST_ASSERT_TRUE(status.isOk());
+    TEST_ASSERT_EQUAL_HEX8(0x00, status.value());  // STATUS_AUTHENTICATION_SUCCESS
+
+    uint64_t sequence = 1;
+    const auto sendWrapped = [&](const std::vector<uint8_t>& inner) {
+        std::array<uint8_t, SecureWrapper::kSeqLen> seq{};
+        knx::security::writeSecureU48BE(seq, sequence++);
+        std::array<uint8_t, 256> out{};
+        const auto length = SecureWrapper::wrap(session.wrapperKey, session.sessionId, seq, clientSerial,
+                                                {0x00, 0x00}, {0x00, 0x00, 0xFF, 0x00}, inner, out);
+        TEST_ASSERT_TRUE(length.isOk());
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(length.value()),
+                              client->send(std::span<const uint8_t>(out.data(), length.value())));
+    };
+    const auto receiveWrapped = [&]() -> std::vector<uint8_t> {
+        const auto frame = await(0x0950);
+        const auto length = SecureWrapper::unwrapAndVerify(session.wrapperKey, session.sessionId, frame, plain);
+        TEST_ASSERT_TRUE(length.isOk());
+        return {plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(length.value())};
+    };
+
+    // CONNECT_REQUEST, Device Management, both HPAIs TCP route back.
+    sendWrapped({0x06, 0x10, 0x02, 0x05, 0x00, 0x18, 0x08, 0x02, 0, 0, 0, 0, 0, 0,
+                 0x08, 0x02, 0, 0, 0, 0, 0, 0, 0x02, 0x03});
+    const auto connected = receiveWrapped();
+    TEST_ASSERT_EQUAL_UINT32(18, connected.size());
+    TEST_ASSERT_EQUAL_HEX16(0x0206, static_cast<uint16_t>((connected[2] << 8) | connected[3]));
+    TEST_ASSERT_EQUAL_HEX8(0x00, connected[7]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, connected[9]);  // TCP HPAI
+    const uint8_t channel = connected[6];
+
+    // M_PropRead.req: Device Object, PID_OBJECT_TYPE. Over TCP no ACK
+    // precedes the confirmation.
+    sendWrapped({0x06, 0x10, 0x03, 0x10, 0x00, 0x11, 0x04, channel, 0x00, 0x00,
+                 0xFC, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01});
+    const auto confirmation = receiveWrapped();
+    const std::vector<uint8_t> expected{0x06, 0x10, 0x03, 0x10, 0x00, 0x13, 0x04, channel, 0x00, 0x00,
+                                        0xFB, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01, 0x00, 0x00};
+    TEST_ASSERT_EQUAL_UINT32(expected.size(), confirmation.size());
+    TEST_ASSERT_EQUAL_MEMORY(expected.data(), confirmation.data(), expected.size());
+
+    // The management user may write PID_DEVICE_AUTHENTICATION_CODE.
+    std::vector<uint8_t> write{0x06, 0x10, 0x03, 0x10, 0x00, 0x21, 0x04, channel, 0x01, 0x00,
+                               0xF6, 0x00, 0x0B, 0x01, 0x5C, 0x10, 0x01};
+    write.insert(write.end(), 16, 0x77);
+    sendWrapped(write);
+    const auto written = receiveWrapped();
+    TEST_ASSERT_EQUAL_UINT32(17, written.size());
+    TEST_ASSERT_EQUAL_HEX8(0xF5, written[10]);
+    TEST_ASSERT_EQUAL_HEX8(0x10, written[15]);  // NoE 1: written
+
+    client->close();
+}
+#endif
+
 void test_product_commissioned_support_tier_values(void)
 {
     // Verify tier classification for all transport path enum values.
@@ -1043,5 +1189,8 @@ int main(void)
 #endif
     RUN_TEST(test_product_commissioned_ip_routing_managed_sets_functional_tier);
     RUN_TEST(test_product_commissioned_ip_routing_serves_device_management);
+#if KNX_SECURE_ENABLED && KNX_IP_TUNNELING
+    RUN_TEST(test_product_commissioned_ip_routing_serves_device_management_in_a_secure_session);
+#endif
     return UNITY_END();
 }

@@ -74,6 +74,7 @@ void TcpServerEndpoint::drop(ConnectionId id, Slot& slot)
         slot.socket.reset();
     }
     slot.filled = 0;
+    slot.failed = false;
     if (_closed) {
         _closed(id);
     }
@@ -151,6 +152,10 @@ void TcpServerEndpoint::poll()
         if (!slot.socket) {
             continue;
         }
+        if (slot.failed) {
+            drop(id, slot);
+            continue;
+        }
         read(id, slot, nowMs);
         if (slot.socket && nowMs - slot.lastActivityMs >= kIdleTimeoutMs && !(_inUse && _inUse(id))) {
             KNX_LOGI(TAG, "TCP connection %u closed: idle", static_cast<unsigned>(id));
@@ -165,8 +170,11 @@ bool TcpServerEndpoint::send(ConnectionId connection, std::span<const uint8_t> f
     if (slot == nullptr) {
         return false;
     }
+    if (slot->failed) {
+        return false;
+    }
     if (slot->socket->send(frame) != static_cast<int>(frame.size())) {
-        drop(connection, *slot);
+        slot->failed = true;
         return false;
     }
     return true;

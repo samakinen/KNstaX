@@ -176,7 +176,11 @@ void SecureSessionServer::handleSessionRequest(ConnectionId connection, std::spa
     session->timeoutMs = kAuthenticationTimeoutMs;
 
     SecureSession::DeviceAuthenticationCode deviceCode{};
-    _deviceCode(deviceCode);
+    if (!_deviceCode(deviceCode)) {
+        KNX_LOGW(TAG, "SESSION_REQUEST discarded: no Device Authentication Code");
+        release(*session);
+        return;
+    }
     SecureSession::MessageAuthenticationCode mac{};
     std::array<uint8_t, SecureSession::kSessionResponseFrameLen> response{};
     const bool encoded =

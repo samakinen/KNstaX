@@ -84,9 +84,11 @@ public:
                                                ::knx::config::callbackBytes(32)>;
     using SessionClosedHandler = util::InplaceFunction<void(const SessionContext&),
                                                        ::knx::config::callbackBytes(32)>;
-    /// The Device Authentication Code in force (PID_DEVICE_AUTHENTICATION_CODE).
+    /// The Device Authentication Code in force (PID_DEVICE_AUTHENTICATION_CODE,
+    /// ex factory the FDSK); false when the device has none, which refuses
+    /// every session.
     using DeviceAuthenticationCodeSource =
-        util::InplaceFunction<void(SecureSession::DeviceAuthenticationCode&), ::knx::config::callbackBytes(32)>;
+        util::InplaceFunction<bool(SecureSession::DeviceAuthenticationCode&), ::knx::config::callbackBytes(32)>;
     /// The password hash of a user (PID_PASSWORD_HASHES); false when the user
     /// has none.
     using PasswordHashSource = util::InplaceFunction<bool(uint8_t userId, SecureSession::UserPasswordKey&),

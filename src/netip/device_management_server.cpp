@@ -480,6 +480,17 @@ size_t DeviceManagementServer::activeConnectionCount() const
     return count;
 }
 
+bool DeviceManagementServer::hasStreamConnection(uint8_t connection) const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    for (const auto& entry : _connections) {
+        if (entry.active && entry.stream && entry.route.connection == connection) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool DeviceManagementServer::hasPendingRequest() const
 {
     std::lock_guard<std::mutex> lock(_mutex);

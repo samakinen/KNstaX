@@ -16,6 +16,10 @@
 #include "knx/netip/ip_secure/mc_timer_store.hpp"
 #include "knx/netip/secured_service_families.hpp"
 #include "knx/physical/ip_routing_physical.hpp"
+#include "knx/netip/tcp_server_endpoint.hpp"
+#if KNX_SECURE_ENABLED
+#include "knx/netip/ip_secure/secure_session_server.hpp"
+#endif
 #endif
 #if KNX_IP_TUNNELING
 #include "knx/physical/ip_tunneling_physical.hpp"
@@ -633,6 +637,17 @@ struct IpRoutingOptions {
      * while PID_SECURED_SERVICE_FAMILIES requires it secured.
      */
     bool deviceManagement{true};
+
+    /**
+     * With Data Secure built in, Device Management is also offered over TCP
+     * on the same port, inside KNXnet/IP Secure sessions (03/08/09 §2.2.3):
+     * the way a tool commissions a device on a secured backbone. A session
+     * authenticates the device with PID_DEVICE_AUTHENTICATION_CODE (ex
+     * factory the FDSK, SecureCommissioningOptions::factoryToolKey) and the
+     * client with PID_PASSWORD_HASHES (ex factory the empty password); its
+     * management user has the Tool's rights.
+     */
+    bool secureDeviceManagement{true};
 
     /**
      * The name ETS shows for this device in a discovery list.
@@ -1303,11 +1318,29 @@ public:
         if (!_deviceManagement) {
             return;
         }
+        if (_tcpEndpoint) {
+#if KNX_SECURE_ENABLED
+            if (_secureSessions) {
+                if (!_sessionSerialSet) {
+                    std::array<uint8_t, 6> serial{};
+                    const auto deviceSerial = _runtime.deviceObject().getSerialNumber();
+                    std::copy_n(deviceSerial.begin(), std::min(serial.size(), deviceSerial.size()), serial.begin());
+                    _secureSessions->setSerialNumber(serial);
+                    _sessionSerialSet = true;
+                }
+                _secureSessions->poll();
+            }
+#endif
+            _tcpEndpoint->poll();
+        }
         netip::DeviceManagementServer::Request request;
         std::array<uint8_t, netip::DeviceManagementServer::kMaxCemiBytes> response{};
         while (_deviceManagement->takeRequest(request)) {
+            // The management user of a secure session has the Tool's rights;
+            // anyone else is anonymous.
+            const bool managementUser = request.secured && request.user == 1;
             const auto answered = _runtime.handleLocalManagement(
-                std::span<const uint8_t>(request.cemi.data(), request.cemi.size()), response);
+                std::span<const uint8_t>(request.cemi.data(), request.cemi.size()), response, managementUser);
             if (answered.isOk() && answered.value() > 0) {
                 (void)_deviceManagement->submitResponse(
                     request.channelId, std::span<const uint8_t>(response.data(), answered.value()));
@@ -1345,6 +1378,11 @@ public:
             });
             _deviceManagement->setRequestNotifier([this]() { _runtime.notifyExternalWork(); });
             physical->setDeviceManagementServer(_deviceManagement.get());
+#if KNX_SECURE_ENABLED
+            if (options.secureDeviceManagement) {
+                startSecureDeviceManagement(platform, *network, options.port.value());
+            }
+#endif
         }
 
         // The platform RNG for the ROUTING_BUSY back-off and, under Secure
@@ -1598,6 +1636,12 @@ public:
 #if KNX_FEATURE_NETIP
         if (_deviceManagement && _deviceManagement->hasPendingRequest()) {
             ++hint.pendingLoopWorkItems;
+        }
+        // Nothing wakes the loop for TCP: it polls, often while a client is
+        // connected, now and then for a new connection.
+        if (_tcpEndpoint && _tcpEndpoint->isOpen()) {
+            const uint32_t period = _tcpEndpoint->connectionCount() > 0 ? 20u : 200u;
+            hint.maxSleepMs = hint.maxSleepMs ? std::min(*hint.maxSleepMs, period) : period;
         }
 #endif
         return hint;
@@ -2072,6 +2116,12 @@ private:
     /// Declared before the runtime, so destroyed after it: the routing
     /// physical the runtime owns holds a pointer to this server.
     std::unique_ptr<netip::DeviceManagementServer> _deviceManagement{};
+#if KNX_SECURE_ENABLED
+    std::unique_ptr<netip::ip_secure::SecureSessionServer> _secureSessions{};
+    bool _sessionSerialSet{false};
+#endif
+    /// Declared after the servers its handlers call, so destroyed first.
+    std::unique_ptr<netip::TcpServerEndpoint> _tcpEndpoint{};
 #endif
     endpoint_runtime_type _runtime;
     bool _startInProgrammingMode{false};
@@ -2085,8 +2135,115 @@ private:
 
     // KNXnet/IP Parameter Object, 03_08_09 §2.3.1.
     static constexpr application::PropertyID kPidBackboneKey = static_cast<application::PropertyID>(91);
+    static constexpr application::PropertyID kPidDeviceAuthenticationCode = static_cast<application::PropertyID>(92);
+    static constexpr application::PropertyID kPidPasswordHashes = static_cast<application::PropertyID>(93);
     static constexpr application::PropertyID kPidMulticastLatencyTolerance = static_cast<application::PropertyID>(95);
     static constexpr application::PropertyID kPidSyncLatencyFraction = static_cast<application::PropertyID>(96);
+
+    /// Device Management over TCP in KNXnet/IP Secure sessions (03/08/09
+    /// §2.2.3): the TCP endpoint cuts the stream into frames, the session
+    /// server unwraps them, and the Device Management server answers.
+    void startSecureDeviceManagement(platform::Platform& platform, platform::NetworkInterface& network,
+                                     uint16_t port)
+    {
+        using netip::DeviceManagementServer;
+        using netip::ip_secure::SecureSessionServer;
+        auto listener = network.createTcpListener();
+        if (!listener) {
+            KNX_LOGW("KNX.Product", "No TCP on this platform: Device Management stays plain");
+            return;
+        }
+        _tcpEndpoint = std::make_unique<netip::TcpServerEndpoint>();
+        _secureSessions = std::make_unique<SecureSessionServer>();
+        _tcpEndpoint->setClock([&platform]() { return platform.millis(); });
+        _secureSessions->setClock([&platform]() { return platform.millis(); });
+        _secureSessions->setRandomSource([&platform](std::span<uint8_t> out) { platform.randomBytes(out); });
+        _secureSessions->setDeviceAuthenticationCodeSource(
+            [this](netip::ip_secure::SecureSession::DeviceAuthenticationCode& code) {
+                return deviceAuthenticationCode(code);
+            });
+        _secureSessions->setPasswordHashSource(
+            [this](uint8_t user, netip::ip_secure::SecureSession::UserPasswordKey& hash) {
+                return passwordHash(user, hash);
+            });
+        _secureSessions->setFrameSender([this](uint8_t connection, std::span<const uint8_t> frame) {
+            return _tcpEndpoint->send(connection, frame);
+        });
+        _secureSessions->setFrameHandler(
+            [this](const SecureSessionServer::SessionContext& context, std::span<const uint8_t> frame) {
+                (void)_deviceManagement->handleStreamFrame(
+                    frame, DeviceManagementServer::StreamRoute{context.connection, context.sessionId.value(),
+                                                               context.userId.value()});
+            });
+        _secureSessions->setSessionClosedHandler([this](const SecureSessionServer::SessionContext& context) {
+            _deviceManagement->closeSession(context.connection, context.sessionId.value());
+        });
+        _deviceManagement->setStreamSender(
+            [this](const DeviceManagementServer::StreamRoute& route, std::span<const uint8_t> frame) {
+                if (route.session != 0) {
+                    (void)_secureSessions->send(
+                        SecureSessionServer::SessionContext{route.connection, SessionId(route.session),
+                                                            UserId(route.user)},
+                        frame);
+                } else {
+                    (void)_tcpEndpoint->send(route.connection, frame);
+                }
+            });
+        _tcpEndpoint->setFrameHandler([this](uint8_t connection, std::span<const uint8_t> frame) {
+            if (!_secureSessions->handleFrame(connection, frame)) {
+                // Plain KNXnet/IP over TCP: Device Management outside a
+                // session, held to PID_SECURED_SERVICE_FAMILIES.
+                (void)_deviceManagement->handleStreamFrame(frame, DeviceManagementServer::StreamRoute{connection, 0, 0});
+            }
+        });
+        _tcpEndpoint->setClosedHandler([this](uint8_t connection) {
+            _secureSessions->connectionClosed(connection);
+            _deviceManagement->closeStream(connection);
+        });
+        _tcpEndpoint->setInUseQuery([this](uint8_t connection) {
+            return _secureSessions->hasSessionOn(connection) || _deviceManagement->hasStreamConnection(connection);
+        });
+        if (_tcpEndpoint->open(std::move(listener), port).isError()) {
+            _tcpEndpoint.reset();
+            _secureSessions.reset();
+        }
+    }
+
+    /// PID_DEVICE_AUTHENTICATION_CODE as written, otherwise the FDSK printed
+    /// on the device (03/08/09 §2.3.1.3.3).
+    bool deviceAuthenticationCode(netip::ip_secure::SecureSession::DeviceAuthenticationCode& code) const
+    {
+        const auto stored = _runtime.referenceObjectPropertyValue(InterfaceObjectType::knxNetIpParameter(),
+                                                                  kPidDeviceAuthenticationCode);
+        if (stored.size() == code.size()) {
+            std::copy(stored.begin(), stored.end(), code.begin());
+            return true;
+        }
+        if (_secureOptions.factoryToolKey) {
+            code = *_secureOptions.factoryToolKey;
+            return true;
+        }
+        return false;
+    }
+
+    /// The hash of @p user in PID_PASSWORD_HASHES; ex factory the management
+    /// user's is the empty password's (03/08/09 §2.3.1.4.3).
+    bool passwordHash(uint8_t user, netip::ip_secure::SecureSession::UserPasswordKey& hash) const
+    {
+        const auto stored = _runtime.referenceObjectPropertyValue(InterfaceObjectType::knxNetIpParameter(),
+                                                                  kPidPasswordHashes);
+        const size_t offset = static_cast<size_t>(user - 1u) * hash.size();
+        if (user >= 1 && stored.size() >= offset + hash.size()) {
+            std::copy_n(stored.begin() + static_cast<std::ptrdiff_t>(offset), hash.size(), hash.begin());
+            return true;
+        }
+        if (stored.empty() && user == 1) {
+            hash = {0xE9, 0xC3, 0x04, 0xB9, 0x14, 0xA3, 0x51, 0x75,
+                    0xFD, 0x7D, 0x1C, 0x67, 0x3A, 0xB5, 0x2F, 0xE1};
+            return true;
+        }
+        return false;
+    }
 
     /// The ex-factory values (§2.3.1.6.3, §2.3.1.7.3) where nothing is stored,
     /// so that what ETS reads is what the device uses.

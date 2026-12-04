@@ -158,6 +158,8 @@ public:
     util::Result<void> submitResponse(ChannelId channelId, std::span<const uint8_t> cemi);
 
     size_t activeConnectionCount() const;
+    /// Whether a connection lives in stream @p connection.
+    bool hasStreamConnection(uint8_t connection) const;
     bool hasPendingRequest() const;
     /// Close every connection, telling each client.
     void closeAll();
