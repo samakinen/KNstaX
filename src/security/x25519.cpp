@@ -5,6 +5,94 @@
 
 #if KNX_SECURE_ENABLED
 
+#include <mbedtls/version.h>
+
+#if MBEDTLS_VERSION_MAJOR >= 4
+
+// mbedTLS 4 (TF-PSA-Crypto, what ESP-IDF 6 ships) keeps the elliptic curve
+// code private: X25519 goes through PSA, which takes and gives the
+// little-endian RFC 7748 encodings this class uses and clamps the scalar
+// itself.
+#include <psa/crypto.h>
+
+namespace knx {
+namespace security {
+
+namespace {
+
+class PsaX25519Key {
+public:
+    explicit PsaX25519Key(const X25519::Scalar& priv)
+    {
+        if (psa_crypto_init() != PSA_SUCCESS) {
+            return;
+        }
+        psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+        psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_MONTGOMERY));
+        psa_set_key_bits(&attributes, 255);
+        psa_set_key_usage_flags(&attributes, PSA_KEY_USAGE_DERIVE);
+        psa_set_key_algorithm(&attributes, PSA_ALG_ECDH);
+        if (psa_import_key(&attributes, priv.data(), priv.size(), &_id) != PSA_SUCCESS) {
+            _id = PSA_KEY_ID_NULL;
+        }
+        psa_reset_key_attributes(&attributes);
+    }
+    ~PsaX25519Key()
+    {
+        if (_id != PSA_KEY_ID_NULL) {
+            (void)psa_destroy_key(_id);
+        }
+    }
+    PsaX25519Key(const PsaX25519Key&) = delete;
+    PsaX25519Key& operator=(const PsaX25519Key&) = delete;
+
+    psa_key_id_t id() const { return _id; }
+
+private:
+    psa_key_id_t _id{PSA_KEY_ID_NULL};
+};
+
+} // namespace
+
+util::Result<void> X25519::publicFromPrivate(const Scalar& priv, PublicKey& pub)
+{
+    const PsaX25519Key key(priv);
+    size_t written = 0;
+    if (key.id() == PSA_KEY_ID_NULL
+        || psa_export_public_key(key.id(), pub.data(), pub.size(), &written) != PSA_SUCCESS
+        || written != pub.size()) {
+        return util::ErrorCode::OperationFailed;
+    }
+    return util::Result<void>::ok();
+}
+
+util::Result<void> X25519::sharedSecret(const Scalar& priv, const PublicKey& peerPub, SharedSecret& secret)
+{
+    const PsaX25519Key key(priv);
+    size_t written = 0;
+    if (key.id() == PSA_KEY_ID_NULL
+        || psa_raw_key_agreement(PSA_ALG_ECDH, key.id(), peerPub.data(), peerPub.size(), secret.data(),
+                                 secret.size(), &written)
+               != PSA_SUCCESS
+        || written != secret.size()) {
+        return util::ErrorCode::OperationFailed;
+    }
+    // A low-order peer point gives an all-zero secret (RFC 7748 §6.1).
+    uint8_t any = 0;
+    for (const uint8_t octet : secret) {
+        any = static_cast<uint8_t>(any | octet);
+    }
+    if (any == 0) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return util::Result<void>::ok();
+}
+
+} // namespace security
+} // namespace knx
+
+#else // mbedTLS 2 and 3: the ECP API
+
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/entropy.h>
@@ -204,5 +292,7 @@ util::Result<void> X25519::sharedSecret(const Scalar& priv, const PublicKey& pee
 
 } // namespace security
 } // namespace knx
+
+#endif // MBEDTLS_VERSION_MAJOR
 
 #endif // KNX_SECURE_ENABLED

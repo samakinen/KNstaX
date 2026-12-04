@@ -79,17 +79,16 @@ if(DEFINED IDF_PATH OR COMMAND idf_component_register)
     if(KNX_FEATURE_SECURE)
         list(APPEND KNX_COMPONENT_SOURCES ${KNX_SOURCES_SECURE_DATA})
         if(KNX_FEATURE_NETIP)
-            list(APPEND KNX_COMPONENT_SOURCES ${KNX_SOURCES_SECURE_ROUTING})
-            # Only a tunnelling client needs the session machinery, and only
-            # the session machinery needs X25519 and PBKDF2. Keeping them out
-            # of a routing-only device is not just size: they call legacy
-            # mbedTLS entry points that mbedTLS 4 — what recent ESP-IDF ships —
-            # no longer provides.
+            # The session machinery (X25519, SHA-256, PBKDF2) serves both the
+            # tunnelling client and the secure session server of secured
+            # Device Management. On mbedTLS 4, what recent ESP-IDF ships, it
+            # goes through PSA; what a product does not use the linker drops.
+            list(APPEND KNX_COMPONENT_SOURCES
+                ${KNX_SOURCES_SECURE_ROUTING}
+                ${KNX_SOURCES_SECURE_IP_CRYPTO}
+                ${KNX_SOURCES_SECURE_SESSION})
             if(CONFIG_KNX_ENABLE_TUNNELING)
-                list(APPEND KNX_COMPONENT_SOURCES
-                    ${KNX_SOURCES_SECURE_IP_CRYPTO}
-                    ${KNX_SOURCES_SECURE_SESSION}
-                    ${KNX_SOURCES_SECURE_TUNNELING})
+                list(APPEND KNX_COMPONENT_SOURCES ${KNX_SOURCES_SECURE_TUNNELING})
             endif()
         endif()
     endif()

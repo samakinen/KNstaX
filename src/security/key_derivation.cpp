@@ -5,14 +5,46 @@
 
 #include <limits>
 
-// Key derivation backend: mbedTLS PBKDF2-SHA256 only (KNX-compliant)
+// Key derivation backend: mbedTLS PBKDF2-SHA256 only (KNX-compliant).
+// mbedTLS 4 (TF-PSA-Crypto) has PKCS#5 only through PSA.
+#include "mbedtls/version.h"
+#if MBEDTLS_VERSION_MAJOR >= 4
+#include <psa/crypto.h>
+#else
 #include "mbedtls/pkcs5.h"
 #include "mbedtls/md.h"
+#endif
 
 namespace knx {
 namespace security {
 
 namespace {
+
+#if MBEDTLS_VERSION_MAJOR >= 4
+
+util::Result<void> pbkdf2Sha256(std::span<const uint8_t> password,
+                                std::span<const uint8_t> salt,
+                                uint32_t iterations,
+                                std::span<uint8_t> output)
+{
+    if (psa_crypto_init() != PSA_SUCCESS) {
+        return util::ErrorCode::OperationFailed;
+    }
+    // The inputs in the order PSA requires: cost, salt, password.
+    psa_key_derivation_operation_t operation = PSA_KEY_DERIVATION_OPERATION_INIT;
+    const bool ok = psa_key_derivation_setup(&operation, PSA_ALG_PBKDF2_HMAC(PSA_ALG_SHA_256)) == PSA_SUCCESS
+        && psa_key_derivation_input_integer(&operation, PSA_KEY_DERIVATION_INPUT_COST, iterations) == PSA_SUCCESS
+        && psa_key_derivation_input_bytes(&operation, PSA_KEY_DERIVATION_INPUT_SALT, salt.data(), salt.size())
+               == PSA_SUCCESS
+        && psa_key_derivation_input_bytes(&operation, PSA_KEY_DERIVATION_INPUT_PASSWORD, password.data(),
+                                          password.size())
+               == PSA_SUCCESS
+        && psa_key_derivation_output_bytes(&operation, output.data(), output.size()) == PSA_SUCCESS;
+    (void)psa_key_derivation_abort(&operation);
+    return ok ? util::Result<void>::ok() : util::Result<void>(util::ErrorCode::OperationFailed);
+}
+
+#else
 
 constexpr mbedtls_md_type_t kPbkdf2DigestType = MBEDTLS_MD_SHA256;
 
@@ -68,6 +100,8 @@ util::Result<void> pbkdf2Sha256(std::span<const uint8_t> password,
     return util::Result<void>::ok();
 #endif
 }
+
+#endif // MBEDTLS_VERSION_MAJOR
 
 } // namespace
 
