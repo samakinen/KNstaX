@@ -183,13 +183,20 @@ set(KNX_SOURCES_SECURE_ROUTING
 # is not a tunnelling client and never opens a session.
 set(KNX_SOURCES_SECURE_TUNNELING
     "src/physical/ip_secure_tunneling_physical.cpp"
-    "src/netip/secure_session.cpp"
     "src/netip/secure_session_bootstrap.cpp"
     "src/netip/secure_tunneling_client.cpp"
 )
 
+# The session codec both sides share, and the server's session state machine
+# (03/08/09 §2.2.3): what secured KNXnet/IP Device Management runs in.
+set(KNX_SOURCES_SECURE_SESSION
+    "src/netip/secure_session.cpp"
+    "src/netip/secure_session_server.cpp"
+)
+
 set(KNX_SOURCES_SECURE_NETIP
     ${KNX_SOURCES_SECURE_ROUTING}
+    ${KNX_SOURCES_SECURE_SESSION}
     ${KNX_SOURCES_SECURE_TUNNELING}
 )
 

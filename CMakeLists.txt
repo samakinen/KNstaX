@@ -88,6 +88,7 @@ if(DEFINED IDF_PATH OR COMMAND idf_component_register)
             if(CONFIG_KNX_ENABLE_TUNNELING)
                 list(APPEND KNX_COMPONENT_SOURCES
                     ${KNX_SOURCES_SECURE_IP_CRYPTO}
+                    ${KNX_SOURCES_SECURE_SESSION}
                     ${KNX_SOURCES_SECURE_TUNNELING})
             endif()
         endif()
@@ -395,7 +396,7 @@ else()
             list(APPEND COMMON_SOURCES ${KNX_SOURCES_SECURE_IP_CRYPTO})
         endif()
         if(KNX_FEATURE_NETIP)
-            list(APPEND COMMON_SOURCES ${KNX_SOURCES_SECURE_ROUTING})
+            list(APPEND COMMON_SOURCES ${KNX_SOURCES_SECURE_ROUTING} ${KNX_SOURCES_SECURE_SESSION})
             if(KNX_FEATURE_TUNNELING)
                 list(APPEND COMMON_SOURCES ${KNX_SOURCES_SECURE_TUNNELING})
             endif()
@@ -765,6 +766,11 @@ else()
             knx_add_test(test_netip_secure_routing SOURCES test/unit/test_netip_secure_routing.cpp)
             if(KNX_SECURE_IP_CRYPTO)
                 knx_add_test(test_key_derivation SOURCES test/unit/test_key_derivation.cpp LABELS unit)
+            endif()
+            if(KNX_FEATURE_TUNNELING)
+                # Driven by the client half of the handshake.
+                knx_add_test(test_netip_secure_session_server SOURCES test/unit/test_netip_secure_session_server.cpp
+                    LABELS unit)
             endif()
         else()
             message(STATUS "KNX Secure disabled: skipping secure unit tests (test_secure_application_layer, test_key_derivation)")
