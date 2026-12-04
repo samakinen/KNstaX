@@ -88,6 +88,23 @@ public:
 
     void setControlDatagramHandler(ControlDatagramHandler handler) { controlHandler_ = std::move(handler); }
 
+    /// Connection management and Device Management services (03/08/02 §7.8,
+    /// 03/08/03 §4.2.1), handed to the control datagram handler with discovery.
+    static constexpr bool isControlEndpointService(NetIpServiceType serviceType)
+    {
+        switch (serviceType.value()) {
+            case 0x0205:  // CONNECT_REQUEST
+            case 0x0207:  // CONNECTIONSTATE_REQUEST
+            case 0x0209:  // DISCONNECT_REQUEST
+            case 0x020A:  // DISCONNECT_RESPONSE
+            case 0x0310:  // DEVICE_CONFIGURATION_REQUEST
+            case 0x0311:  // DEVICE_CONFIGURATION_ACK
+                return true;
+            default:
+                return false;
+        }
+    }
+
     void close();
     bool isOpen() const;
 

@@ -473,25 +473,33 @@ util::Result<void> DeviceModel::writeProperty(const application::PropertyValueWr
     if (!objectType.has_value()) {
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
-    const auto res = _interfaceObjectManager->writeProperty(
-        *objectType,
-        InterfaceObjectInstance(1),
-        request.propertyId,
-        request.startIndex,
-        request.data.span());
+    return writePropertyAsManagement(*objectType, InterfaceObjectInstance(1), request.propertyId,
+                                     request.startIndex, request.data.span());
+}
+
+util::Result<void> DeviceModel::writePropertyAsManagement(InterfaceObjectType objectType,
+                                                          InterfaceObjectInstance objectInstance,
+                                                          application::PropertyID propertyId,
+                                                          uint16_t startIndex,
+                                                          std::span<const uint8_t> data)
+{
+    if (!_interfaceObjectManager) {
+        return util::ErrorCode::NotInitialized;
+    }
+    const auto res = _interfaceObjectManager->writeProperty(objectType, objectInstance, propertyId, startIndex, data);
     if (res.isError()) {
         return res;
     }
 #if KNX_SECURE_ENABLED
-    if (*objectType == InterfaceObjectType::security()) {
+    if (objectType == InterfaceObjectType::security()) {
         afterSecurityObjectWrite();
     }
 #endif
-    if (isTableObject(*objectType)) {
-        afterTableObjectWrite(*objectType, request);
+    if (isTableObject(objectType)) {
+        afterTableObjectWrite(objectType, propertyId, data);
     }
-    if (objects::isReferenceObjectType(*objectType)) {
-        afterReferenceObjectWrite(*objectType, request.propertyId);
+    if (objects::isReferenceObjectType(objectType)) {
+        afterReferenceObjectWrite(objectType, propertyId);
     }
     return util::Result<void>::ok();
 }
@@ -533,17 +541,18 @@ void DeviceModel::afterSecurityObjectWrite()
 // Persist table objects after every successful ETS write so
 // the KNX tables survive reboot without explicit user action.
 void DeviceModel::afterTableObjectWrite(InterfaceObjectType objectType,
-                                        const application::PropertyValueWriteRequest& request)
+                                        application::PropertyID propertyId,
+                                        std::span<const uint8_t> data)
 {
     // ETS SystemB streams table content into the memory-mapped
     // segment and signals the end with a LoadCompleted event on
     // PID_LOAD_STATE_CONTROL — apply the segment to the table
     // domain before persisting.
     const bool isLoadControlWrite =
-        request.propertyId == static_cast<application::PropertyID>(5)
-        && !request.data.empty();
+        propertyId == static_cast<application::PropertyID>(5)
+        && !data.empty();
     const bool isLoadCompleted = isLoadControlWrite
-        && request.data.span()[0] == objects::loadstate::kEventLoadCompleted;
+        && data[0] == objects::loadstate::kEventLoadCompleted;
     if (isLoadCompleted) {
         applyLoadedTableSegment(objectType);
     }

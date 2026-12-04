@@ -12,7 +12,9 @@
 #include "knx/config.hpp"
 #include "knx/objects/object_persistence.hpp"
 #if KNX_FEATURE_NETIP
+#include "knx/netip/device_management_server.hpp"
 #include "knx/netip/ip_secure/mc_timer_store.hpp"
+#include "knx/netip/secured_service_families.hpp"
 #include "knx/physical/ip_routing_physical.hpp"
 #endif
 #if KNX_IP_TUNNELING
@@ -620,6 +622,17 @@ struct IpRoutingOptions {
      * never a snapshot from boot.
      */
     bool announceOnNetwork{true};
+
+    /**
+     * Serve KNXnet/IP Device Management (03/08/03) on the routing socket.
+     *
+     * On by default: a KNXnet/IP device "should allow configuration by means
+     * of the KNXnet/IP device configuration protocol" (§2.2), and it is how a
+     * management client reaches the device's properties over IP. The
+     * connection is plain and anonymous (Device Management v1), and refused
+     * while PID_SECURED_SERVICE_FAMILIES requires it secured.
+     */
+    bool deviceManagement{true};
 
     /**
      * The name ETS shows for this device in a discovery list.
@@ -1235,6 +1248,14 @@ public:
             {netip::service_family::kCore, 2},
             {netip::service_family::kRouting, 2},
         };
+        static constexpr netip::ServiceFamilySupport kFamiliesWithDeviceManagement[] = {
+            {netip::service_family::kCore, 2},
+            {netip::service_family::kDeviceManagement, 1},
+            {netip::service_family::kRouting, 2},
+        };
+        const auto families = options.deviceManagement
+                                  ? std::span<const netip::ServiceFamilySupport>(kFamiliesWithDeviceManagement)
+                                  : std::span<const netip::ServiceFamilySupport>(kFamilies);
 
         std::string friendlyName = options.friendlyName;
 
@@ -1272,7 +1293,27 @@ public:
 
                 return description;
             },
-            std::span<const netip::ServiceFamilySupport>(kFamilies));
+            families);
+    }
+
+    /// Answer the Device Management requests the routing socket queued, on
+    /// the owner's task, and run the connection timers.
+    void serviceDeviceManagement()
+    {
+        if (!_deviceManagement) {
+            return;
+        }
+        netip::DeviceManagementServer::Request request;
+        std::array<uint8_t, netip::DeviceManagementServer::kMaxCemiBytes> response{};
+        while (_deviceManagement->takeRequest(request)) {
+            const auto answered = _runtime.handleLocalManagement(
+                std::span<const uint8_t>(request.cemi.data(), request.cemi.size()), response);
+            if (answered.isOk() && answered.value() > 0) {
+                (void)_deviceManagement->submitResponse(
+                    request.channelId, std::span<const uint8_t>(response.data(), answered.value()));
+            }
+        }
+        _deviceManagement->poll();
     }
 
     auto start(platform::Platform& platform, IpRoutingOptions options) -> util::Result<void>
@@ -1293,6 +1334,17 @@ public:
 
         if (options.announceOnNetwork) {
             configureCoreDiscovery(*physical, *network, options);
+        }
+        if (options.deviceManagement) {
+            _deviceManagement = std::make_unique<netip::DeviceManagementServer>();
+            _deviceManagement->setClock([&platform]() { return platform.millis(); });
+            // 03/08/09 §2.2.1.4.2: a plain connection only while the family
+            // is not required secured.
+            _deviceManagement->setPlainAccessCheck([this]() {
+                return _runtime.securedServiceFamilyVersion(netip::kServiceFamilyDeviceManagement) == 0;
+            });
+            _deviceManagement->setRequestNotifier([this]() { _runtime.notifyExternalWork(); });
+            physical->setDeviceManagementServer(_deviceManagement.get());
         }
 
         // The platform RNG for the ROUTING_BUSY back-off and, under Secure
@@ -1527,6 +1579,9 @@ public:
     void loop()
     {
         _runtime.loop();
+#if KNX_FEATURE_NETIP
+        serviceDeviceManagement();
+#endif
 
         if (_lifecycleCallback) {
             const auto current = lifecycleState();
@@ -1539,7 +1594,13 @@ public:
 
     OwnerWorkHint ownerWorkHint() const
     {
-        return _runtime.ownerWorkHint();
+        auto hint = _runtime.ownerWorkHint();
+#if KNX_FEATURE_NETIP
+        if (_deviceManagement && _deviceManagement->hasPendingRequest()) {
+            ++hint.pendingLoopWorkItems;
+        }
+#endif
+        return hint;
     }
 
     /**
@@ -2007,6 +2068,11 @@ private:
     detail::ParameterState<parameters_type> _parametersState;
     LifecycleChangedCallback _lifecycleCallback;
     DeviceLifecycleState _lastLifecycleState{DeviceLifecycleState::Uncommissioned};
+#if KNX_FEATURE_NETIP
+    /// Declared before the runtime, so destroyed after it: the routing
+    /// physical the runtime owns holds a pointer to this server.
+    std::unique_ptr<netip::DeviceManagementServer> _deviceManagement{};
+#endif
     endpoint_runtime_type _runtime;
     bool _startInProgrammingMode{false};
     CommissionedTransportPath _transportPath{CommissionedTransportPath::NotStarted};

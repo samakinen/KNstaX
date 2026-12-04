@@ -763,6 +763,23 @@ public:
      */
     using RoutingMulticastAddressCallback = util::InplaceFunction<void(IpAddress address), ::knx::config::callbackBytes(32)>;
     void setRoutingMulticastAddressCallback(RoutingMulticastAddressCallback callback);
+
+    /**
+     * Answer one cEMI local management message (03_06_03 §4.1.7), as
+     * KNXnet/IP Device Management carries them (03_08_03 §4.2.5).
+     *
+     * M_PropRead.req and M_PropWrite.req address the property by object type
+     * and instance; a write takes the same path as one over the bus, so table
+     * loads, key tables and persistence follow it. M_FuncPropCommand.req and
+     * M_FuncPropStateRead.req reach the same function properties as the
+     * extended services. Device Management v1 is anonymous (03_08_09
+     * §2.2.1.4.3): no Data Security, role "unlisted".
+     *
+     * Returns the length of the confirmation written to @p response, 0 when
+     * the message has none (M_Reset.req, which restarts the device, and the
+     * cEMI Transport Layer requests of Device Management v2, ignored).
+     */
+    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response);
 #endif
 
     /// Write a property of a reference interface object (Router, KNXnet/IP

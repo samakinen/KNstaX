@@ -312,6 +312,21 @@ public:
         return _bau ? _bau->management().routingMulticastAddress() : IpAddress(0);
     }
 
+    /// See bau::ManagementControl::handleLocalManagement.
+    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response)
+    {
+        if (!_bau) {
+            return util::ErrorCode::NotInitialized;
+        }
+        return _bau->management().handleLocalManagement(request, response);
+    }
+
+    /// See bau::ManagementControl::securedServiceFamilyVersion.
+    [[nodiscard]] uint8_t securedServiceFamilyVersion(uint8_t serviceFamilyId)
+    {
+        return _bau ? _bau->management().securedServiceFamilyVersion(serviceFamilyId) : 0;
+    }
+
     /// See bau::BusAccessUnit::setRoutingMulticastAddressCallback. Kept when
     /// set before start(), and installed then.
     void setRoutingMulticastAddressCallback(bau::ManagementControl::RoutingMulticastAddressCallback callback)
@@ -933,6 +948,18 @@ public:
         _hadImmediateWork = ownerWorkHint().hasImmediateWork();
     }
 
+public:
+    /// Wake the owner for work that arrived outside the BAU (a KNXnet/IP
+    /// Device Management request). Safe from another task, as the callback
+    /// installed by setWorkAvailableCallback() must be.
+    void notifyExternalWork()
+    {
+        if (_workAvailableCallback) {
+            _workAvailableCallback();
+        }
+    }
+
+private:
     void notifyWorkAvailableIfTransitioned()
     {
         const bool hasImmediateWork = ownerWorkHint().hasImmediateWork();

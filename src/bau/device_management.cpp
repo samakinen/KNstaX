@@ -1122,6 +1122,48 @@ util::Result<application::FunctionPropertyResult> DeviceManagement::handleRouter
 }
 #endif  // KNX_FEATURE_COUPLER
 
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+// Each object type answers its own function properties; a build without the
+// feature has no branch for the type, which then falls through to "not a
+// function property of this object". Shared by the extended services and
+// cEMI local management, which both address the object by type.
+util::Result<FunctionPropertyResult> DeviceManagement::invokeFunctionPropertyOfType(
+    const IndividualAddress& source, InterfaceObjectType objectType, const FunctionPropertyRequest& request)
+{
+    (void)source;
+    (void)request;
+    util::Result<FunctionPropertyResult> result = util::ErrorCode::OperationNotSupported;
+    if (false) {
+    }
+#if KNX_FEATURE_NETIP
+    else if (objectType == InterfaceObjectType::knxNetIpParameter()) {
+        result = handleKnxNetIpFunctionProperty(source, request);
+    }
+#endif
+#if KNX_SECURE_ENABLED
+    else if (objectType == InterfaceObjectType::security()) {
+        result = handleSecurityFunctionProperty(_model.securityObject(), source, request);
+    }
+#endif
+#if KNX_FEATURE_COUPLER
+    else if (objectType == InterfaceObjectType::router()) {
+        result = handleRouterFunctionProperty(request);
+    }
+#endif
+#if KNX_FEATURE_GO_DIAGNOSTICS
+    else if (objectType == InterfaceObjectType::groupObjectTable()) {
+        // ETS reads and writes a *secured* group address through the
+        // device rather than sending the telegram itself, and that is
+        // PID_GO_DIAGNOSTICS on this object.  Answering it with
+        // E_DATA_TYPE_CONFLICT is what ETS reports as "Asking device
+        // … to send group message on behalf of ETS failed".
+        result = handleGroupObjectDiagnostics(request);
+    }
+#endif
+    return result;
+}
+#endif
+
 void DeviceManagement::wireManagementServices()
 {
     publishMediumInterfaceObjects();
@@ -1202,37 +1244,7 @@ void DeviceManagement::wireManagementServices()
             }
 
             const InterfaceObjectType objectType{static_cast<uint16_t>(header.objectType)};
-            util::Result<FunctionPropertyResult> result = util::ErrorCode::OperationNotSupported;
-            // Each object type answers its own function properties; a build
-            // without the feature has no branch for the type, which then
-            // falls through to "not a function property of this object".
-            if (false) {
-            }
-#if KNX_FEATURE_NETIP
-            else if (objectType == InterfaceObjectType::knxNetIpParameter()) {
-                result = handleKnxNetIpFunctionProperty(source, request);
-            }
-#endif
-#if KNX_SECURE_ENABLED
-            else if (objectType == InterfaceObjectType::security()) {
-                result = handleSecurityFunctionProperty(_model.securityObject(), source, request);
-            }
-#endif
-#if KNX_FEATURE_COUPLER
-            else if (objectType == InterfaceObjectType::router()) {
-                result = handleRouterFunctionProperty(request);
-            }
-#endif
-#if KNX_FEATURE_GO_DIAGNOSTICS
-            else if (objectType == InterfaceObjectType::groupObjectTable()) {
-                // ETS reads and writes a *secured* group address through the
-                // device rather than sending the telegram itself, and that is
-                // PID_GO_DIAGNOSTICS on this object.  Answering it with
-                // E_DATA_TYPE_CONFLICT is what ETS reports as "Asking device
-                // … to send group message on behalf of ETS failed".
-                result = handleGroupObjectDiagnostics(request);
-            }
-#endif
+            const auto result = invokeFunctionPropertyOfType(source, objectType, request);
 
             if (result.isError()) {
                 // "Not a function property of this object" — nullopt lets the
@@ -1596,6 +1608,12 @@ IpAddress ManagementControl::routingMulticastAddress() const { return _managemen
 void ManagementControl::setRoutingMulticastAddressCallback(RoutingMulticastAddressCallback callback)
 {
     _management.setRoutingMulticastAddressCallback(std::move(callback));
+}
+
+util::Result<size_t> ManagementControl::handleLocalManagement(std::span<const uint8_t> request,
+                                                              std::span<uint8_t> response)
+{
+    return _management.handleLocalManagement(request, response);
 }
 #endif
 

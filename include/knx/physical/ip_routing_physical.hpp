@@ -33,6 +33,7 @@
 namespace knx {
 namespace netip {
 class RoutingEndpoint;
+class DeviceManagementServer;
 namespace ip_secure {
 class McTimerStore;
 class SecureRoutingSecurity;
@@ -76,6 +77,15 @@ public:
      */
     void setCoreDiscovery(netip::CoreServerResponder::DescriptionProvider provider,
                           std::span<const netip::ServiceFamilySupport> serviceFamilies);
+
+    /**
+     * Serve KNXnet/IP Device Management connections on this socket, the
+     * device's control endpoint (03/08/03 §2.3.2). The server must outlive
+     * this object; its datagrams go out through this socket. Its requests are
+     * taken and answered by the owner (the stack task); see
+     * netip::DeviceManagementServer. Must be called before init().
+     */
+    void setDeviceManagementServer(netip::DeviceManagementServer* server);
 
     /**
      * Source of randomness for the ROUTING_BUSY back-off (03_08_05 §2.3.5) and,
@@ -367,6 +377,7 @@ private:
 
     netip::CoreServerResponder coreResponder_;
     bool coreDiscoveryEnabled_{false};
+    netip::DeviceManagementServer* deviceManagement_{nullptr};
     netip::RandomBytesSource randomSource_{};
 
     std::atomic<PhysicalLayerState> state_;

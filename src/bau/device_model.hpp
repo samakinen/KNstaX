@@ -98,6 +98,8 @@ public:
     /// Whether init() has created the reference objects. Before that a type
     /// can be declared but its object, and so its properties, do not exist.
     bool referenceObjectsInstantiated() const { return _interfaceObjectManager != nullptr; }
+    /// The interface objects; null before they are created.
+    objects::InterfaceObjectManager* interfaceObjectManager() { return _interfaceObjectManager.get(); }
 
     /// Live reference object of `type`, or nullptr when it is not registered.
     objects::GenericInterfaceObject* referenceObject(InterfaceObjectType type);
@@ -124,6 +126,14 @@ public:
                                      uint16_t startIndex,
                                      std::span<const uint8_t> data);
 
+    /// A property write from a management client, addressed by object type:
+    /// the wire path's follow-ups (table loads, key tables, persistence) run
+    /// as for a write over the bus.
+    util::Result<void> writePropertyAsManagement(InterfaceObjectType objectType,
+                                                 InterfaceObjectInstance objectInstance,
+                                                 application::PropertyID propertyId,
+                                                 uint16_t startIndex,
+                                                 std::span<const uint8_t> data);
     /// The index->type mapping ETS addresses objects by; the Function
     /// Property services need the same mapping the property services use.
     std::optional<InterfaceObjectType> objectTypeForIndex(InterfaceObjectIndex objectIndex) const;
@@ -245,7 +255,8 @@ private:
     void afterSecurityObjectWrite();
 #endif
     void afterTableObjectWrite(InterfaceObjectType objectType,
-                               const application::PropertyValueWriteRequest& request);
+                               application::PropertyID propertyId,
+                               std::span<const uint8_t> data);
     void applyLoadedTableSegment(InterfaceObjectType objectType);
 
     objects::DeviceObject& _deviceObject;

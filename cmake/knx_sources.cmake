@@ -118,6 +118,8 @@ set(KNX_SOURCES_NETIP
     "src/netip/system_broadcast.cpp"
     "src/netip/core_discovery_codec.cpp"
     "src/netip/core_server_responder.cpp"
+    "src/netip/device_management_server.cpp"
+    "src/bau/cemi_local_management.cpp"
 )
 
 # The KNXnet/IP client role: discovering a gateway and opening a tunnelling or

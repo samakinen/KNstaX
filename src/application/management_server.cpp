@@ -1229,6 +1229,16 @@ std::optional<uint16_t> ManagementServer::objectTypeForIndex(InterfaceObjectInde
     return std::nullopt;
 }
 
+bool ManagementServer::permitsAnonymousPropertyAccess(uint16_t objectType, uint16_t propertyId, bool write,
+                                                      uint8_t requiredLevel) const {
+    if (!isPropertyAccessPermitted(objectType, propertyId, write, RequestSecurity{})) {
+        return false;
+    }
+    const AccessLevel level = _authorizationService->hasKeys() ? _authorizationService->freeAccessLevel()
+                                                               : AuthorizationService::kMaximumAccessLevel;
+    return level <= requiredLevel;
+}
+
 bool ManagementServer::isPropertyAccessPermitted(uint16_t objectType,
                                                  uint16_t propertyId,
                                                  bool write,

@@ -10,6 +10,7 @@
 #include "knx/datalink/tp1_data_link_layer.hpp"
 #include "knx/netip/cemi.hpp"
 #include "knx/netip/detail/polling.hpp"
+#include "knx/netip/device_management_server.hpp"
 #include "knx/netip/netip_config.hpp"
 #include "knx/netip/routing_endpoint.hpp"
 #include "knx/netip/system_broadcast.hpp"
@@ -283,6 +284,10 @@ void IpRoutingPhysical::setCoreDiscovery(netip::CoreServerResponder::Description
     coreDiscoveryEnabled_ = true;
 }
 
+void IpRoutingPhysical::setDeviceManagementServer(netip::DeviceManagementServer* server) {
+    deviceManagement_ = server;
+}
+
 void IpRoutingPhysical::setRandomSource(netip::RandomBytesSource source) {
     if (initialized_.load()) return;
     randomSource_ = std::move(source);
@@ -437,7 +442,16 @@ util::Result<void> IpRoutingPhysical::init() {
     }
 #endif
 
-    if (coreDiscoveryEnabled_) {
+    if (deviceManagement_) {
+        deviceManagement_->setDatagramSender(
+            [this](IpAddress address, uint16_t port, std::span<const uint8_t> datagram) {
+                if (endpoint_) {
+                    (void)endpoint_->sendDatagram(address, NetIpPort(port), datagram);
+                }
+            });
+        deviceManagement_->setLocalEndpoint(endpoint_->localAddress(), port_.value());
+    }
+    if (coreDiscoveryEnabled_ || deviceManagement_) {
         // The control endpoint a search response advertises is this socket:
         // the device answers on the address it was found at, which is also the
         // only one it knows to be reachable.
@@ -453,8 +467,16 @@ util::Result<void> IpRoutingPhysical::init() {
                     const IpAddress current = network_->ipAddress();
                     if (!current.isZero()) {
                         coreResponder_.setControlEndpoint(current, port_);
+                        if (deviceManagement_) {
+                            deviceManagement_->setLocalEndpoint(current, port_.value());
+                        }
                     }
                 }
+                if (deviceManagement_
+                    && deviceManagement_->handleDatagram(datagram, source, sourcePort)) {
+                    return;
+                }
+                if (!coreDiscoveryEnabled_) return;
                 netip::CoreServerResponder::Reply reply;
                 if (!coreResponder_.handle(datagram, source, sourcePort, reply)) return;
                 if (reply.datagram.empty()) return;

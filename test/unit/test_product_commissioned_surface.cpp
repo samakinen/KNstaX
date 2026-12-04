@@ -904,6 +904,91 @@ void test_product_commissioned_ip_routing_managed_sets_functional_tier(void)
     }
 }
 
+// KNXnet/IP Device Management end to end, over real UDP on the loopback: a
+// client opens a connection (type 03h) on the routing socket, reads a property
+// with M_PropRead.req and gets the M_PropRead.con back in a
+// DEVICE_CONFIGURATION_REQUEST of the device (03/08/03 §2.3.2, §4.2.5).
+void test_product_commissioned_ip_routing_serves_device_management(void)
+{
+    platform::LinuxPlatform platform;
+    constexpr uint16_t kPort = 23671;
+
+    auto result = startCommissionedProduct(
+        platform,
+        kCommissionedSurfaceProduct,
+        makeCommissionedBindings(kCommissionedSurfaceProduct),
+        IpRoutingOptions{
+            .multicastGroup = IpAddress::fromString("224.0.23.12"),
+            .port = NetIpPort(kPort),
+        });
+    if (result.isError()) {
+        TEST_FAIL_MESSAGE("routing socket not available on this host");
+    }
+    auto runtime = std::move(result.value());
+
+    auto client = platform.network()->createUdpSocket();
+    TEST_ASSERT_NOT_NULL(client.get());
+    TEST_ASSERT_TRUE(client->open(0).isOk());
+    const IpAddress device = IpAddress::fromOctets(127, 0, 0, 1);
+    const uint16_t clientPort = client->localPort();
+
+    std::array<uint8_t, 600> buffer{};
+    const auto await = [&](uint16_t service) -> std::vector<uint8_t> {
+        for (int i = 0; i < 400; ++i) {
+            runtime->loop();
+            auto readable = client->waitReadable(5);
+            if (readable.isOk() && readable.value()) {
+                IpAddress from(0);
+                uint16_t fromPort = 0;
+                const int length = client->receive(buffer, from, fromPort);
+                if (length >= 6 && static_cast<uint16_t>((buffer[2] << 8) | buffer[3]) == service) {
+                    return {buffer.begin(), buffer.begin() + length};
+                }
+            }
+        }
+        return {};
+    };
+    const auto hpai = [&](std::vector<uint8_t>& out) {
+        // Route Back: answer to where the datagram came from.
+        out.insert(out.end(), {0x08, 0x01, 0, 0, 0, 0, 0, 0});
+    };
+
+    std::vector<uint8_t> connect{0x06, 0x10, 0x02, 0x05, 0x00, 0x18};
+    hpai(connect);
+    hpai(connect);
+    connect.insert(connect.end(), {0x02, 0x03});
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(connect.size()), client->send(device, kPort, connect));
+    const auto connected = await(0x0206);
+    TEST_ASSERT_EQUAL_UINT32(18, connected.size());
+    TEST_ASSERT_EQUAL_HEX8(0x00, connected[7]);
+    TEST_ASSERT_EQUAL_HEX8(0x02, connected[16]);
+    TEST_ASSERT_EQUAL_HEX8(0x03, connected[17]);
+    const uint8_t channel = connected[6];
+
+    // M_PropRead.req: Device Object, PID_OBJECT_TYPE, one element.
+    const std::vector<uint8_t> read{0x06, 0x10, 0x03, 0x10, 0x00, 0x11, 0x04, channel, 0x00, 0x00,
+                                    0xFC, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01};
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(read.size()), client->send(device, kPort, read));
+    const auto ack = await(0x0311);
+    TEST_ASSERT_EQUAL_UINT32(10, ack.size());
+    TEST_ASSERT_EQUAL_HEX8(0x00, ack[9]);
+
+    const auto confirmation = await(0x0310);
+    const std::vector<uint8_t> expected{0x04, channel, 0x00, 0x00, 0xFB, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01, 0x00, 0x00};
+    TEST_ASSERT_EQUAL_UINT32(6 + expected.size(), confirmation.size());
+    TEST_ASSERT_EQUAL_MEMORY(expected.data(), confirmation.data() + 6, expected.size());
+
+    const std::vector<uint8_t> confirmAck{0x06, 0x10, 0x03, 0x11, 0x00, 0x0A, 0x04, channel, 0x00, 0x00};
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(confirmAck.size()), client->send(device, kPort, confirmAck));
+
+    std::vector<uint8_t> disconnect{0x06, 0x10, 0x02, 0x09, 0x00, 0x10, channel, 0x00};
+    hpai(disconnect);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(disconnect.size()), client->send(device, kPort, disconnect));
+    const auto disconnected = await(0x020A);
+    TEST_ASSERT_EQUAL_UINT32(8, disconnected.size());
+    TEST_ASSERT_EQUAL_HEX8(0x00, disconnected[7]);
+}
+
 void test_product_commissioned_support_tier_values(void)
 {
     // Verify tier classification for all transport path enum values.
@@ -957,5 +1042,6 @@ int main(void)
     RUN_TEST(test_product_commissioned_ip_tunneling_managed_sets_functional_tier);
 #endif
     RUN_TEST(test_product_commissioned_ip_routing_managed_sets_functional_tier);
+    RUN_TEST(test_product_commissioned_ip_routing_serves_device_management);
     return UNITY_END();
 }

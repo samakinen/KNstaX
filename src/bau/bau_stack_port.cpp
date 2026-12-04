@@ -490,6 +490,17 @@ util::Result<void> BusAccessStackPort::localMasterReset(application::EraseCode e
     return _application->managementServer().localMasterReset(eraseCode);
 }
 
+bool BusAccessStackPort::permitsAnonymousManagement(application::APCIService service, uint16_t objectType,
+                                                    uint16_t propertyId, bool write, uint8_t requiredLevel)
+{
+    if (!_application) {
+        return false;
+    }
+    return _application->permitsAnonymousRequest(service)
+        && _application->managementServer().permitsAnonymousPropertyAccess(objectType, propertyId, write,
+                                                                           requiredLevel);
+}
+
 util::Result<void> BusAccessStackPort::setOwnAddress(const IndividualAddress& ownAddress)
 {
     auto* dataLink = _medium->dataLinkLayer();

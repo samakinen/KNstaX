@@ -100,6 +100,9 @@ public:
     IpAddress adoptRoutingMulticastAddress(IpAddress productDefault, bool productDefaultWins);
     IpAddress routingMulticastAddress() const;
     void setRoutingMulticastAddressCallback(ManagementControl::RoutingMulticastAddressCallback callback);
+    /// Answer one cEMI local management message (KNXnet/IP Device
+    /// Management); see ManagementControl::handleLocalManagement().
+    util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response);
 #endif
 
 private:
@@ -145,6 +148,13 @@ private:
 #endif  // KNX_FEATURE_GO_DIAGNOSTICS
 
     void setDomainAddress(std::span<const uint8_t> domainAddress);
+
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+    util::Result<application::FunctionPropertyResult> invokeFunctionPropertyOfType(
+        const IndividualAddress& source,
+        InterfaceObjectType objectType,
+        const application::FunctionPropertyRequest& request);
+#endif
 
 #if KNX_FEATURE_NETIP
     util::Result<application::FunctionPropertyResult> handleKnxNetIpFunctionProperty(

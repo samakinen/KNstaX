@@ -173,6 +173,17 @@ public:
 
     ManagementServer& managementServer() { return _management; }
 
+    /// Whether a plain request from a partner that has not authorised may use
+    /// @p service: the Security Mode gate of isRequestPermitted(). Local
+    /// management that carries no Data Security (KNXnet/IP Device Management
+    /// v1, 03/08/09 §2.2.1.4.3) is held to it.
+    bool permitsAnonymousRequest(APCIService service) const
+    {
+        ADataFrame frame{};
+        frame.service = service;
+        return isRequestPermitted(frame);
+    }
+
     void setServiceResponseSendOptions(const SendOptions& options) {
         _management.setServiceResponseSendOptions(options);
     }

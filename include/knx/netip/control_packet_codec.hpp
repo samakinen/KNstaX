@@ -27,6 +27,8 @@ constexpr NetIpServiceType kServiceDisconnectRequest = NetIpServiceType(0x0209);
 constexpr NetIpServiceType kServiceDisconnectResponse = NetIpServiceType(0x020A);
 constexpr NetIpServiceType kServiceTunnelingRequest = NetIpServiceType(0x0420);
 constexpr NetIpServiceType kServiceTunnelingAck = NetIpServiceType(0x0421);
+constexpr NetIpServiceType kServiceDeviceConfigurationRequest = NetIpServiceType(0x0310);
+constexpr NetIpServiceType kServiceDeviceConfigurationAck = NetIpServiceType(0x0311);
 
 enum class HpaiProtocol : uint8_t {
     Udp = 0x01,
@@ -54,6 +56,16 @@ struct TunnelingRequest {
     uint8_t channelId{0};
     uint8_t sequence{0};
     std::span<const uint8_t> cemi{};
+};
+
+/// A frame with a connection header (03/08/02 §5.3.1): TUNNELLING_REQUEST /
+/// _ACK, DEVICE_CONFIGURATION_REQUEST / _ACK. `status` is the fourth octet,
+/// reserved in a request and the status in an ACK; `body` is what follows.
+struct ConnectionHeaderFrame {
+    uint8_t channelId{0};
+    uint8_t sequence{0};
+    uint8_t status{0};
+    std::span<const uint8_t> body{};
 };
 
 /// Status codes of CONNECT_RESPONSE / TUNNELLING_ACK used by the tunnelling
@@ -103,6 +115,10 @@ public:
     static constexpr uint8_t kHpaiLength = 0x08;
     static constexpr uint8_t kCriLength = 0x04;
     static constexpr uint8_t kConnectionTypeTunnel = 0x04;
+    /// DEVICE_MGMT_CONNECTION (03/08/03 §4.2.2); its CRI and CRD are two
+    /// octets, without options (§4.2.3, §4.2.4).
+    static constexpr uint8_t kConnectionTypeDeviceManagement = 0x03;
+    static constexpr uint8_t kDeviceManagementCrdLength = 0x02;
     static constexpr uint8_t kTunnelLayerTp1 = 0x02;
     static constexpr uint8_t kTunnelingHeaderLength = 0x04;
 
@@ -266,6 +282,59 @@ public:
             if (crdResult.isError()) return crdResult.error();
         }
         return encodePacketHeader(writer.span(), kServiceConnectionResponse);
+    }
+
+    /// CONNECT_RESPONSE for a Device Management connection: on success the
+    /// data endpoint HPAI and the two-octet CRD (03/08/03 §4.2.4).
+    static inline util::Result<void> encodeDeviceManagementConnectResponse(PacketWriter& writer,
+                                                                           uint8_t channelId,
+                                                                           uint8_t status,
+                                                                           const HpaiEndpoint& dataEndpoint)
+    {
+        auto resetResult = writer.reset(KnxNetIpCodec::kHeaderLen);
+        if (resetResult.isError()) return resetResult.error();
+
+        const std::array<uint8_t, 2> prefix{channelId, status};
+        auto prefixResult = writer.write(prefix);
+        if (prefixResult.isError()) return prefixResult.error();
+
+        if (status == kStatusNoError) {
+            auto hpaiResult = appendHpai(writer, dataEndpoint);
+            if (hpaiResult.isError()) return hpaiResult.error();
+            const std::array<uint8_t, 2> crd{kDeviceManagementCrdLength, kConnectionTypeDeviceManagement};
+            auto crdResult = writer.write(crd);
+            if (crdResult.isError()) return crdResult.error();
+        }
+        return encodePacketHeader(writer.span(), kServiceConnectionResponse);
+    }
+
+    /// A frame with a connection header and a body (empty for an ACK).
+    static inline util::Result<void> encodeConnectionHeaderFrame(PacketWriter& writer,
+                                                                 NetIpServiceType serviceType,
+                                                                 uint8_t channelId,
+                                                                 uint8_t sequence,
+                                                                 uint8_t status,
+                                                                 std::span<const uint8_t> body)
+    {
+        auto resetResult = writer.reset(KnxNetIpCodec::kHeaderLen);
+        if (resetResult.isError()) return resetResult.error();
+        const std::array<uint8_t, 4> header{kTunnelingHeaderLength, channelId, sequence, status};
+        auto headerResult = writer.write(header);
+        if (headerResult.isError()) return headerResult.error();
+        if (!body.empty()) {
+            auto bodyResult = writer.write(body);
+            if (bodyResult.isError()) return bodyResult.error();
+        }
+        return encodePacketHeader(writer.span(), serviceType);
+    }
+
+    static inline util::Result<ConnectionHeaderFrame> decodeConnectionHeaderFrame(std::span<const uint8_t> data,
+                                                                                  NetIpServiceType expectedServiceType)
+    {
+        return decodeTunnelingControl<ConnectionHeaderFrame>(
+            data, expectedServiceType, [](std::span<const uint8_t> frame) {
+                return ConnectionHeaderFrame{frame[7], frame[8], frame[9], frame.subspan(10)};
+            });
     }
 
     /// CONNECT_RESPONSE. A successful response must carry the data endpoint

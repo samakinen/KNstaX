@@ -179,6 +179,15 @@ public:
      */
     util::Result<void> localMasterReset(EraseCode eraseCode);
 
+    /**
+     * Whether a plain request from a partner that has not authorised may make
+     * this property access: the Access Policy for an unsecured request, and
+     * the level such a partner has (03/03/07 §3.5.7: level 0 while no key is
+     * set, the free level after) against the property's @p requiredLevel.
+     */
+    bool permitsAnonymousPropertyAccess(uint16_t objectType, uint16_t propertyId, bool write,
+                                        uint8_t requiredLevel) const;
+
     void registerPropertyObject(InterfaceObjectType objectType, InterfaceObjectIndex objectIndex);
     void setPropertyReadProvider(PropertyReadProvider provider);
     void setPropertyWriteProvider(PropertyWriteProvider provider);

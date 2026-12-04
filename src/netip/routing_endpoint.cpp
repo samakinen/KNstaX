@@ -508,7 +508,10 @@ util::Result<RoutingEndpoint::Inbound> RoutingEndpoint::receive(std::span<uint8_
         return Inbound{};
     }
 
-    if (controlHandler_ && CoreServerResponder::handlesServiceType(hdr.serviceType)) {
+    // Discovery, and the connection services a KNXnet/IP device answers on
+    // its control endpoint (Device Management, 03/08/03): neither is routing.
+    if (controlHandler_ && (CoreServerResponder::handlesServiceType(hdr.serviceType)
+                            || isControlEndpointService(hdr.serviceType))) {
         controlHandler_(frame, srcAddr, srcPort);
         return Inbound{};
     }
