@@ -47,8 +47,8 @@ constexpr auto kProgMode = PropertyID::ProgMode;               // Device, RW, PD
 constexpr auto kManufacturerId = PropertyID::ManufacturerId;   // Device, RO
 constexpr auto kGotTable = PropertyID::Table;                  // Group Object Table PID_TABLE
 constexpr auto kSecurityIaTable = static_cast<PropertyID>(54); // PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE
-constexpr auto kParameterStart =
-    static_cast<PropertyID>(knx::objects::AppProgramProperty::ParameterStart);  // RW, PDT_UNSIGNED_INT
+constexpr auto kProgramVersion =
+    static_cast<PropertyID>(knx::objects::AppProgramProperty::ProgramVersion);  // RW, PDT_GENERIC_05
 
 /// The core objects at the indices the BAU gives them (bau.cpp).
 /// The Security Interface Object only with KNX Secure.
@@ -528,8 +528,8 @@ void test_PropertyExtValue_ElementCountWriteIsNotSizedLikeAnElement(void) {
 
 void test_PropertyExtValue_TruncatedWriteIsRejected(void) {
     Fixture f;
-    // PID_PARAMETER_START is PDT_UNSIGNED_INT: one element is two octets.
-    auto request = makeValueRequest(3 /* Application Program */, 1, kParameterStart, 1, 1);
+    // PID_PROGRAM_VERSION is PDT_GENERIC_05: one element is five octets.
+    auto request = makeValueRequest(3 /* Application Program */, 1, kProgramVersion, 1, 1);
     (void)request.data.push_back(0xAA);
 
     TEST_ASSERT_FALSE(f.services.handleValueWrite(source(), request, true).isOk());

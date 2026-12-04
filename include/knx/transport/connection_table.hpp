@@ -22,7 +22,7 @@
 #include "knx/util/fixed_vector.hpp"
 #include "knx/util/result.hpp"
 #include <cstdint>
-#include <functional>
+#include "knx/util/inplace_function.hpp"
 #include <vector>
 #include <memory>
 #include <optional>
@@ -331,7 +331,7 @@ public:
     /// connection timeout, or repetitions used up. 03/03/07 §3.5.7: the access
     /// level a partner authorised for "shall be valid until the connection is
     /// released".
-    using ClosedObserver = std::function<void(const IndividualAddress&)>;
+    using ClosedObserver = util::InplaceFunction<void(const IndividualAddress&), ::knx::config::callbackBytes(32)>;
     void setClosedObserver(ClosedObserver observer) { _closedObserver = std::move(observer); }
 
 private:

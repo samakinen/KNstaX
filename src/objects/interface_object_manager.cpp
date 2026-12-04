@@ -29,21 +29,18 @@ constexpr uint16_t makePersistenceKeyId(knx::InterfaceObjectType objectType, knx
                                  static_cast<uint16_t>(static_cast<uint8_t>(propertyId)));
 }
 
-/// The Application Program object's manufacturer specific properties were
-/// saved under PIDs 14-25 before they moved to 201-212 (see
-/// AppProgramProperty). State saved then is read once under the old key, and
-/// the old keys are erased at the next save.
+/// Older firmware saved the parameter image under PID 22, a general property
+/// identifier, and eleven unused private properties under PIDs 14-25. The
+/// image is read once under its old key; the old keys are erased at the next
+/// save (see AppProgramProperty).
 std::optional<knx::application::PropertyID> legacyPersistencePid(knx::InterfaceObjectType objectType,
                                                                  knx::application::PropertyID propertyId)
 {
-    using knx::objects::AppProgramProperty;
-    const auto pid = static_cast<uint8_t>(propertyId);
     if (objectType != knx::InterfaceObjectType::applicationProgram()
-            || pid < static_cast<uint8_t>(AppProgramProperty::ApplicationId)
-            || pid > static_cast<uint8_t>(AppProgramProperty::ApplicationManufacturer)) {
+            || propertyId != static_cast<knx::application::PropertyID>(knx::objects::AppProgramProperty::ProgramData)) {
         return std::nullopt;
     }
-    return static_cast<knx::application::PropertyID>(pid - knx::objects::kAppProgramLegacyPidOffset);
+    return static_cast<knx::application::PropertyID>(knx::objects::kAppProgramLegacyProgramDataPid);
 }
 
 /// The key a persisted property has in @p bank (see kPersistenceBankMarkerKeyId).
@@ -127,17 +124,7 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         {addressTable, static_cast<PID>(AddressTableProperty::TableData)},
         {associationTable, static_cast<PID>(AssociationTableProperty::TableData)},
         {applicationProgram, static_cast<PID>(AppProgramProperty::ProgramVersion)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ApplicationId)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ApplicationVersion)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ApplicationNumber)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ApplicationArea)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ApplicationManufacturer)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ProgramState)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ParameterStart)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ParameterEnd)},
         {applicationProgram, static_cast<PID>(AppProgramProperty::ProgramData)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ProgramName)},
-        {applicationProgram, static_cast<PID>(AppProgramProperty::ProgramDescription)},
 #if KNX_SECURE_ENABLED
         // The key tables must survive a restart. 03/05/01 §6.3.6-6.3.8
         // "Master Reset": erase code 01h (ConfirmedRestart) leaves all three
@@ -533,15 +520,14 @@ void InterfaceObjectManager::erasePersistenceBank(uint8_t bank) {
         }
     }
     if (_legacyPersistenceKeys) {
-        forEachPersistedProperty([&](InterfaceObjectType objectType, application::PropertyID propertyId) {
-            if (const auto legacy = legacyPersistencePid(objectType, propertyId)) {
-                const auto erased =
-                    _persistence->eraseById(bankedKeyId(makePersistenceKeyId(objectType, *legacy), bank));
-                if (erased.isError() && erased.error() != util::ErrorCode::NotFound) {
-                    ++failed;
-                }
+        for (uint8_t pid = kAppProgramLegacyPidFirst; pid <= kAppProgramLegacyPidLast; ++pid) {
+            const auto erased = _persistence->eraseById(bankedKeyId(
+                makePersistenceKeyId(InterfaceObjectType::applicationProgram(), static_cast<application::PropertyID>(pid)),
+                bank));
+            if (erased.isError() && erased.error() != util::ErrorCode::NotFound) {
+                ++failed;
             }
-        });
+        }
     }
     if (failed != 0u) {
         KNX_LOGW(TAG, "Could not erase %zu key(s) of persistence bank %u", failed, static_cast<unsigned>(bank));
@@ -693,13 +679,6 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
                    std::span<const uint8_t>(value.data(), value.size()));
     };
 
-    // PID_PROGRAM_NAME and PID_PROGRAM_DESCRIPTION read back as their octets.
-    auto saveString = [&](InterfaceObjectType objectType, application::PropertyID propertyId,
-                          const std::string& value) {
-        saveProp(objectType, propertyId,
-                 std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(value.data()), value.size()));
-    };
-
     forEachPersistedProperty([&](InterfaceObjectType objectType, application::PropertyID propertyId) {
         {
 
@@ -737,14 +716,6 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
             }
 
             if (objectType == InterfaceObjectType::applicationProgram()) {
-                if (propertyId == static_cast<application::PropertyID>(AppProgramProperty::ProgramName)) {
-                    saveString(objectType, propertyId, _applicationProgramPtr->getProgramName());
-                    return;
-                }
-                if (propertyId == static_cast<application::PropertyID>(AppProgramProperty::ProgramDescription)) {
-                    saveString(objectType, propertyId, _applicationProgramPtr->getProgramDescription());
-                    return;
-                }
                 if (propertyId == static_cast<application::PropertyID>(AppProgramProperty::ProgramData)) {
                     // The parameter image is stored with its layout
                     // fingerprint, not as the bare property value. A product

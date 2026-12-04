@@ -147,11 +147,6 @@ void ConnectionStateMachine::transitionTo(ConnectionState newState, ConnectionEv
              static_cast<int>(event));
     
     _state = newState;
-    
-    // Invoke event handler if registered
-    if (_eventHandler) {
-        _eventHandler(event);
-    }
 }
 
 } // namespace transport

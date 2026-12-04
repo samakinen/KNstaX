@@ -27,6 +27,7 @@
  */
 
 #include "knx/application/property.hpp"
+#include "knx/config.hpp"
 #include "knx/types.hpp"
 
 #include <cstdint>
@@ -41,12 +42,16 @@ struct PropertyAccessLevels {
 
 namespace detail {
 
-/// pid 0 stands for every PID of the object not listed separately.
+/// pid 0 stands for every PID of the object not listed separately. Every
+/// object type with levels of its own is below 256, and a level is 0..15, so
+/// an entry is three octets.
 struct PropertyAccessLevelEntry {
-    uint16_t objectType;
+    uint8_t objectType;
     uint8_t pid;
-    uint8_t read;
-    uint8_t write;
+    uint8_t levels;  ///< read << 4 | write
+
+    constexpr PropertyAccessLevelEntry(uint8_t type, uint8_t id, uint8_t read, uint8_t write)
+        : objectType(type), pid(id), levels(static_cast<uint8_t>((read << 4) | (write & 0x0Fu))) {}
 };
 
 inline constexpr PropertyAccessLevelEntry kPropertyAccessLevels[] = {
@@ -55,6 +60,7 @@ inline constexpr PropertyAccessLevelEntry kPropertyAccessLevels[] = {
     {0, 54, 3, 2},   // PID_PROGMODE
     {0, 78, 3, 1},   // PID_HARDWARE_TYPE
 
+#if KNX_FEATURE_COUPLER
     // Router Object (6), coupler column of A.3.3.
     {6, 5, 3, 0},    // PID_LOAD_STATE_CONTROL
     {6, 52, 3, 2},   // PID_MAIN_LCCONFIG
@@ -72,7 +78,9 @@ inline constexpr PropertyAccessLevelEntry kPropertyAccessLevels[] = {
     // LTE Address Routing Table Object (7), A.3.4.
     {7, 51, 3, 0},   // PID_LTE_ROUTESELECT
     {7, 52, 3, 0},   // PID_LTE_ROUTETABLE
+#endif
 
+#if KNX_FEATURE_NETIP
     // cEMI Server Object (8), 03/05/01.
     {8, 58, 3, 2},   // PID_CEMI_SERVER_DEVICE_ADDRESS
 
@@ -84,31 +92,17 @@ inline constexpr PropertyAccessLevelEntry kPropertyAccessLevels[] = {
     {11, 95, 3, 2},  // PID_MULTICAST_LATENCY_TOLERANCE
     {11, 96, 3, 2},  // PID_SYNC_LATENCY_FRACTION
     {11, 97, 2, 2},  // PID_TUNNELLING_USERS
+#endif
 
-    // E-Mode Channel objects (14, 15) and the Text Catalogue (16): "FEC
-    // General" of A.4. Their descriptions are written by the manufacturer.
-    {14, 0, 3, 1},
-    {14, 66, 3, 3},  // PID_GO_DIAGNOSTICS
-    {15, 0, 3, 1},
-    {15, 66, 3, 3},  // PID_GO_DIAGNOSTICS
-    {16, 0, 3, 1},
-    {16, 52, 3, 3},  // PID_LOCALE_SELECTION
-
-    // Security Interface Object (17), Data Security profile §9.1.2.6.
-    // Which of these may be read or written in plain at all is the Access
-    // Policy's decision (security_access_policy), on top of the level.
-    {17, 5, 2, 2},   // PID_LOAD_STATE_CONTROL
-    {17, 51, 2, 2},  // PID_SECURITY_MODE
-    {17, 52, 2, 2},  // PID_P2P_KEY_TABLE
-    {17, 53, 2, 2},  // PID_GRP_KEY_TABLE
-    {17, 54, 2, 2},  // PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE
+#if KNX_SECURE_ENABLED
+    // Security Interface Object (17), Data Security profile §9.1.2.6: 2/2,
+    // the failures log and the security report 3/2. Which of these may be
+    // read or written in plain at all is the Access Policy's decision
+    // (security_access_policy), on top of the level.
+    {17, 0, 2, 2},
     {17, 55, 3, 2},  // PID_SECURITY_FAILURES_LOG
-    {17, 56, 2, 2},  // PID_TOOL_KEY (not readable at all)
     {17, 57, 3, 2},  // PID_SECURITY_REPORT
-    {17, 58, 2, 2},  // PID_SECURITY_REPORT_CONTROL
-    {17, 59, 2, 2},  // PID_SEQUENCE_NUMBER_SENDING
-    {17, 60, 2, 2},  // PID_ZONE_KEY_TABLE
-    {17, 61, 2, 2},  // PID_GO_SECURITY_FLAGS
+#endif
 };
 
 } // namespace detail
@@ -125,11 +119,9 @@ constexpr PropertyAccessLevels propertyAccessLevels(InterfaceObjectType objectTy
         if (entry.objectType != objectType.value()) {
             continue;
         }
-        if (entry.pid == pid) {
-            levels = {entry.read, entry.write};
-            exact = true;
-        } else if (entry.pid == 0 && !exact) {
-            levels = {entry.read, entry.write};
+        if (entry.pid == pid || (entry.pid == 0 && !exact)) {
+            levels = {static_cast<uint8_t>(entry.levels >> 4), static_cast<uint8_t>(entry.levels & 0x0Fu)};
+            exact = entry.pid == pid;
         }
     }
     if (!writeable) {

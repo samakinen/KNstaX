@@ -15,7 +15,8 @@
 #include "knx/types.hpp"
 #include "knx/util/result.hpp"
 #include <cstdint>
-#include <functional>
+#include "knx/config.hpp"
+#include "knx/util/inplace_function.hpp"
 #include <vector>
 #include <string>
 #include <span>
@@ -26,36 +27,26 @@ namespace objects {
 /**
  * @brief Application Program object properties
  *
- * PIDs 1-50 are the general property identifiers of 03_07_03, the same for
- * every interface object: only the standard ones below use them. The stack's
- * own bookkeeping properties are manufacturer specific and sit above 200, as
- * 03_05_01 asks of manufacturer specific Device Object properties (they used
- * PIDs 14-25 before, where a client reading PID_PEI_TYPE (16), PID_DESCRIPTION
- * (21), PID_TABLE (23) or PID_VERSION (25) got something else entirely).
+ * The standard properties, and the parameter image as a manufacturer specific
+ * property: PIDs 1-50 are the general property identifiers of 03_07_03, the
+ * same for every interface object, so a private property sits above 200, as
+ * 03_05_01 asks of manufacturer specific Device Object properties.
  */
 enum class AppProgramProperty : uint8_t {
     ObjectType = 1,                // PID_OBJECT_TYPE
     LoadState = 5,                 // PID_LOAD_STATE_CONTROL
     TableReference = 7,            // PID_TABLE_REFERENCE (code segment address)
     ProgramVersion = 13,           // PID_PROGRAM_VERSION
-    // Manufacturer specific.
-    ApplicationId = 201,
-    ApplicationVersion = 202,
-    ApplicationNumber = 203,
-    ApplicationArea = 204,
-    ParameterStart = 205,
-    ParameterEnd = 206,
-    ProgramControl = 207,
-    ProgramState = 208,
-    ProgramData = 209,             // the parameter image
-    ProgramName = 210,
-    ProgramDescription = 211,
-    ApplicationManufacturer = 212
+    ProgramData = 209,             // the parameter image (manufacturer specific)
 };
 
-/// The PID a manufacturer specific Application Program property had before it
-/// moved above 200 (201-212 were 14-25), for reading state saved then.
-constexpr uint8_t kAppProgramLegacyPidOffset = 187;
+/// PID_PROGRAM_DATA's PID before it moved above 200, for reading a parameter
+/// image saved then.
+constexpr uint8_t kAppProgramLegacyProgramDataPid = 22;
+/// The PIDs 14-25 that older firmware used for private properties and saved;
+/// their records are erased once a device has been moved to the new layout.
+constexpr uint8_t kAppProgramLegacyPidFirst = 14;
+constexpr uint8_t kAppProgramLegacyPidLast = 25;
 
 /**
  * @brief Program state per KNX spec
@@ -228,7 +219,8 @@ public:
     /// Register a callback that is invoked when a new parameter image was
     /// taken into use: after ETS completed a download that passed the bounds
     /// check, and after a write to PID_PROGRAM_DATA. The span is the image.
-    using ProgramDataChangedCallback = std::function<void(std::span<const uint8_t>)>;
+    using ProgramDataChangedCallback =
+        util::InplaceFunction<void(std::span<const uint8_t>), ::knx::config::callbackBytes(32)>;
     void setOnProgramDataChanged(ProgramDataChangedCallback callback)
     {
         _onProgramDataChanged = std::move(callback);

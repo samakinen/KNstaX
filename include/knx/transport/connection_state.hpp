@@ -18,7 +18,6 @@
 #pragma once
 
 #include <cstdint>
-#include <functional>
 #include "knx/constants.hpp"
 #include "knx/types.hpp"
 #include "knx/util/result.hpp"
@@ -105,8 +104,6 @@ struct ConnectionParams {
  */
 class ConnectionStateMachine {
 public:
-    /// Event handler callback type
-    using EventHandler = std::function<void(ConnectionEvent event)>;
     
     /**
      * @brief Initialize state machine
@@ -192,17 +189,6 @@ public:
      */
     util::Result<void> handleEvent(ConnectionEvent event);
     
-    /**
-     * @brief Set event handler callback
-     * 
-     * The callback is invoked when a significant state change occurs.
-     * Used to trigger protocol-level actions (send frames, set timers, etc.).
-     * 
-     * @param handler Callback function (nullptr to disable)
-     */
-    void setEventHandler(EventHandler handler) {
-        _eventHandler = handler;
-    }
     
     /**
      * @brief Check if connection is ready for data transfer
@@ -226,7 +212,6 @@ private:
     ConnectionState _state;
     uint8_t _sequenceNumber;
     uint8_t _retryCount;
-    EventHandler _eventHandler;
     
     /**
      * @brief Execute state transition

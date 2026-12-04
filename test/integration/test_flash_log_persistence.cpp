@@ -44,14 +44,14 @@ std::unique_ptr<ObjectPersistence> makeFlashPersistence() { return std::make_uni
 struct Download {
     uint8_t subnet;
     uint8_t device;
-    std::vector<uint8_t> applicationId;  // 2 octets
+    std::vector<uint8_t> programVersion;  // PDT_GENERIC_05: 5 octets
     std::vector<uint8_t> addressTable;   // entries from index 1, 2 octets each
 
     bool operator==(const Download&) const = default;
 };
 
-const Download kFirst{0x11, 0x04, {0xBE, 0xEF}, {0x08, 0x01, 0x08, 0x02}};
-const Download kSecond{0x22, 0x07, {0xCA, 0xFE}, {0x09, 0x01, 0x09, 0x02, 0x09, 0x03}};
+const Download kFirst{0x11, 0x04, {0x00, 0xFA, 0x00, 0x01, 0x10}, {0x08, 0x01, 0x08, 0x02}};
+const Download kSecond{0x22, 0x07, {0x00, 0xFA, 0x00, 0x02, 0x20}, {0x09, 0x01, 0x09, 0x02, 0x09, 0x03}};
 
 template <typename PropertyT>
 application::PropertyID pid(PropertyT p)
@@ -69,7 +69,7 @@ void write(InterfaceObjectManager& mgr, const Download& d)
     TEST_ASSERT_TRUE(mgr.writeProperty(InterfaceObjectType::device(), one, pid(DeviceProperty::DeviceAddress), 1,
                                        std::vector<uint8_t>{d.device}).isOk());
     TEST_ASSERT_TRUE(mgr.writeProperty(InterfaceObjectType::applicationProgram(), one,
-                                       pid(AppProgramProperty::ApplicationId), 1, d.applicationId).isOk());
+                                       pid(AppProgramProperty::ProgramVersion), 1, d.programVersion).isOk());
     TEST_ASSERT_TRUE(mgr.writeProperty(InterfaceObjectType::addressTable(), one, pid(AddressTableProperty::TableData), 1,
                                        d.addressTable).isOk());
 }
@@ -84,8 +84,8 @@ Download read(InterfaceObjectManager& mgr)
     TEST_ASSERT_TRUE(mgr.readProperty(InterfaceObjectType::device(), one, pid(DeviceProperty::DeviceAddress), 1, 1, out).isOk());
     d.device = out[0];
     TEST_ASSERT_TRUE(mgr.readProperty(InterfaceObjectType::applicationProgram(), one,
-                                      pid(AppProgramProperty::ApplicationId), 1, 1, out).isOk());
-    d.applicationId.assign(out.begin(), out.end());
+                                      pid(AppProgramProperty::ProgramVersion), 1, 1, out).isOk());
+    d.programVersion.assign(out.begin(), out.end());
     // Element 0 is the entry count.
     TEST_ASSERT_TRUE(mgr.readProperty(InterfaceObjectType::addressTable(), one, pid(AddressTableProperty::TableData), 0, 1, out).isOk());
     const uint16_t count = static_cast<uint16_t>((out[0] << 8) | out[1]);

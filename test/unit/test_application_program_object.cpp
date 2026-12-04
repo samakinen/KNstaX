@@ -243,87 +243,15 @@ void test_AppProgram_PropertyAccess_ProgramVersion() {
     TEST_ASSERT_EQUAL_UINT8(0x2A, value[4]);
 }
 
-void test_AppProgram_PropertyAccess_ApplicationId() {
-    std::vector<uint8_t> value = {0x12, 0x34};
-    TEST_ASSERT_TRUE(writeAppProgramProperty(*appProg,
-                                             static_cast<application::PropertyID>(AppProgramProperty::ApplicationId),
-                                             value)
-                         .isOk());
-    TEST_ASSERT_EQUAL_UINT16(0x1234, appProg->getApplicationId());
-    
-    value.clear();
-    TEST_ASSERT_TRUE(readAppProgramProperty(*appProg,
-                                            static_cast<application::PropertyID>(AppProgramProperty::ApplicationId),
-                                            1,
-                                            value)
-                         .isOk());
-    TEST_ASSERT_EQUAL_INT(2, value.size());
-    TEST_ASSERT_EQUAL_UINT8(0x12, value[0]);
-    TEST_ASSERT_EQUAL_UINT8(0x34, value[1]);
-}
-
-void test_AppProgram_PropertyAccess_ProgramName() {
-    std::string name = "TestProg";
-    std::vector<uint8_t> value(name.begin(), name.end());
-    TEST_ASSERT_TRUE(writeAppProgramProperty(*appProg,
-                                             static_cast<application::PropertyID>(AppProgramProperty::ProgramName),
-                                             value)
-                         .isOk());
-    TEST_ASSERT_EQUAL_STRING("TestProg", appProg->getProgramName().c_str());
-    const uint16_t expectedLength = static_cast<uint16_t>(value.size());
-    value.clear();
-    TEST_ASSERT_TRUE(readAppProgramProperty(*appProg,
-                                            static_cast<application::PropertyID>(AppProgramProperty::ProgramName),
-                                            expectedLength,
-                                            value)
-                         .isOk());
-    TEST_ASSERT_EQUAL_INT(8, value.size());
-}
-
-void test_AppProgram_PropertyAccess_ProgramState() {
-    std::vector<uint8_t> value = {static_cast<uint8_t>(ProgramState::Active)};
-    TEST_ASSERT_TRUE(writeAppProgramProperty(*appProg,
-                                             static_cast<application::PropertyID>(AppProgramProperty::ProgramState),
-                                             value)
-                         .isOk());
-    TEST_ASSERT_EQUAL(ProgramState::Active, appProg->getProgramState());
-    
-    value.clear();
-    TEST_ASSERT_TRUE(readAppProgramProperty(*appProg,
-                                            static_cast<application::PropertyID>(AppProgramProperty::ProgramState),
-                                            1,
-                                            value)
-                         .isOk());
-    TEST_ASSERT_EQUAL_INT(1, value.size());
-    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(ProgramState::Active), value[0]);
-}
-
-void test_AppProgram_PropertyAccess_ProgramControl() {
-    // Program control is write-only
-    std::vector<uint8_t> value = {static_cast<uint8_t>(ProgramControl::Start)};
-    TEST_ASSERT_TRUE(writeAppProgramProperty(*appProg,
-                                             static_cast<application::PropertyID>(AppProgramProperty::ProgramControl),
-                                             value)
-                         .isOk());
-    TEST_ASSERT_EQUAL(ProgramState::Active, appProg->getProgramState());
-}
-
-void test_AppProgram_PropertyAccess_ParameterAddresses() {
-    std::vector<uint8_t> startValue = {0x10, 0x00};
-    std::vector<uint8_t> endValue = {0x10, 0xFF};
-    
-    TEST_ASSERT_TRUE(writeAppProgramProperty(*appProg,
-                                             static_cast<application::PropertyID>(AppProgramProperty::ParameterStart),
-                                             startValue)
-                         .isOk());
-    TEST_ASSERT_TRUE(writeAppProgramProperty(*appProg,
-                                             static_cast<application::PropertyID>(AppProgramProperty::ParameterEnd),
-                                             endValue)
-                         .isOk());
-    
-    TEST_ASSERT_EQUAL_UINT16(0x1000, appProg->getParameterStart().raw);
-    TEST_ASSERT_EQUAL_UINT16(0x10FF, appProg->getParameterEnd().raw);
-    TEST_ASSERT_EQUAL_UINT16(256, appProg->getParameterSize());
+// PIDs 14-25 are general property identifiers of 03_07_03 (PID_PEI_TYPE,
+// PID_DESCRIPTION, PID_TABLE, PID_VERSION, ...), which this object does not
+// have. Older firmware put private properties there.
+void test_AppProgram_GeneralPidsAreNotPrivateProperties() {
+    for (uint8_t pid = 14; pid <= 25; ++pid) {
+        std::vector<uint8_t> value;
+        TEST_ASSERT_TRUE(readAppProgramProperty(*appProg, static_cast<application::PropertyID>(pid), 1, value)
+                             .isError());
+    }
 }
 
 void test_AppProgram_PropertyAccess_ObjectType() {
@@ -405,11 +333,7 @@ int main(int argc, char** argv) {
     
     // Property access
     RUN_TEST(test_AppProgram_PropertyAccess_ProgramVersion);
-    RUN_TEST(test_AppProgram_PropertyAccess_ApplicationId);
-    RUN_TEST(test_AppProgram_PropertyAccess_ProgramName);
-    RUN_TEST(test_AppProgram_PropertyAccess_ProgramState);
-    RUN_TEST(test_AppProgram_PropertyAccess_ProgramControl);
-    RUN_TEST(test_AppProgram_PropertyAccess_ParameterAddresses);
+    RUN_TEST(test_AppProgram_GeneralPidsAreNotPrivateProperties);
     RUN_TEST(test_AppProgram_PropertyAccess_ObjectType);
     RUN_TEST(test_AppProgram_PropertyAccess_InvalidProperty);
     

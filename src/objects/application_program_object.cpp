@@ -76,14 +76,6 @@ util::Result<void> ApplicationProgramObject::executeProgramControl(ProgramContro
 
 namespace {
 constexpr uint16_t kMaxProgramDataBytes = 0xFFFFu;
-constexpr uint16_t kMaxProgramNameBytes = 0xFFFFu;
-constexpr uint16_t kMaxProgramDescriptionBytes = 0xFFFFu;
-
-enum class StringPropertyKind : uint8_t {
-    ProgramName,
-    ProgramDescription
-};
-
 util::Result<uint16_t> getObjectType(const ApplicationProgramObject& /*domain*/) {
     return InterfaceObjectType::applicationProgram().value();
 }
@@ -130,82 +122,6 @@ util::Result<void> writeProgramVersion(
         byte = res.value();
     }
     domain->setProgramVersionBlock(block);
-    return util::Result<void>::ok();
-}
-
-util::Result<uint16_t> getApplicationId(const ApplicationProgramObject& domain) {
-    return domain.getApplicationId();
-}
-
-util::Result<void> setApplicationId(ApplicationProgramObject& domain, const uint16_t& value) {
-    domain.setApplicationId(value);
-    return util::Result<void>::ok();
-}
-
-util::Result<uint8_t> getApplicationVersion(const ApplicationProgramObject& domain) {
-    return domain.getApplicationVersion();
-}
-
-util::Result<void> setApplicationVersion(ApplicationProgramObject& domain, const uint8_t& value) {
-    domain.setApplicationVersion(value);
-    return util::Result<void>::ok();
-}
-
-util::Result<uint16_t> getApplicationNumber(const ApplicationProgramObject& domain) {
-    return domain.getApplicationNumber();
-}
-
-util::Result<void> setApplicationNumber(ApplicationProgramObject& domain, const uint16_t& value) {
-    domain.setApplicationNumber(value);
-    return util::Result<void>::ok();
-}
-
-util::Result<uint8_t> getApplicationArea(const ApplicationProgramObject& domain) {
-    return domain.getApplicationArea();
-}
-
-util::Result<void> setApplicationArea(ApplicationProgramObject& domain, const uint8_t& value) {
-    domain.setApplicationArea(value);
-    return util::Result<void>::ok();
-}
-
-util::Result<uint16_t> getApplicationManufacturer(const ApplicationProgramObject& domain) {
-    return domain.getApplicationManufacturer();
-}
-
-util::Result<void> setApplicationManufacturer(ApplicationProgramObject& domain, const uint16_t& value) {
-    domain.setApplicationManufacturer(value);
-    return util::Result<void>::ok();
-}
-
-util::Result<uint8_t> getProgramState(const ApplicationProgramObject& domain) {
-    return static_cast<uint8_t>(domain.getProgramState());
-}
-
-util::Result<void> setProgramState(ApplicationProgramObject& domain, const uint8_t& value) {
-    domain.setProgramState(static_cast<ProgramState>(value));
-    return util::Result<void>::ok();
-}
-
-util::Result<void> setProgramControl(ApplicationProgramObject& domain, const uint8_t& value) {
-    return domain.executeProgramControl(static_cast<ProgramControl>(value));
-}
-
-util::Result<uint16_t> getParameterStart(const ApplicationProgramObject& domain) {
-    return domain.getParameterStart().value();
-}
-
-util::Result<void> setParameterStart(ApplicationProgramObject& domain, const uint16_t& value) {
-    domain.setParameterStart(MemoryAddress(value));
-    return util::Result<void>::ok();
-}
-
-util::Result<uint16_t> getParameterEnd(const ApplicationProgramObject& domain) {
-    return domain.getParameterEnd().value();
-}
-
-util::Result<void> setParameterEnd(ApplicationProgramObject& domain, const uint16_t& value) {
-    domain.setParameterEnd(MemoryAddress(value));
     return util::Result<void>::ok();
 }
 
@@ -264,97 +180,7 @@ util::Result<void> writeProgramData(
     return util::Result<void>::ok();
 }
 
-const std::string& getStringByKind(const ApplicationProgramObject& domain, StringPropertyKind kind) {
-    switch (kind) {
-        case StringPropertyKind::ProgramName:
-            return domain.getProgramName();
-        case StringPropertyKind::ProgramDescription:
-        default:
-            return domain.getProgramDescription();
-    }
-}
-
-void setStringByKind(ApplicationProgramObject& domain, StringPropertyKind kind, const std::string& value) {
-    switch (kind) {
-        case StringPropertyKind::ProgramName:
-            domain.setProgramName(value);
-            break;
-        case StringPropertyKind::ProgramDescription:
-        default:
-            domain.setProgramDescription(value);
-            break;
-    }
-}
-
-util::Result<void> readStringProperty(
-    const PropertyContext& context,
-    DomainIndex startIndex,
-    uint16_t elementCount,
-    util::ByteWriter& out,
-    const void* userData)
-{
-    const auto* domain = static_cast<const ApplicationProgramObject*>(context.domain);
-    const auto* kind = static_cast<const StringPropertyKind*>(userData);
-    if (!domain || !kind) {
-        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
-    }
-
-    const auto& str = getStringByKind(*domain, *kind);
-    const size_t offset = static_cast<size_t>(startIndex.value);
-    const size_t count = static_cast<size_t>(elementCount);
-    if (offset + count > str.size()) {
-        return util::Result<void>::err(util::ErrorCode::OutOfRange);
-    }
-    return out.writeBytes(std::as_bytes(std::span<const char>(str).subspan(offset, count)));
-}
-
-util::Result<void> writeStringProperty(
-    const PropertyContext& context,
-    DomainIndex startIndex,
-    uint16_t elementCount,
-    util::ByteReader& in,
-    const void* userData)
-{
-    auto* domain = static_cast<ApplicationProgramObject*>(context.domain);
-    const auto* kind = static_cast<const StringPropertyKind*>(userData);
-    if (!domain || !kind) {
-        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
-    }
-
-    const size_t offset = static_cast<size_t>(startIndex.value);
-    const size_t count = static_cast<size_t>(elementCount);
-    if (offset + count > kMaxProgramNameBytes) {
-        return util::Result<void>::err(util::ErrorCode::OutOfRange);
-    }
-
-    std::string chunk(count, '\0');
-    auto res = in.readBytes(std::as_writable_bytes(std::span<char>(chunk.data(), chunk.size())));
-    if (res.isError()) {
-        return res;
-    }
-
-    std::string updated = getStringByKind(*domain, *kind);
-    if (offset > updated.size()) {
-        updated.resize(offset, '\0');
-    }
-    if (offset + count > updated.size()) {
-        updated.resize(offset + count, '\0');
-    }
-    std::copy(chunk.begin(), chunk.end(), updated.begin() + offset);
-    setStringByKind(*domain, *kind, updated);
-    return util::Result<void>::ok();
-}
-
 static constexpr ScalarPropertyData<ApplicationProgramObject, uint16_t> kObjectTypeData{ &getObjectType, nullptr };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint16_t> kApplicationIdData{ &getApplicationId, &setApplicationId };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint8_t> kApplicationVersionData{ &getApplicationVersion, &setApplicationVersion };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint16_t> kApplicationNumberData{ &getApplicationNumber, &setApplicationNumber };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint8_t> kApplicationAreaData{ &getApplicationArea, &setApplicationArea };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint16_t> kApplicationManufacturerData{ &getApplicationManufacturer, &setApplicationManufacturer };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint8_t> kProgramStateData{ &getProgramState, &setProgramState };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint8_t> kProgramControlData{ nullptr, &setProgramControl };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint16_t> kParameterStartData{ &getParameterStart, &setParameterStart };
-static constexpr ScalarPropertyData<ApplicationProgramObject, uint16_t> kParameterEndData{ &getParameterEnd, &setParameterEnd };
 
 util::Result<uint32_t> getTableReference(const ApplicationProgramObject& /*object*/) {
     return tableseg::kApplicationCodeBase;
@@ -364,9 +190,6 @@ static constexpr ScalarPropertyData<ApplicationProgramObject, uint32_t> kTableRe
     &getTableReference,
     nullptr
 };
-
-static constexpr StringPropertyKind kProgramNameKind = StringPropertyKind::ProgramName;
-static constexpr StringPropertyKind kProgramDescriptionKind = StringPropertyKind::ProgramDescription;
 
 static constexpr PropertyHandler kAppProgramHandlers[] = {
     ScalarProperty<ApplicationProgramObject, uint16_t>::make(
@@ -397,60 +220,6 @@ static constexpr PropertyHandler kAppProgramHandlers[] = {
         nullptr
     },
 
-    ScalarProperty<ApplicationProgramObject, uint16_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ApplicationId),
-        application::PropertyDataType::UnsignedInt,
-        PropertyCapability::ReadWrite,
-        &kApplicationIdData),
-
-    ScalarProperty<ApplicationProgramObject, uint8_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ApplicationVersion),
-        application::PropertyDataType::UnsignedChar,
-        PropertyCapability::ReadWrite,
-        &kApplicationVersionData),
-
-    ScalarProperty<ApplicationProgramObject, uint16_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ApplicationNumber),
-        application::PropertyDataType::UnsignedInt,
-        PropertyCapability::ReadWrite,
-        &kApplicationNumberData),
-
-    ScalarProperty<ApplicationProgramObject, uint8_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ApplicationArea),
-        application::PropertyDataType::UnsignedChar,
-        PropertyCapability::ReadWrite,
-        &kApplicationAreaData),
-
-    ScalarProperty<ApplicationProgramObject, uint16_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ApplicationManufacturer),
-        application::PropertyDataType::UnsignedInt,
-        PropertyCapability::ReadWrite,
-        &kApplicationManufacturerData),
-
-    ScalarProperty<ApplicationProgramObject, uint8_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ProgramState),
-        application::PropertyDataType::UnsignedChar,
-        PropertyCapability::ReadWrite,
-        &kProgramStateData),
-
-    ScalarProperty<ApplicationProgramObject, uint8_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ProgramControl),
-        application::PropertyDataType::Control,
-        PropertyCapability::WriteOnly,
-        &kProgramControlData),
-
-    ScalarProperty<ApplicationProgramObject, uint16_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ParameterStart),
-        application::PropertyDataType::UnsignedInt,
-        PropertyCapability::ReadWrite,
-        &kParameterStartData),
-
-    ScalarProperty<ApplicationProgramObject, uint16_t>::make(
-        static_cast<application::PropertyID>(AppProgramProperty::ParameterEnd),
-        application::PropertyDataType::UnsignedInt,
-        PropertyCapability::ReadWrite,
-        &kParameterEndData),
-
     {
         static_cast<application::PropertyID>(AppProgramProperty::ProgramData),
         application::PropertyDataType::GenericData,
@@ -460,28 +229,6 @@ static constexpr PropertyHandler kAppProgramHandlers[] = {
         &readProgramData,
         &writeProgramData,
         nullptr
-    },
-
-    {
-        static_cast<application::PropertyID>(AppProgramProperty::ProgramName),
-        application::PropertyDataType::GenericData,
-        PropertyCapability::ReadWrite,
-        kMaxProgramNameBytes,
-        1,
-        &readStringProperty,
-        &writeStringProperty,
-        &kProgramNameKind
-    },
-
-    {
-        static_cast<application::PropertyID>(AppProgramProperty::ProgramDescription),
-        application::PropertyDataType::GenericData,
-        PropertyCapability::ReadWrite,
-        kMaxProgramDescriptionBytes,
-        1,
-        &readStringProperty,
-        &writeStringProperty,
-        &kProgramDescriptionKind
     }
 };
 
