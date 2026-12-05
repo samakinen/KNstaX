@@ -297,7 +297,8 @@ void test_session_request_must_be_46_octets_with_a_tcp_route_back_hpai(void)
     request[7] = 0x01;  // UDP
     TEST_ASSERT_TRUE(f.server.handleFrame(kConnection, request));
     TEST_ASSERT_TRUE(f.sent.empty());
-    std::vector<uint8_t> longer(client.request().begin(), client.request().end());
+    const auto valid = client.request();
+    std::vector<uint8_t> longer(valid.begin(), valid.end());
     longer.push_back(0);
     longer[5] = static_cast<uint8_t>(longer.size());
     TEST_ASSERT_TRUE(f.server.handleFrame(kConnection, longer));

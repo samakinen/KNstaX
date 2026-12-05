@@ -52,6 +52,8 @@ struct Download {
 
 const Download kFirst{0x11, 0x04, {0x00, 0xFA, 0x00, 0x01, 0x10}, {0x08, 0x01, 0x08, 0x02}};
 const Download kSecond{0x22, 0x07, {0x00, 0xFA, 0x00, 0x02, 0x20}, {0x09, 0x01, 0x09, 0x02, 0x09, 0x03}};
+// Differs from kFirst everywhere, with a shorter table, so kFirst written over it is kFirst.
+const Download kFiller{0x33, 0x09, {0x00, 0xFA, 0x00, 0x03, 0x30}, {0x0A, 0x01}};
 
 template <typename PropertyT>
 application::PropertyID pid(PropertyT p)
@@ -162,8 +164,9 @@ struct CutRun {
     uint32_t compactions = 0;  // during the interrupted save
 };
 
-/// @p priorSaves downloads of kFirst, then kSecond saved with the power cut
-/// after @p cutAfter steps; the next boot must find one of the two, whole.
+/// @p priorSaves downloads, kFirst and kFiller in turn so that each one adds
+/// to the log and the last is kFirst, then kSecond saved with the power cut after
+/// @p cutAfter steps; the next boot must find one of the two, whole.
 CutRun saveSecondWithCut(const knx_flash_hal_geometry_t& geometry, int priorSaves, uint64_t cutAfter)
 {
     FlashHalVirtual flash(geometry);
@@ -171,8 +174,8 @@ CutRun saveSecondWithCut(const knx_flash_hal_geometry_t& geometry, int priorSave
     {
         FlashLog log(flash.hal());
         auto mgr = boot(log);
-        write(*mgr, kFirst);
         for (int i = 0; i < priorSaves; ++i) {
+            write(*mgr, (priorSaves - 1 - i) % 2 == 0 ? kFirst : kFiller);
             TEST_ASSERT_TRUE(mgr->saveToPersistence().isOk());
             drain(log);
         }
@@ -224,8 +227,9 @@ void test_power_cut_during_a_save_keeps_one_whole_download(void)
 {
     uint32_t compactingRuns = 0;
     cutEverywhere({0x0801E000u, 1024u, 8u, 2u}, 1, compactingRuns);
-    // Small banks, so that the interrupted save has to compact.
-    for (int prior = 1; prior <= 3; ++prior) {
+    // Small banks, and enough prior saves that the interrupted save has to
+    // compact; how many depends on how big a save is in this build.
+    for (int prior = 1; prior <= 3 || (compactingRuns == 0u && prior <= 12); ++prior) {
         cutEverywhere({0x08000000u, 256u, 6u, 2u}, prior, compactingRuns);
     }
     TEST_ASSERT_TRUE(compactingRuns > 0u);

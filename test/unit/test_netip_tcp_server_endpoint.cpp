@@ -89,12 +89,13 @@ std::vector<uint8_t> frame(uint16_t service, size_t bodyBytes, uint8_t fill)
 }
 
 struct Fixture {
-    TcpServerEndpoint endpoint;
     std::deque<std::shared_ptr<Wire>> pending;
     std::vector<std::pair<uint8_t, std::vector<uint8_t>>> frames;
     std::vector<uint8_t> closed;
     bool inUse{false};
     uint32_t now{0};
+    // Last, so it is destroyed first: closing its connections calls the handlers above.
+    TcpServerEndpoint endpoint;
 
     Fixture()
     {
