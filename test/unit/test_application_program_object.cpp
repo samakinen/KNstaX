@@ -207,10 +207,38 @@ void test_AppProgram_ProgramData_is_the_parameter_image() {
     TEST_ASSERT_EQUAL_MEMORY(defaults.data(), image.data(), 4);
     TEST_ASSERT_EQUAL_UINT8(loadstate::kUnloaded, appProg->loadState());
 
-    // An image outside its bounds is refused as a whole.
+    // Without a way to put values back, an image outside its bounds is
+    // refused as a whole.
     appProg->setLoadState(loadstate::kLoaded);
     image[0] = 0xFFu;
     TEST_ASSERT_FALSE(appProg->acceptParameterImage());
+    TEST_ASSERT_EQUAL_MEMORY(defaults.data(), image.data(), 4);
+    TEST_ASSERT_EQUAL_UINT8(loadstate::kError, appProg->loadState());
+
+    // With one, the value outside goes back to its default and the rest of
+    // the image is taken.
+    appProg->bindParameterImage(ParameterImageBinding{
+        .image = image,
+        .defaults = defaults.data(),
+        .fingerprint = 0xA1B2C3D4u,
+        .withinBounds = [](std::span<const uint8_t> candidate) { return candidate[0] != 0xFFu; },
+        .defaultsOutsideBounds = [](std::span<uint8_t> candidate, const uint8_t* fallback, size_t* first) -> size_t {
+            if (candidate[0] != 0xFFu) return 0u;
+            candidate[0] = fallback[0];
+            *first = 0u;
+            return 1u;
+        },
+    });
+    appProg->setLoadState(loadstate::kLoaded);
+    image = {0xFFu, 0xBBu, 0xCCu, 0xDDu};
+    TEST_ASSERT_TRUE(appProg->acceptParameterImage());
+    TEST_ASSERT_EQUAL_HEX8(defaults[0], image[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xBBu, image[1]);
+    TEST_ASSERT_EQUAL_UINT8(loadstate::kLoaded, appProg->loadState());
+
+    // Refusing, as for an image the device itself was given.
+    image = {0xFFu, 0xBBu, 0xCCu, 0xDDu};
+    TEST_ASSERT_FALSE(appProg->acceptParameterImage(ApplicationProgramObject::OutOfBounds::Refuse));
     TEST_ASSERT_EQUAL_MEMORY(defaults.data(), image.data(), 4);
     TEST_ASSERT_EQUAL_UINT8(loadstate::kError, appProg->loadState());
 

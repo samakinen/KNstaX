@@ -786,30 +786,42 @@ constexpr auto boundsTable(const ParameterLayout<Rs...>& layout)
 template <const auto& Layout>
 inline constexpr auto kBoundsOf = boundsTable(Layout);
 
+namespace detail {
+
+/// True when the parameter @p entry describes, at @p in, is inside its bounds
+/// (always for one that is not checked).
+inline bool valueWithinBounds(const BoundsEntry& entry, const uint8_t* in) noexcept
+{
+    if (entry.width == 0u) {
+        return true;
+    }
+    const auto raw = entry.width == 1u ? static_cast<uint16_t>(in[0])
+                                       : static_cast<uint16_t>((static_cast<uint16_t>(in[0]) << 8u) | in[1]);
+    return entry.isSigned ? static_cast<int16_t>(raw) >= static_cast<int16_t>(entry.min)
+                                && static_cast<int16_t>(raw) <= static_cast<int16_t>(entry.max)
+                          : raw >= entry.min && raw <= entry.max;
+}
+
+inline bool blockFits(const BoundsBlock& block, size_t imageSize) noexcept
+{
+    return static_cast<size_t>(block.base) + static_cast<size_t>(block.stride) * block.count <= imageSize;
+}
+
+} // namespace detail
+
 /// True when every checked parameter of the image is inside its bounds. One
 /// loop for every product: the tables are the only per-product part.
 inline bool imageWithinBounds(std::span<const BoundsBlock> blocks, std::span<const BoundsEntry> entries,
                               std::span<const uint8_t> image) noexcept
 {
     for (const BoundsBlock& block : blocks) {
-        if (static_cast<size_t>(block.base) + static_cast<size_t>(block.stride) * block.count > image.size()) {
+        if (!detail::blockFits(block, image.size())) {
             return false;
         }
         for (size_t instance = 0; instance < block.count; ++instance) {
             const uint8_t* at = image.data() + block.base + instance * block.stride;
             for (const BoundsEntry& entry : entries.subspan(block.firstEntry, block.entryCount)) {
-                if (entry.width == 0u) {
-                    continue;
-                }
-                const uint8_t* in = at + entry.offset;
-                const auto raw = entry.width == 1u
-                                     ? static_cast<uint16_t>(in[0])
-                                     : static_cast<uint16_t>((static_cast<uint16_t>(in[0]) << 8u) | in[1]);
-                const bool inside = entry.isSigned
-                                        ? static_cast<int16_t>(raw) >= static_cast<int16_t>(entry.min)
-                                              && static_cast<int16_t>(raw) <= static_cast<int16_t>(entry.max)
-                                        : raw >= entry.min && raw <= entry.max;
-                if (!inside) {
+                if (!detail::valueWithinBounds(entry, at + entry.offset)) {
                     return false;
                 }
             }
@@ -818,12 +830,56 @@ inline bool imageWithinBounds(std::span<const BoundsBlock> blocks, std::span<con
     return true;
 }
 
+/// Puts every checked parameter that is outside its bounds back to its value
+/// in @p defaults (an image of the same size) and returns how many it put
+/// back; @p firstOffset, when given, receives the image offset of the first.
+///
+/// ETS writes only the parameters the current settings show. One their
+/// conditions hide keeps what the segment held, zeros after StartLoading,
+/// which can be outside its bounds (a minimum of 1); the application does not
+/// read it in that configuration. A block that does not fit the image is
+/// left alone (imageWithinBounds() fails for it).
+inline size_t defaultsOutsideBounds(std::span<const BoundsBlock> blocks, std::span<const BoundsEntry> entries,
+                                    std::span<uint8_t> image, const uint8_t* defaults,
+                                    size_t* firstOffset = nullptr) noexcept
+{
+    size_t reset = 0;
+    for (const BoundsBlock& block : blocks) {
+        if (!detail::blockFits(block, image.size())) {
+            continue;
+        }
+        for (size_t instance = 0; instance < block.count; ++instance) {
+            const size_t at = block.base + instance * block.stride;
+            for (const BoundsEntry& entry : entries.subspan(block.firstEntry, block.entryCount)) {
+                const size_t offset = at + entry.offset;
+                if (detail::valueWithinBounds(entry, image.data() + offset)) {
+                    continue;
+                }
+                std::memcpy(image.data() + offset, defaults + offset, entry.width);
+                if (reset == 0u && firstOffset != nullptr) {
+                    *firstOffset = offset;
+                }
+                ++reset;
+            }
+        }
+    }
+    return reset;
+}
+
 template <size_t BlockCountV, size_t EntryCountV>
 inline bool imageWithinBounds(const BoundsTable<BlockCountV, EntryCountV>& table,
                               std::span<const uint8_t> image) noexcept
 {
     return imageWithinBounds(std::span<const BoundsBlock>(table.blocks),
                              std::span<const BoundsEntry>(table.entries), image);
+}
+
+template <size_t BlockCountV, size_t EntryCountV>
+inline size_t defaultsOutsideBounds(const BoundsTable<BlockCountV, EntryCountV>& table, std::span<uint8_t> image,
+                                    const uint8_t* defaults, size_t* firstOffset = nullptr) noexcept
+{
+    return defaultsOutsideBounds(std::span<const BoundsBlock>(table.blocks),
+                                 std::span<const BoundsEntry>(table.entries), image, defaults, firstOffset);
 }
 
 // ---------------------------------------------------------------------------
@@ -948,7 +1004,7 @@ constexpr void forEachParameter(const ParameterLayout<Rs...>& layout, Visitor&& 
  * Conditions: the controlling parameter exists; it is in the same block or in
  * a block that appears once; a parameter does not control itself and a block
  * is not controlled from inside. Defaults: inside min..max, or one of the
- * options, since the device refuses an image that is not.
+ * options, since the device puts a value that is not back to its default.
  */
 template <typename... Rs>
 constexpr LayoutError checkLayout(const ParameterLayout<Rs...>& layout)

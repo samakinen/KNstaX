@@ -670,7 +670,7 @@ public:
             return false;
         }
         program.setProgramData(image);
-        if (!program.acceptParameterImage()) {
+        if (!program.acceptParameterImage(objects::ApplicationProgramObject::OutOfBounds::Refuse)) {
             return false;
         }
         _bau->markParameterImageChanged();

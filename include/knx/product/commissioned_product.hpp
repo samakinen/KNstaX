@@ -320,6 +320,7 @@ public:
             .defaults = params::kDefaultImageOf<Layout>.data(),
             .fingerprint = layout_type::kFingerprint,
             .withinBounds = &withinBounds,
+            .defaultsOutsideBounds = &defaultsOutsideBounds,
         };
     }
 
@@ -354,6 +355,11 @@ private:
     static bool withinBounds(std::span<const uint8_t> image)
     {
         return params::imageWithinBounds(params::kBoundsOf<Layout>, image);
+    }
+
+    static size_t defaultsOutsideBounds(std::span<uint8_t> image, const uint8_t* defaults, size_t* firstOffset)
+    {
+        return params::defaultsOutsideBounds(params::kBoundsOf<Layout>, image, defaults, firstOffset);
     }
 
     std::array<uint8_t, layout_type::kSize> _image;

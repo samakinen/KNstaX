@@ -424,24 +424,30 @@ void test_a_download_survives_a_restart(void)
     stopProduct(restarted);
 }
 
-// A value outside its bounds: the image is refused as a whole.
-void test_an_image_outside_its_bounds_is_refused(void)
+// Values outside their bounds: ETS leaves a parameter its conditions hide at
+// zero, which may be below its minimum. Each goes back to its default and the
+// rest of the image is taken.
+void test_values_outside_their_bounds_go_back_to_their_defaults(void)
 {
     auto product = startProduct<kProduct>();
     auto image = kDownloaded;
-    image[6] = 200;  // channel 2 level, the maximum is 100
+    image[1] = 0x00;  // the delay, as ETS leaves a hidden one: the minimum is 100
+    image[2] = 0x00;
+    image[6] = 200;   // channel 2 level, the maximum is 100
     downloadLikeEts(image);
 
-    TEST_ASSERT_EQUAL_INT(0, gChanged);
-    TEST_ASSERT_FALSE(product->parametersLoaded());
+    TEST_ASSERT_EQUAL_INT(1, gChanged);
+    TEST_ASSERT_TRUE(product->parametersLoaded());
     TEST_ASSERT_EQUAL_UINT16(500u, product->parameters().block<Dev>().get<Dev::DelayMs>());
+    TEST_ASSERT_EQUAL_UINT8(10u, product->parameters().block<Ch>(0).get<Ch::Level>());
     TEST_ASSERT_EQUAL_UINT8(50u, product->parameters().block<Ch>(1).get<Ch::Level>());
     stopProduct(product);
 
-    // And it stays refused: the restart does not turn the defaults into a
-    // loaded application.
+    // The restart brings back the image as it was taken.
     auto restarted = startProduct<kProduct>();
-    TEST_ASSERT_FALSE(restarted->parametersLoaded());
+    TEST_ASSERT_TRUE(restarted->parametersLoaded());
+    TEST_ASSERT_EQUAL_UINT16(500u, restarted->parameters().block<Dev>().get<Dev::DelayMs>());
+    TEST_ASSERT_EQUAL_UINT8(10u, restarted->parameters().block<Ch>(0).get<Ch::Level>());
     TEST_ASSERT_EQUAL_UINT8(50u, restarted->parameters().block<Ch>(1).get<Ch::Level>());
     stopProduct(restarted);
 }
@@ -535,7 +541,7 @@ int main(void)
     RUN_TEST(test_a_new_device_reads_the_defaults);
     RUN_TEST(test_an_ets_download_reaches_the_product);
     RUN_TEST(test_a_download_survives_a_restart);
-    RUN_TEST(test_an_image_outside_its_bounds_is_refused);
+    RUN_TEST(test_values_outside_their_bounds_go_back_to_their_defaults);
     RUN_TEST(test_an_interrupted_download_leaves_the_last_completed_one);
     RUN_TEST(test_an_image_of_another_layout_is_not_taken_into_use);
     RUN_TEST(test_the_product_sets_a_parameter);

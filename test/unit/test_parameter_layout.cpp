@@ -250,6 +250,37 @@ void test_bounds_reject_a_value_outside_its_range(void)
     TEST_ASSERT_TRUE(params::imageWithinBounds(kBounds, image));
 }
 
+// What ETS leaves where a condition hides a parameter (zeros) and a value
+// outside its range both go back to the default; the rest is kept.
+void test_values_outside_their_bounds_go_back_to_their_defaults(void)
+{
+    const auto fresh = defaults();
+    const size_t in3 = Layout::kBase<In> + 3u * 6u;
+
+    auto image = fresh;
+    size_t first = 0;
+    TEST_ASSERT_EQUAL_UINT(0u, params::defaultsOutsideBounds(kBounds, image, fresh.data(), &first));
+    TEST_ASSERT_EQUAL_MEMORY(fresh.data(), image.data(), image.size());
+
+    image[in3 + 1u] = 0;    // debounce below 10, as ETS leaves a hidden one
+    image[in3 + 0u] = 2;    // a function option inside the range: kept
+    put16(image, in3 + 3u, 3001);
+    put16(image, 1u, 0x7FFFu);  // a float is not checked: kept
+    TEST_ASSERT_EQUAL_UINT(2u, params::defaultsOutsideBounds(kBounds, image, fresh.data(), &first));
+    TEST_ASSERT_EQUAL_UINT(in3 + 1u, first);
+    TEST_ASSERT_EQUAL_UINT8(fresh[in3 + 1u], image[in3 + 1u]);
+    TEST_ASSERT_EQUAL_UINT8(fresh[in3 + 3u], image[in3 + 3u]);
+    TEST_ASSERT_EQUAL_UINT8(fresh[in3 + 4u], image[in3 + 4u]);
+    TEST_ASSERT_EQUAL_UINT8(2u, image[in3 + 0u]);
+    TEST_ASSERT_EQUAL_UINT8(0x7Fu, image[1u]);
+    TEST_ASSERT_TRUE(params::imageWithinBounds(kBounds, image));
+
+    // An image of zeros, as after StartLoading with nothing written.
+    std::array<uint8_t, Layout::kSize> zeros{};
+    params::defaultsOutsideBounds(kBounds, zeros, fresh.data());
+    TEST_ASSERT_TRUE(params::imageWithinBounds(kBounds, zeros));
+}
+
 void test_bounds_reject_an_image_that_is_too_short(void)
 {
     const auto image = defaults();
@@ -435,6 +466,7 @@ int main(void)
     RUN_TEST(test_an_instance_past_the_end_reads_the_last_one);
     RUN_TEST(test_default_image_is_within_bounds);
     RUN_TEST(test_bounds_reject_a_value_outside_its_range);
+    RUN_TEST(test_values_outside_their_bounds_go_back_to_their_defaults);
     RUN_TEST(test_bounds_reject_an_image_that_is_too_short);
     RUN_TEST(test_dpt9_round_trips_through_the_image);
     RUN_TEST(test_export_walk_reports_offsets_and_conditions);

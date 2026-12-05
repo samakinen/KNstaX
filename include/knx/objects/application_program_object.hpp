@@ -88,6 +88,11 @@ struct ParameterImageBinding {
     /// True when every parameter of the image is inside its bounds. Null: the
     /// image is not checked.
     bool (*withinBounds)(std::span<const uint8_t> image){nullptr};
+    /// Puts each parameter outside its bounds back to its default and returns
+    /// how many it put back, the offset of the first in @p firstOffset. Null:
+    /// a downloaded image with a value outside its bounds is refused.
+    size_t (*defaultsOutsideBounds)(std::span<uint8_t> image, const uint8_t* defaults,
+                                    size_t* firstOffset){nullptr};
 };
 
 /**
@@ -203,10 +208,16 @@ public:
     {
         return _image.withinBounds == nullptr || _image.withinBounds(_image.image);
     }
-    /// Take a just-written image into use: checked against the bounds; one
-    /// that fails is replaced by the defaults and the load state becomes
-    /// Error. Returns whether the image was accepted.
-    bool acceptParameterImage();
+    /// What acceptParameterImage() does with a value outside its bounds.
+    enum class OutOfBounds : uint8_t {
+        Default,  ///< put it back to its default (an ETS download: ETS leaves the parameters it hides unwritten)
+        Refuse,   ///< refuse the image (an image the device itself was given)
+    };
+    /// Take a just-written image into use. With OutOfBounds::Default, and a
+    /// binding that can, a parameter outside its bounds goes back to its
+    /// default. An image still outside its bounds is replaced by the defaults
+    /// and the load state becomes Error. Returns whether it was accepted.
+    bool acceptParameterImage(OutOfBounds outOfBounds = OutOfBounds::Default);
     /// What is stored for the image: fingerprint and image while the
     /// application program is loaded, one zero octet otherwise.
     void appendParameterImageRecord(std::vector<uint8_t>& out) const;

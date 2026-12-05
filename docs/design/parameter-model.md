@@ -158,14 +158,22 @@ uint16_t ms     = in.get<In::LongPressMs>();  // two byte loads
 A block view is one pointer. `get` has no table and no search: the offset is a compile-time
 constant, and the channel logic that calls it is compiled once for all channels.
 
+**Bounds at LoadCompleted.** ETS writes only the parameters the current settings show; one that
+a condition hides keeps what the segment held, zeros after StartLoading, and zero can be below its
+minimum. Each value outside its bounds therefore goes back to its default
+(`params::defaultsOutsideBounds`) and the rest of the image is taken, with a warning that gives
+the count and the first offset. The application does not read a hidden parameter in that
+configuration. A stored record is still all or nothing (the start-up table below), since only
+accepted images are stored.
+
 **Change notification.** One callback, `onParametersChanged(view)`, after a completed download
-that passed the bounds check and after a run-time `setParameter`. It gets the view, so it needs no
+and after a run-time `setParameter`. It gets the view, so it needs no
 handle to the product. Products reload what they keep decoded. It is not called at start: the
 product reads `parameters()` once `startCommissionedProduct()` has returned.
 
 **During a download.** ETS writes into the live image, so between `StartLoading` and
 `LoadCompleted` the image is half old and half new. `parametersLoaded()` is false for that time,
-and after a download that was refused or never completed. A product that reads parameters
+and after a download that never completed. A product that reads parameters
 continuously, not only in `onParametersChanged`, checks it. The lifecycle state does not change:
 it reports programming mode and the individual address only. If a download never completes, the
 restart brings back the last completed one, because the image is stored only at `LoadCompleted`.
