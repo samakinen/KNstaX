@@ -139,6 +139,33 @@ static_assert(params::checkLayout(params::parameterLayout(params::parameterBlock
 
 inline constexpr auto& kDefaults = params::kDefaultImageOf<kLayout>;
 inline constexpr auto& kBounds = params::kBoundsOf<kLayout>;
+
+// A bounds entry knows whether a condition can hide its parameter: the
+// parameter's own (input Rising, LongPressMs), its section's or its block's.
+static_assert(!kBounds.entries[0].hidable);                 // device: heartbeat
+static_assert(!kBounds.entries[2].hidable);                 // input: function
+static_assert(!kBounds.entries[3].hidable);                 // input: debounce
+static_assert(kBounds.entries[4].hidable);                  // input: on closing
+static_assert(kBounds.entries[5].hidable);                  // input: long press
+static_assert(!kBounds.entries[6].hidable);                 // input: normally closed
+
+enum class Gate : uint8_t { Enabled, Level, Gain };
+enum class Gated : uint8_t { Delay };
+inline constexpr auto kHidingLayout = params::parameterLayout(
+    params::parameterBlock<Gate>(
+        {.key = "gate"}, params::param<Gate::Enabled, bool>({.name = "Enabled"}),
+        params::section({.name = "Tuning", .visible = params::when<Gate::Enabled>(true)},
+                        params::param<Gate::Level, uint8_t>({.name = "Level", .def = 5, .min = 1, .max = 9})),
+        params::param<Gate::Gain, uint8_t>({.name = "Gain", .def = 1, .min = 1, .max = 4})),
+    params::parameterBlock<Gated>(
+        {.key = "gated", .visible = params::when<Gate::Enabled>(true)},
+        params::param<Gated::Delay, uint8_t>({.name = "Delay", .def = 2, .min = 1, .max = 9})));
+static_assert(params::checkLayout(kHidingLayout) == params::LayoutError::None);
+inline constexpr auto& kHidingBounds = params::kBoundsOf<kHidingLayout>;
+static_assert(!kHidingBounds.entries[0].hidable);  // the controlling parameter
+static_assert(kHidingBounds.entries[1].hidable);   // in a section with a condition
+static_assert(!kHidingBounds.entries[2].hidable);  // after the section
+static_assert(kHidingBounds.entries[3].hidable);   // in a block with a condition
 static_assert(kDefaults.size() == Layout::kSize);
 static_assert(kDefaults[0] == 0u);
 // -1.5 as DPT 9: mantissa -150, exponent 0.
@@ -258,16 +285,19 @@ void test_values_outside_their_bounds_go_back_to_their_defaults(void)
     const size_t in3 = Layout::kBase<In> + 3u * 6u;
 
     auto image = fresh;
-    size_t first = 0;
-    TEST_ASSERT_EQUAL_UINT(0u, params::defaultsOutsideBounds(kBounds, image, fresh.data(), &first));
+    TEST_ASSERT_EQUAL_UINT(0u, params::defaultsOutsideBounds(kBounds, image, fresh.data()).total());
     TEST_ASSERT_EQUAL_MEMORY(fresh.data(), image.data(), image.size());
 
-    image[in3 + 1u] = 0;    // debounce below 10, as ETS leaves a hidden one
+    image[in3 + 1u] = 0;    // debounce below 10: a parameter ETS always shows
     image[in3 + 0u] = 2;    // a function option inside the range: kept
-    put16(image, in3 + 3u, 3001);
+    put16(image, in3 + 3u, 3001);  // long press, which a condition hides
     put16(image, 1u, 0x7FFFu);  // a float is not checked: kept
-    TEST_ASSERT_EQUAL_UINT(2u, params::defaultsOutsideBounds(kBounds, image, fresh.data(), &first));
-    TEST_ASSERT_EQUAL_UINT(in3 + 1u, first);
+    const auto reset = params::defaultsOutsideBounds(kBounds, image, fresh.data());
+    TEST_ASSERT_EQUAL_UINT(2u, reset.total());
+    TEST_ASSERT_EQUAL_UINT(1u, reset.shown);
+    TEST_ASSERT_EQUAL_UINT(in3 + 1u, reset.firstShown);
+    TEST_ASSERT_EQUAL_UINT(1u, reset.hidable);
+    TEST_ASSERT_EQUAL_UINT(in3 + 3u, reset.firstHidable);
     TEST_ASSERT_EQUAL_UINT8(fresh[in3 + 1u], image[in3 + 1u]);
     TEST_ASSERT_EQUAL_UINT8(fresh[in3 + 3u], image[in3 + 3u]);
     TEST_ASSERT_EQUAL_UINT8(fresh[in3 + 4u], image[in3 + 4u]);

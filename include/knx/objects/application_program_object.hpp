@@ -12,6 +12,7 @@
 #pragma once
 
 #include "knx/objects/interface_object.hpp"
+#include "knx/objects/parameter_image_reset.hpp"
 #include "knx/types.hpp"
 #include "knx/util/result.hpp"
 #include <cstdint>
@@ -88,11 +89,10 @@ struct ParameterImageBinding {
     /// True when every parameter of the image is inside its bounds. Null: the
     /// image is not checked.
     bool (*withinBounds)(std::span<const uint8_t> image){nullptr};
-    /// Puts each parameter outside its bounds back to its default and returns
-    /// how many it put back, the offset of the first in @p firstOffset. Null:
-    /// a downloaded image with a value outside its bounds is refused.
-    size_t (*defaultsOutsideBounds)(std::span<uint8_t> image, const uint8_t* defaults,
-                                    size_t* firstOffset){nullptr};
+    /// Puts each parameter outside its bounds back to its default and says
+    /// which it put back (ParameterImageReset). Null: a downloaded image with
+    /// a value outside its bounds is refused.
+    ParameterImageReset (*defaultsOutsideBounds)(std::span<uint8_t> image, const uint8_t* defaults){nullptr};
 };
 
 /**

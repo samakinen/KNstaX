@@ -357,9 +357,9 @@ private:
         return params::imageWithinBounds(params::kBoundsOf<Layout>, image);
     }
 
-    static size_t defaultsOutsideBounds(std::span<uint8_t> image, const uint8_t* defaults, size_t* firstOffset)
+    static objects::ParameterImageReset defaultsOutsideBounds(std::span<uint8_t> image, const uint8_t* defaults)
     {
-        return params::defaultsOutsideBounds(params::kBoundsOf<Layout>, image, defaults, firstOffset);
+        return params::defaultsOutsideBounds(params::kBoundsOf<Layout>, image, defaults);
     }
 
     std::array<uint8_t, layout_type::kSize> _image;

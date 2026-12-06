@@ -161,9 +161,12 @@ constant, and the channel logic that calls it is compiled once for all channels.
 **Bounds at LoadCompleted.** ETS writes only the parameters the current settings show; one that
 a condition hides keeps what the segment held, zeros after StartLoading, and zero can be below its
 minimum. Each value outside its bounds therefore goes back to its default
-(`params::defaultsOutsideBounds`) and the rest of the image is taken, with a warning that gives
-the count and the first offset. The application does not read a hidden parameter in that
-configuration. A stored record is still all or nothing (the start-up table below), since only
+(`params::defaultsOutsideBounds`) and the rest of the image is taken. The application does not
+read a hidden parameter in that configuration. Each bounds entry carries one bit, set when a
+condition can hide the parameter (its own, its section's or its block's), so the log tells two
+cases apart at no flash cost. A parameter that can be hidden is logged as information, with the
+count and the first offset. A parameter ETS always shows is a warning: ETS keeps those inside
+their bounds, so the ETS product probably does not match the firmware. A stored record is still all or nothing (the start-up table below), since only
 accepted images are stored.
 
 **Change notification.** One callback, `onParametersChanged(view)`, after a completed download

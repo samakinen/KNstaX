@@ -269,13 +269,18 @@ void ApplicationProgramObject::resetParameterImage() {
 
 bool ApplicationProgramObject::acceptParameterImage(OutOfBounds outOfBounds) {
     if (outOfBounds == OutOfBounds::Default && _image.defaultsOutsideBounds != nullptr) {
-        size_t first = 0;
-        const size_t reset = _image.defaultsOutsideBounds(_image.image, _image.defaults, &first);
-        if (reset != 0u) {
-            // The parameters ETS hides under the current settings are not
-            // written, and the application does not read them.
-            KNX_LOGW("KNX.AppProgram", "Parameter image: %u value(s) outside their bounds, first at offset %u, set to default",
-                     static_cast<unsigned>(reset), static_cast<unsigned>(first));
+        const ParameterImageReset reset = _image.defaultsOutsideBounds(_image.image, _image.defaults);
+        if (reset.hidable != 0u) {
+            // ETS does not write the parameters it hides under the current
+            // settings, and the application does not read them.
+            KNX_LOGI("KNX.AppProgram", "Parameter image: %u hidden parameter(s) not written by ETS, first at offset %u, set to default",
+                     static_cast<unsigned>(reset.hidable), static_cast<unsigned>(reset.firstHidable));
+        }
+        if (reset.shown != 0u) {
+            // ETS keeps a parameter it always shows inside its bounds: the
+            // ETS product and the firmware disagree.
+            KNX_LOGW("KNX.AppProgram", "Parameter image: %u value(s) outside their bounds, first at offset %u, set to default; does the ETS product match the firmware?",
+                     static_cast<unsigned>(reset.shown), static_cast<unsigned>(reset.firstShown));
         }
     }
     if (parameterImageWithinBounds()) {

@@ -222,11 +222,13 @@ void test_AppProgram_ProgramData_is_the_parameter_image() {
         .defaults = defaults.data(),
         .fingerprint = 0xA1B2C3D4u,
         .withinBounds = [](std::span<const uint8_t> candidate) { return candidate[0] != 0xFFu; },
-        .defaultsOutsideBounds = [](std::span<uint8_t> candidate, const uint8_t* fallback, size_t* first) -> size_t {
-            if (candidate[0] != 0xFFu) return 0u;
-            candidate[0] = fallback[0];
-            *first = 0u;
-            return 1u;
+        .defaultsOutsideBounds = [](std::span<uint8_t> candidate, const uint8_t* fallback) {
+            ParameterImageReset reset{};
+            if (candidate[0] == 0xFFu) {
+                candidate[0] = fallback[0];
+                reset.hidable = 1u;
+            }
+            return reset;
         },
     });
     appProg->setLoadState(loadstate::kLoaded);

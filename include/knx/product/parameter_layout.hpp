@@ -33,6 +33,7 @@
 
 #pragma once
 
+#include "knx/objects/parameter_image_reset.hpp"
 #include "knx/product/export_descriptor.hpp"
 
 #include <array>
@@ -686,12 +687,16 @@ inline constexpr auto kDefaultImageOf = defaultImage(Layout);
 // ---------------------------------------------------------------------------
 
 struct BoundsEntry {
-    uint16_t offset{0};   ///< from the start of the block instance
-    uint8_t width{0};     ///< 1 or 2 octets; 0 = not checked (floats)
-    bool isSigned{false}; ///< compare as int16_t
+    uint16_t offset{0};      ///< from the start of the block instance
+    uint8_t width : 2 {0};   ///< 1 or 2 octets; 0 = not checked (floats)
+    bool isSigned : 1 {false}; ///< compare as int16_t
+    /// A condition can hide the parameter: its own, its section's or its
+    /// block's. Only the log of a download tells it apart (ParameterImageReset).
+    bool hidable : 1 {false};
     uint16_t min{0};
     uint16_t max{0};
 };
+static_assert(sizeof(BoundsEntry) == 8u, "a bounds entry is one flash word pair per parameter");
 
 struct BoundsBlock {
     uint16_t base{0};
@@ -717,11 +722,12 @@ template <SmallEnum V>
 inline constexpr bool kSigned16<V> = std::same_as<std::underlying_type_t<V>, int16_t>;
 
 template <typename ParamT>
-constexpr BoundsEntry boundsOf(const ParamT& parameter, size_t offset)
+constexpr BoundsEntry boundsOf(const ParamT& parameter, size_t offset, bool hidable)
 {
     using V = typename ParamT::value_type;
     BoundsEntry entry{};
     entry.offset = static_cast<uint16_t>(offset);
+    entry.hidable = hidable || parameter.spec.visible.op != ConditionOp::Always;
     if constexpr (std::same_as<V, float> || std::same_as<V, Dpt9Float>) {
         return entry;
     } else {
@@ -769,11 +775,24 @@ constexpr auto boundsTable(const ParameterLayout<Rs...>& layout)
                                               static_cast<uint16_t>(repeated.kCount),
                                               static_cast<uint16_t>(entryAt),
                                               static_cast<uint16_t>(BlockT::kParameterCount)};
+        // A condition on the block or on a section hides its parameters too.
+        const bool blockHidable = repeated.block.spec.visible.op != ConditionOp::Always;
+        const auto sectionHidable = [&](size_t index) {
+            for (size_t s = 0; s < repeated.block.sectionCount; ++s) {
+                const SectionSpan& span = repeated.block.sections[s];
+                if (index >= span.first && index < static_cast<size_t>(span.first) + span.count) {
+                    return span.spec.visible.op != ConditionOp::Always;
+                }
+            }
+            return false;
+        };
         size_t offset = 0;
+        size_t index = 0;
         std::apply(
             [&](const auto&... parameter) {
-                ((table.entries[entryAt++] = detail::boundsOf(parameter, offset),
-                  offset += kWidth<typename std::remove_cvref_t<decltype(parameter)>::value_type>),
+                ((table.entries[entryAt++] =
+                      detail::boundsOf(parameter, offset, blockHidable || sectionHidable(index)),
+                  offset += kWidth<typename std::remove_cvref_t<decltype(parameter)>::value_type>, ++index),
                  ...);
             },
             repeated.block.parameters);
@@ -831,19 +850,20 @@ inline bool imageWithinBounds(std::span<const BoundsBlock> blocks, std::span<con
 }
 
 /// Puts every checked parameter that is outside its bounds back to its value
-/// in @p defaults (an image of the same size) and returns how many it put
-/// back; @p firstOffset, when given, receives the image offset of the first.
+/// in @p defaults (an image of the same size) and says which it put back:
+/// those of parameters a condition can hide and the others, with the image
+/// offset of the first of each.
 ///
 /// ETS writes only the parameters the current settings show. One their
 /// conditions hide keeps what the segment held, zeros after StartLoading,
 /// which can be outside its bounds (a minimum of 1); the application does not
 /// read it in that configuration. A block that does not fit the image is
 /// left alone (imageWithinBounds() fails for it).
-inline size_t defaultsOutsideBounds(std::span<const BoundsBlock> blocks, std::span<const BoundsEntry> entries,
-                                    std::span<uint8_t> image, const uint8_t* defaults,
-                                    size_t* firstOffset = nullptr) noexcept
+inline objects::ParameterImageReset defaultsOutsideBounds(std::span<const BoundsBlock> blocks,
+                                                          std::span<const BoundsEntry> entries,
+                                                          std::span<uint8_t> image, const uint8_t* defaults) noexcept
 {
-    size_t reset = 0;
+    objects::ParameterImageReset reset{};
     for (const BoundsBlock& block : blocks) {
         if (!detail::blockFits(block, image.size())) {
             continue;
@@ -856,10 +876,10 @@ inline size_t defaultsOutsideBounds(std::span<const BoundsBlock> blocks, std::sp
                     continue;
                 }
                 std::memcpy(image.data() + offset, defaults + offset, entry.width);
-                if (reset == 0u && firstOffset != nullptr) {
-                    *firstOffset = offset;
+                size_t& count = entry.hidable ? reset.hidable : reset.shown;
+                if (count++ == 0u) {
+                    (entry.hidable ? reset.firstHidable : reset.firstShown) = offset;
                 }
-                ++reset;
             }
         }
     }
@@ -875,11 +895,11 @@ inline bool imageWithinBounds(const BoundsTable<BlockCountV, EntryCountV>& table
 }
 
 template <size_t BlockCountV, size_t EntryCountV>
-inline size_t defaultsOutsideBounds(const BoundsTable<BlockCountV, EntryCountV>& table, std::span<uint8_t> image,
-                                    const uint8_t* defaults, size_t* firstOffset = nullptr) noexcept
+inline objects::ParameterImageReset defaultsOutsideBounds(const BoundsTable<BlockCountV, EntryCountV>& table,
+                                                          std::span<uint8_t> image, const uint8_t* defaults) noexcept
 {
     return defaultsOutsideBounds(std::span<const BoundsBlock>(table.blocks),
-                                 std::span<const BoundsEntry>(table.entries), image, defaults, firstOffset);
+                                 std::span<const BoundsEntry>(table.entries), image, defaults);
 }
 
 // ---------------------------------------------------------------------------
