@@ -252,10 +252,17 @@ private:
 public:
     
     /**
-     * @brief Save all objects to persistence
-     * @return Number of records written; NotInitialized when persistence is
-     *         off, StorageError when the new bank could not be completed or
-     *         made current (the previous bank then stays in force).
+     * @brief Save what changed in the persisted state
+     *
+     * Writes nothing when the state equals what is stored, and one record in
+     * place when only one differs. Otherwise the whole state goes into the
+     * other bank (see kPersistenceBankMarkerKeyId). A power cut at any point
+     * leaves the previous state or the new one, never a mixture.
+     *
+     * @return Number of records written, 0 when nothing had changed;
+     *         NotInitialized when persistence is off, StorageError when a
+     *         record could not be written or the new bank not be completed or
+     *         made current (the previous state then stays in force).
      */
     util::Result<size_t> saveToPersistence();
 

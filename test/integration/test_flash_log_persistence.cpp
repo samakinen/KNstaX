@@ -142,6 +142,118 @@ void test_download_survives_restart(void)
     TEST_ASSERT_EQUAL_UINT64(0u, flash.contractViolations());
 }
 
+namespace {
+
+/// Bytes the log grew by; nothing was compacted meanwhile.
+uint32_t usedBytes(const FlashLog& log) { return log.statistics().bankBytes - log.statistics().freeBytes; }
+
+}  // namespace
+
+void test_a_save_writes_only_what_changed(void)
+{
+    FlashHalVirtual flash({0x0801E000u, 1024u, 8u, 2u});
+    FlashLog log(flash.hal());
+    auto mgr = boot(log);
+    write(*mgr, kFirst);
+    const auto whole = mgr->saveToPersistence();
+    TEST_ASSERT_TRUE(whole.value() > 2u);
+    const uint8_t bank = mgr->activePersistenceBank();
+    uint32_t used = usedBytes(log);
+
+    // Nothing changed: nothing written.
+    TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(mgr->saveToPersistence().value()));
+    TEST_ASSERT_EQUAL_UINT32(used, usedBytes(log));
+
+    // One property: one record, 8 octets of header and 1 of data padded to 2.
+    Download changed = kFirst;
+    changed.device = 0x55;
+    write(*mgr, changed);
+    TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(mgr->saveToPersistence().value()));
+    TEST_ASSERT_EQUAL_UINT8(bank, mgr->activePersistenceBank());
+    TEST_ASSERT_EQUAL_UINT32(used + 10u, usedBytes(log));
+    TEST_ASSERT_TRUE(changed == read(*boot(log)));
+
+    // Two: the whole state, into the other bank.
+    mgr = boot(log);
+    changed.subnet = 0x44;
+    changed.device = 0x66;
+    write(*mgr, changed);
+    TEST_ASSERT_TRUE(mgr->saveToPersistence().value() > 2u);
+    TEST_ASSERT_TRUE(bank != mgr->activePersistenceBank());
+    TEST_ASSERT_TRUE(changed == read(*boot(log)));
+    TEST_ASSERT_EQUAL_UINT32(0u, log.statistics().compactions);
+    TEST_ASSERT_EQUAL_UINT64(0u, flash.contractViolations());
+}
+
+void test_a_table_that_became_empty_is_erased_in_place(void)
+{
+    FlashHalVirtual flash({0x0801E000u, 1024u, 8u, 2u});
+    FlashLog log(flash.hal());
+    auto mgr = boot(log);
+    write(*mgr, kFirst);
+    TEST_ASSERT_TRUE(mgr->saveToPersistence().isOk());
+    const uint8_t bank = mgr->activePersistenceBank();
+
+    mgr->addressTable().clearEntries();
+    TEST_ASSERT_TRUE(mgr->saveToPersistence().isOk());
+    TEST_ASSERT_EQUAL_UINT8(bank, mgr->activePersistenceBank());
+    TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(read(*boot(log)).addressTable.size()));
+}
+
+void test_a_failed_in_place_save_is_reported_and_repeated(void)
+{
+    FlashHalVirtual flash({0x0801E000u, 1024u, 8u, 2u});
+    FlashLog log(flash.hal());
+    auto mgr = boot(log);
+    write(*mgr, kFirst);
+    TEST_ASSERT_TRUE(mgr->saveToPersistence().isOk());
+
+    Download changed = kFirst;
+    changed.device = 0x55;
+    write(*mgr, changed);
+    flash.cutPowerAfter(1);
+    TEST_ASSERT_EQUAL(ErrorCode::StorageError, mgr->saveToPersistence().error());
+    flash.powerOn();
+    TEST_ASSERT_TRUE(mgr->saveToPersistence().value() > 0u);
+    TEST_ASSERT_TRUE(changed == read(*boot(log)));
+}
+
+/// The power cut at every step of a save that changes one record: a table, so
+/// that the cut can fall anywhere in its data.
+void test_power_cut_during_an_in_place_save_keeps_the_old_or_the_new_state(void)
+{
+    Download changed = kFirst;
+    changed.addressTable = kSecond.addressTable;
+    uint64_t cutAfter = 0;
+    for (bool cut = true; cut; ++cutAfter) {
+        FlashHalVirtual flash({0x0801E000u, 1024u, 8u, 2u});
+        {
+            FlashLog log(flash.hal());
+            auto mgr = boot(log);
+            write(*mgr, kFirst);
+            TEST_ASSERT_TRUE(mgr->saveToPersistence().isOk());
+            const uint8_t bank = mgr->activePersistenceBank();
+            write(*mgr, changed);
+            flash.cutPowerAfter(cutAfter);
+            const auto saved = mgr->saveToPersistence();
+            cut = flash.powerCut();
+            TEST_ASSERT_TRUE(cut || saved.value() == 1u);
+            TEST_ASSERT_EQUAL_UINT8(bank, mgr->activePersistenceBank());
+        }
+        flash.powerOn();
+        FlashLog log(flash.hal());
+        auto mgr = boot(log);
+        const Download found = read(*mgr);
+        CHECK(found == changed || (cut && found == kFirst), "a mixture after a cut in an in-place save");
+        drain(log);
+        write(*mgr, kSecond);
+        TEST_ASSERT_TRUE(mgr->saveToPersistence().isOk());
+        TEST_ASSERT_TRUE(kSecond == read(*boot(log)));
+        TEST_ASSERT_EQUAL_UINT64(0u, flash.contractViolations());
+    }
+    TEST_ASSERT_TRUE(cutAfter > 5u);
+}
+
 void test_string_keys_are_not_supported(void)
 {
     FlashHalVirtual flash({0, 256u, 2u, 2u});
@@ -239,6 +351,10 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_download_survives_restart);
+    RUN_TEST(test_a_save_writes_only_what_changed);
+    RUN_TEST(test_a_table_that_became_empty_is_erased_in_place);
+    RUN_TEST(test_a_failed_in_place_save_is_reported_and_repeated);
+    RUN_TEST(test_power_cut_during_an_in_place_save_keeps_the_old_or_the_new_state);
     RUN_TEST(test_string_keys_are_not_supported);
     RUN_TEST(test_power_cut_during_a_save_keeps_one_whole_download);
     return UNITY_END();

@@ -147,6 +147,39 @@ void test_erase_leaves_a_tombstone(void)
     TEST_ASSERT_EQUAL_UINT16(2u, ids[0]);
 }
 
+void test_matches_compares_with_the_latest_record(void)
+{
+    FlashHalVirtual flash(geometry(2));
+    FlashLog log(flash.hal());
+    TEST_ASSERT_EQUAL(ErrorCode::NotInitialized, log.matches(1, {}).error());
+    TEST_ASSERT_TRUE(log.mount().isOk());
+    TEST_ASSERT_FALSE(log.matches(1, {}).value());
+
+    // Longer than the piece it is read in, and not a multiple of it.
+    const auto first = pattern(1, 1, 75);
+    TEST_ASSERT_TRUE(log.save(1, first).isOk());
+    TEST_ASSERT_TRUE(log.matches(1, first).value());
+    TEST_ASSERT_FALSE(log.matches(2, first).value());
+    for (const size_t at : {size_t{0}, size_t{31}, size_t{32}, size_t{74}}) {
+        auto other = first;
+        other[at] ^= 0x01u;
+        TEST_ASSERT_FALSE(log.matches(1, other).value());
+    }
+    TEST_ASSERT_FALSE(log.matches(1, std::span<const uint8_t>(first).first(74)).value());
+    auto longer = first;
+    longer.push_back(0xFF);  // what pads the record in flash
+    TEST_ASSERT_FALSE(log.matches(1, longer).value());
+
+    const auto second = pattern(1, 2, 75);
+    TEST_ASSERT_TRUE(log.save(1, second).isOk());
+    TEST_ASSERT_FALSE(log.matches(1, first).value());
+    TEST_ASSERT_TRUE(log.matches(1, second).value());
+
+    TEST_ASSERT_TRUE(log.erase(1).isOk());
+    TEST_ASSERT_FALSE(log.matches(1, second).value());
+    TEST_ASSERT_FALSE(log.matches(1, {}).value());
+}
+
 void test_record_larger_than_a_bank_is_refused(void)
 {
     FlashHalVirtual flash(geometry(2u));
@@ -582,6 +615,7 @@ int main(void)
     RUN_TEST(test_blank_region_is_formatted_once);
     RUN_TEST(test_latest_record_wins_and_survives_remount);
     RUN_TEST(test_erase_leaves_a_tombstone);
+    RUN_TEST(test_matches_compares_with_the_latest_record);
     RUN_TEST(test_record_larger_than_a_bank_is_refused);
     RUN_TEST(test_full_bank_compacts_into_the_spare_and_service_erases_the_old_one);
     RUN_TEST(test_save_never_erases_and_waits_for_service);

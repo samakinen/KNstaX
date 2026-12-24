@@ -12,8 +12,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 
 #if defined(ESP_PLATFORM)
+#include <cstdlib>
+#include <memory>
 #include "esp_err.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -282,6 +285,40 @@ public:
         return util::Result<bool>(err == ESP_OK);
     }
     
+    util::Result<bool> matchesById(uint16_t keyId, std::span<const uint8_t> data) override {
+        const auto key = makeCompactKey(keyId);
+        if (!_initialized) {
+            return util::ErrorCode::NotInitialized;
+        }
+
+        size_t storedSize = 0;
+        esp_err_t err = nvs_get_blob(_handle, key.data(), nullptr, &storedSize);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            return false;
+        }
+        if (err != ESP_OK) {
+            return util::ErrorCode::StorageError;
+        }
+        if (storedSize != data.size()) {
+            return false;
+        }
+        if (storedSize == 0u) {
+            return true;
+        }
+        // NVS reads a blob only as a whole. malloc() as NVS itself uses for
+        // every operation: the heap policy governs operator new.
+        const std::unique_ptr<uint8_t, decltype(&std::free)> stored(
+            static_cast<uint8_t*>(std::malloc(storedSize)), &std::free);
+        if (!stored) {
+            return util::ErrorCode::ResourceUnavailable;
+        }
+        err = nvs_get_blob(_handle, key.data(), stored.get(), &storedSize);
+        if (err != ESP_OK) {
+            return util::ErrorCode::StorageError;
+        }
+        return std::memcmp(stored.get(), data.data(), storedSize) == 0;
+    }
+
     util::Result<void> erase(const std::string& key) override {
         if (!_initialized) {
             return util::ErrorCode::NotInitialized;
@@ -413,23 +450,7 @@ public:
             return util::ErrorCode::NotInitialized;
         }
         
-        std::string filepath = _directory + "/" + key + ".bin";
-        std::ofstream file(filepath, std::ios::binary);
-        if (!file) {
-            KNX_LOGE(TAG, "Failed to open file '%s' for writing", filepath.c_str());
-            return util::ErrorCode::StorageError;
-        }
-        
-        if (!data.empty()) {
-            file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-        }
-        if (!file) {
-            KNX_LOGE(TAG, "Failed to write file '%s'", filepath.c_str());
-            return util::ErrorCode::StorageError;
-        }
-        
-        KNX_LOGD(TAG, "Saved key '%s' (%zu bytes)", key.c_str(), data.size());
-        return util::Result<void>::ok();
+        return writeFile(_directory + "/" + key + ".bin", data);
     }
 
     util::Result<void> saveById(uint16_t keyId, std::span<const uint8_t> data) override {
@@ -438,23 +459,7 @@ public:
         }
 
         const auto key = makeCompactKey(keyId);
-        std::string filepath = _directory + "/" + std::string(key.data()) + ".bin";
-        std::ofstream file(filepath, std::ios::binary);
-        if (!file) {
-            KNX_LOGE(TAG, "Failed to open file '%s' for writing", filepath.c_str());
-            return util::ErrorCode::StorageError;
-        }
-
-        if (!data.empty()) {
-            file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-        }
-        if (!file) {
-            KNX_LOGE(TAG, "Failed to write file '%s'", filepath.c_str());
-            return util::ErrorCode::StorageError;
-        }
-
-        KNX_LOGD(TAG, "Saved id '%s' (%zu bytes)", key.data(), data.size());
-        return util::Result<void>::ok();
+        return writeFile(_directory + "/" + std::string(key.data()) + ".bin", data);
     }
     
     util::Result<void> load(const std::string& key, std::vector<uint8_t>& data) override {
@@ -525,6 +530,18 @@ public:
         return util::Result<bool>(std::filesystem::exists(filepath));
     }
     
+    util::Result<bool> matchesById(uint16_t keyId, std::span<const uint8_t> data) override {
+        std::vector<uint8_t> stored;
+        const auto res = loadById(keyId, stored);
+        if (res.error() == util::ErrorCode::NotFound) {
+            return false;
+        }
+        if (res.isError()) {
+            return res.error();
+        }
+        return std::equal(stored.begin(), stored.end(), data.begin(), data.end());
+    }
+
     util::Result<void> erase(const std::string& key) override {
         if (!_initialized) {
             return util::ErrorCode::NotInitialized;
@@ -586,7 +603,7 @@ public:
         
         std::error_code ec;
         for (const auto& entry : std::filesystem::directory_iterator(_directory, ec)) {
-            if (entry.is_regular_file()) {
+            if (entry.is_regular_file() && entry.path().extension() == ".bin") {
                 std::string filename = entry.path().stem().string();
                 keys.push_back(filename);
             }
@@ -596,6 +613,35 @@ public:
     }
 
 private:
+    /// Written beside the file and renamed over it, so that a process killed
+    /// in between leaves the old record rather than half of the new one.
+    static util::Result<void> writeFile(const std::string& filepath, std::span<const uint8_t> data) {
+        const std::string temporary = filepath + ".tmp";
+        {
+            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+            if (!file) {
+                KNX_LOGE(TAG, "Failed to open file '%s' for writing", temporary.c_str());
+                return util::ErrorCode::StorageError;
+            }
+            if (!data.empty()) {
+                file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+            }
+            file.close();
+            if (!file) {
+                KNX_LOGE(TAG, "Failed to write file '%s'", temporary.c_str());
+                return util::ErrorCode::StorageError;
+            }
+        }
+        std::error_code ec;
+        std::filesystem::rename(temporary, filepath, ec);
+        if (ec) {
+            KNX_LOGE(TAG, "Failed to replace file '%s': %s", filepath.c_str(), ec.message().c_str());
+            return util::ErrorCode::StorageError;
+        }
+        KNX_LOGD(TAG, "Saved '%s' (%zu bytes)", filepath.c_str(), data.size());
+        return util::Result<void>::ok();
+    }
+
     std::string _directory;
     bool _initialized;
 };

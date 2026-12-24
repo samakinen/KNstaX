@@ -42,6 +42,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
   `CONFIG_ESP_MAIN_TASK_STACK_SIZE` (the examples use 12288) when `app_main`
   calls `loop()`.
 - One error type, `util::ErrorCode`, in every `Result`.
+- **A save writes only what changed**: nothing when the state is as stored,
+  and a single changed record in place, so that a parameter written at run
+  time no longer rewrites the whole configuration in flash. The storage format
+  is the same. A storage backend of the product's own has to implement
+  `ObjectPersistence::matchesById()` to get this, and works as before without.
 - Configuration made before `init()` is the factory default.
 - Group objects transmit on their first association only.
 - Property reads are refused below the access level the profile requires.

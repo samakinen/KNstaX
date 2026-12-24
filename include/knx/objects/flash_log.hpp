@@ -52,9 +52,9 @@
  * Sizing. The live data (the latest record of each id) must fit in one bank
  * with room for the largest burst of saves made between two service() calls:
  * a save that needs a compaction while the spare bank is still waiting for
- * its erase fails with StorageFull. The stack's InterfaceObjectManager writes
- * the whole commissioned state into a second set of ids and then erases the
- * first, so a bank needs at least twice that state plus the reserve below.
+ * its erase fails with StorageFull. The stack's InterfaceObjectManager, when
+ * more than one record changed, writes the whole commissioned state into a
+ * second set of ids and then erases the first, so a bank needs at least twice that state plus the reserve below.
  *
  * @thread_safety NOT thread-safe. Call every method from one context (the
  *                stack's main loop), never from an interrupt.
@@ -152,6 +152,11 @@ public:
      *         NotInitialized; StorageError
      */
     util::Result<void> load(uint16_t id, std::vector<uint8_t>& out);
+
+    /// @return whether the latest record of @p id holds exactly @p data, read
+    ///         in small pieces (no allocation); false when there is none;
+    ///         NotInitialized; StorageError
+    util::Result<bool> matches(uint16_t id, std::span<const uint8_t> data);
 
     /// @return whether @p id has a record; NotInitialized before mount()
     util::Result<bool> exists(uint16_t id);

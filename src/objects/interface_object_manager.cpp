@@ -621,11 +621,21 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
     };
 #endif
 
-    // The whole state goes into the inactive bank; the marker switch at the
-    // end makes it current in one write (see kPersistenceBankMarkerKeyId).
+    // The state is walked once to compare it with the active bank. Unchanged,
+    // it is not written at all; one changed record is written in place, which
+    // every backend that can compare does atomically, so a power cut leaves
+    // the previous state or the new one (see ObjectPersistence::matchesById()).
+    //
+    // Anything more goes, whole, into the inactive bank; the marker switch at
+    // the end makes it current in one write (see kPersistenceBankMarkerKeyId).
     // Writing each property over its live copy, as this used to, meant a reset
     // part-way through a save booted with a mixture of two downloads, e.g. a
     // new address table against the old association table.
+    enum class Pass : uint8_t { Compare, InPlace, NewBank };
+    Pass pass = Pass::Compare;
+    size_t changed = 0;       // found by Pass::Compare, which stops counting at two
+    uint16_t changedKey = 0;  // the last of them
+    constexpr size_t kUseNewBank = 2;
     const uint8_t nextBank = static_cast<uint8_t>(_activeBank ^ 1u);
     bool bankComplete = true;
 
@@ -635,7 +645,27 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
     // property read on the stack), so a save needs no buffer as large as the
     // largest record; _recordScratch takes only what has to be built.
     auto saveRecord = [&](uint16_t baseKeyId, bool readable, std::span<const uint8_t> data) {
-        const uint16_t keyId = bankedKeyId(baseKeyId, nextBank);
+        if (pass == Pass::Compare) {
+            // What cannot be read now keeps its stored record: no change.
+            if (!readable || changed >= kUseNewBank) {
+                return;
+            }
+            const uint16_t activeKeyId = bankedKeyId(baseKeyId, _activeBank);
+            const auto differs = data.empty() ? _persistence->existsById(activeKeyId)
+                                              : _persistence->matchesById(activeKeyId, data);
+            if (differs.isError()) {
+                changed = kUseNewBank;  // a backend that cannot compare, or a read that failed
+            } else if (differs.value() == data.empty()) {
+                ++changed;
+                changedKey = baseKeyId;
+            }
+            return;
+        }
+        if (pass == Pass::InPlace && baseKeyId != changedKey) {
+            return;
+        }
+
+        const uint16_t keyId = bankedKeyId(baseKeyId, pass == Pass::InPlace ? _activeBank : nextBank);
         if (!readable) {
             // Nothing readable now (an object this device does not have, say).
             // The old bank is about to be dropped, so carry its copy across
@@ -681,7 +711,7 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
                    std::span<const uint8_t>(value.data(), value.size()));
     };
 
-    forEachPersistedProperty([&](InterfaceObjectType objectType, application::PropertyID propertyId) {
+    const auto saveProperty = [&](InterfaceObjectType objectType, application::PropertyID propertyId) {
         {
 
 #if KNX_SECURE_ENABLED
@@ -734,19 +764,41 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
 
             savePropViaManager(objectType, propertyId);
         }
-    });
+    };
 
-    const auto recordKeys = bankedRecordKeys();
-    for (size_t i = 0; i < recordKeys.size(); ++i) {
-        // Without an owner yet the stored record is carried over.
-        std::vector<uint8_t> data;
-        const bool readable = static_cast<bool>(_bankedRecordSources[i]);
-        if (readable) {
-            _bankedRecordSources[i](data);
+    const auto walk = [&](Pass which) {
+        pass = which;
+        forEachPersistedProperty(saveProperty);
+        const auto recordKeys = bankedRecordKeys();
+        for (size_t i = 0; i < recordKeys.size(); ++i) {
+            // Without an owner yet the stored record is carried over.
+            std::vector<uint8_t> data;
+            const bool readable = static_cast<bool>(_bankedRecordSources[i]);
+            if (readable) {
+                _bankedRecordSources[i](data);
+            }
+            saveRecord(recordKeys[i], readable, data);
         }
-        saveRecord(recordKeys[i], readable, data);
+    };
+
+    // Records under the old PIDs move to their new ones with a whole save.
+    if (!_legacyPersistenceKeys) {
+        walk(Pass::Compare);
+        if (changed == 0u) {
+            KNX_LOGD(TAG, "Persistent state unchanged");
+            return saved;
+        }
+        if (changed < kUseNewBank) {
+            walk(Pass::InPlace);
+            if (!bankComplete) {
+                return util::ErrorCode::StorageError;
+            }
+            KNX_LOGI(TAG, "Saved keyId=0x%04x in place", static_cast<unsigned>(changedKey));
+            return saved;
+        }
     }
 
+    walk(Pass::NewBank);
     if (!bankComplete) {
         // The marker still names the old bank, so the device keeps booting
         // with the previous complete state; the partial bank is cleared at the

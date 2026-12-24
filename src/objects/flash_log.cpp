@@ -425,6 +425,31 @@ util::Result<void> FlashLog::load(uint16_t id, std::vector<uint8_t>& out)
     return util::Result<void>::ok();
 }
 
+util::Result<bool> FlashLog::matches(uint16_t id, std::span<const uint8_t> data)
+{
+    if (!_mounted) {
+        return util::ErrorCode::NotInitialized;
+    }
+    const auto r = latest(id);
+    if (!r || r->tombstone || r->length != data.size()) {
+        return false;
+    }
+    uint32_t addr = bankAddress(_active) + r->offset + RECORD_HEADER;
+    std::array<uint8_t, STAGE_BYTES> chunk{};
+    while (!data.empty()) {
+        const size_t n = std::min(chunk.size(), data.size());
+        if (!read(addr, chunk.data(), n)) {
+            return util::ErrorCode::StorageError;
+        }
+        if (std::memcmp(chunk.data(), data.data(), n) != 0) {
+            return false;
+        }
+        addr += static_cast<uint32_t>(n);
+        data = data.subspan(n);
+    }
+    return true;
+}
+
 util::Result<bool> FlashLog::exists(uint16_t id)
 {
     if (!_mounted) {

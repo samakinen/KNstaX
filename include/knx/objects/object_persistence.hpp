@@ -97,6 +97,25 @@ public:
      * @return true if key exists in storage
      */
     virtual util::Result<bool> existsById(uint16_t keyId) = 0;
+
+    /**
+     * @brief Whether the stored data of @p keyId is exactly @p data
+     *
+     * Lets a save skip what has not changed and write a single changed record
+     * in place, so a backend that implements it must also make saveById() and
+     * eraseById() atomic: a power cut leaves the old record or the new one.
+     * It runs with every save, after the heap is locked where the heap policy
+     * locks it, so it must not allocate through `operator new`.
+     *
+     * @return whether they are equal (false also when the key is not stored),
+     *         or an error. The default, OperationNotSupported, makes every
+     *         save write the whole state.
+     */
+    virtual util::Result<bool> matchesById(uint16_t keyId, std::span<const uint8_t> data) {
+        (void)keyId;
+        (void)data;
+        return util::ErrorCode::OperationNotSupported;
+    }
     
     /**
      * @brief Delete stored data

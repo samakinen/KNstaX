@@ -31,6 +31,11 @@ util::Result<void> FlashLogPersistence::loadById(uint16_t keyId, std::vector<uin
 
 util::Result<bool> FlashLogPersistence::existsById(uint16_t keyId) { return _log.exists(keyId); }
 
+util::Result<bool> FlashLogPersistence::matchesById(uint16_t keyId, std::span<const uint8_t> data)
+{
+    return _log.matches(keyId, data);
+}
+
 util::Result<void> FlashLogPersistence::eraseById(uint16_t keyId) { return _log.erase(keyId); }
 
 util::Result<void> FlashLogPersistence::eraseAll() { return _log.eraseAll(); }

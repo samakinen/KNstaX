@@ -46,6 +46,7 @@ public:
     util::Result<void> saveById(uint16_t keyId, std::span<const uint8_t> data) override;
     util::Result<void> loadById(uint16_t keyId, std::vector<uint8_t>& data) override;
     util::Result<bool> existsById(uint16_t keyId) override;
+    util::Result<bool> matchesById(uint16_t keyId, std::span<const uint8_t> data) override;
     util::Result<void> eraseById(uint16_t keyId) override;
     util::Result<void> eraseAll() override;
 

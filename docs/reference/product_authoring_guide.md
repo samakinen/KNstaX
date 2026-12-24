@@ -566,7 +566,9 @@ What to know:
   running from flash for milliseconds; put interrupt code that must keep
   running in RAM.
 - **Power cuts.** A record cut short is ignored, so each id keeps either its
-  old or its new value. The stack's own bank switch on top makes a whole ETS
+  old or its new value. The stack writes nothing when a save finds the state
+  unchanged, and a single changed record in place; for more than one, its own
+  bank switch on top makes a whole ETS
   download atomic: the next boot has the previous download or the new one,
   never a mixture.
 - **Size the banks** for the live state twice over plus a reserve: a full save

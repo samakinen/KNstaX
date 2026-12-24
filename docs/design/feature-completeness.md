@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **In progress**, 4 December 2026: phase A, most of phases B and C, and the size work of §8 done (§7); KNXnet/IP Device Management v1 (plain and secured) and PHYS_IACK done too; its version 2, the cEMI Server object and some structural optimisations open. Bench checks of §5 not run (no bus) |
+| Status | **In progress**, 24 December 2026: phase A, most of phases B and C, and the size work of §8 done (§7); KNXnet/IP Device Management v1 (plain and secured) and PHYS_IACK done too; its version 2, the cEMI Server object and some structural optimisations open. Saves write only what changed (O8). Bench checks of §5 not run (no bus) |
 | Goal | KNstaX feature complete for the profiles it presents (System B 07B0 on TP1, KNX IP Device Class C, the TP1 coupler), as close to the specification as the hardware at hand allows, and leaner on the hot paths |
 | Builds on | [knx_conformance_status.md](../reference/knx_conformance_status.md) "Known gaps", [tp1_bitbang_isr.md](../reference/tp1_bitbang_isr.md) §9, [cortex-m-tpuart2-support.md](cortex-m-tpuart2-support.md) §3.8, [memory-reductions.md](memory-reductions.md) |
 
@@ -235,7 +235,9 @@ Settled from The KNX Standard v3.0.0:
   point-to-point report that the receiver "shall not respond" to, and names no
   sender, trigger, destination or property; the Data Security profile's test
   column reads "To be completed". Nothing to send; a received one is not
-  answered.
+  answered. Confirmed 24 December 2026: the Data Security conformance tests
+  (v1.11, §4.4) require exactly that, receiving without a reaction, and
+  03/04/01 §4.3.1 makes the service optional. Their frames are a host test.
 - **G19.** PID_L2_COUPLER_TYPE and PID_HOP_COUNT are set by the tool
   (DMP_InterfaceObject_Write_R); PID_HOP_COUNT is the hop count used towards
   media without one. Kept and persisted.
@@ -272,11 +274,15 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 | O10 | `Generic interface objects: storage set aside at construction` | No allocation on reference-object reads and writes; the H8i8o images 972 B smaller |
 | O7, O12 | — | Not done, on purpose. O7: FlashLog serves only bare-metal boards, whose flash is memory-mapped; no slow boot or save has been seen, and an index costs the H8i8o flash and RAM. O12: the property services are inlined into the management server, so the saving cannot be measured in advance, and the refactor would rewrite the ETS download path without a bus to retest it on. Both wait for a measurement that asks for them |
 | O5 | — | Measured and dropped: a length and 32-bit hash in place of the TPDU copy cost 40 B of flash on the H8i8o standard image, where flash is the scarce resource, to save heap nobody is short of |
+| O8 | `Save only what changed` (24 December 2026) | Smaller than planned here, and without a commit record or a schema bump. A save compares the state with the active bank: unchanged, it writes nothing; one changed record is written in place, which is atomic in every backend; two or more go into the other bank as before. So a `setParameter`, or a second save at the end of a download, no longer rewrites everything. A download that changes several records still does. +394 B of flash on `tp1-small` (Cortex-M3) |
 
 Not done: W10's LTE services, W11
 (kept: profile-foreign services still reach the product, which the standard
 allows), W12's cEMI Transport Layer (Device Management v2), W14 (cEMI Server
-object, see above), the secure tunnelling server, O3, O4, O7, O8, O12.
+object, see above), the secure tunnelling server, O3, O4, O7, O12. O3 and O4
+save RAM and copies that no product is short of, at the price of reworking the
+frame path of every medium; they wait, like O7 and O12, for a measurement that
+asks for them.
 
 ## 8. The H8i8o flash budget
 

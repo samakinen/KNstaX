@@ -145,7 +145,8 @@ public:
     // --- Persistence ----------------------------------------------------------
     //
     // saveToPersistence() rewrites every persisted property (~23 blobs,
-    // including a 256-byte parameter block) in one go. An ETS download issues
+    // including a 256-byte parameter block) in one go as soon as two of them
+    // changed. An ETS download issues
     // hundreds of table writes, so saving per write meant hundreds of full NVS
     // rewrites: flash wear, and long CPU-blocking flash operations interleaved
     // with bus traffic. Instead writes mark the state dirty and the flush is

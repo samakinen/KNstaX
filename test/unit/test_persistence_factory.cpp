@@ -131,6 +131,19 @@ void test_interface_object_manager_initialises_the_factory_backend(void) {
     TEST_ASSERT_EQUAL_INT(1, g_initCalls);
 }
 
+/// A backend that does not implement matchesById() gets the whole state in the
+/// other bank with every save, as before that function existed.
+void test_a_backend_that_cannot_compare_gets_whole_saves(void) {
+    setPersistenceFactory(&makeCounting);
+    InterfaceObjectManager manager;
+    TEST_ASSERT_TRUE(manager.init(true, "factory_test", 1).isOk());
+    const auto first = manager.saveToPersistence();
+    TEST_ASSERT_TRUE(first.value() > 0u);
+    const uint8_t bank = manager.activePersistenceBank();
+    TEST_ASSERT_TRUE(manager.saveToPersistence().value() == first.value());
+    TEST_ASSERT_TRUE(manager.activePersistenceBank() != bank);
+}
+
 void test_missing_backend_fails_init_instead_of_crashing(void) {
     setPersistenceFactory(&makeNothing);
     InterfaceObjectManager manager;
@@ -151,6 +164,7 @@ int main(void) {
     RUN_TEST(test_registered_factory_supplies_the_backend);
     RUN_TEST(test_clearing_the_factory_restores_the_platform_default);
     RUN_TEST(test_interface_object_manager_initialises_the_factory_backend);
+    RUN_TEST(test_a_backend_that_cannot_compare_gets_whole_saves);
     RUN_TEST(test_missing_backend_fails_init_instead_of_crashing);
     RUN_TEST(test_persistence_disabled_never_asks_for_a_backend);
     return UNITY_END();
