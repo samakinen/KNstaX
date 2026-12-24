@@ -310,10 +310,13 @@ void test_extended_services_reach_the_object_by_instance(void)
     const auto none = device.request({0x01, 0xCC, hi(kMeterType), lo(kMeterType), 0x00, 0x30, 202, 1, 0, 1});
     TEST_ASSERT_TRUE(none.size() >= 11 && none[7] == 0 && (none[10] & 0x80) != 0);
     // A_PropertyExtDescription_Read names the product's datapoint type, 13.010.
-    const auto description = device.request({0x01, 0xD2, hi(kMeterType), lo(kMeterType), 0x00, 0x20, 202, 0, 0});
-    TEST_ASSERT_EQUAL_HEX8(0xD3, description.at(1));
-    TEST_ASSERT_EQUAL(13, (description.at(9) << 8) | description.at(10));
-    TEST_ASSERT_EQUAL(10, (description.at(11) << 8) | description.at(12));
+    // The answer is longer than the 15-octet APDU of the smallest devices.
+    if (config::MAX_APDU_LENGTH > 15) {
+        const auto description = device.request({0x01, 0xD2, hi(kMeterType), lo(kMeterType), 0x00, 0x20, 202, 0, 0});
+        TEST_ASSERT_EQUAL_HEX8(0xD3, description.at(1));
+        TEST_ASSERT_EQUAL(13, (description.at(9) << 8) | description.at(10));
+        TEST_ASSERT_EQUAL(10, (description.at(11) << 8) | description.at(12));
+    }
 }
 
 void test_the_description_and_io_list_include_the_object(void)

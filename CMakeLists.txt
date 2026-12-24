@@ -874,8 +874,8 @@ else()
         endif()
 
         # Interop helpers: KNstaX tunnelling and routing peers (used by the
-        # Python interop harness)
-        if(KNX_FEATURE_TUNNELING)
+        # Python interop harness). Both can send DPT 9 values.
+        if(KNX_FEATURE_TUNNELING AND CONFIG_KNX_DPT_FLOAT)
             add_executable(knstax_tunnel_peer
                 interop/knstax_peer/knstax_tunnel_peer.cpp
             )
@@ -883,13 +883,15 @@ else()
                 knx_core
             )
         endif()
-        if(KNX_FEATURE_NETIP)
+        if(KNX_FEATURE_NETIP AND CONFIG_KNX_DPT_FLOAT)
             add_executable(knstax_routing_peer
                 interop/knstax_peer/knstax_routing_peer.cpp
             )
             target_link_libraries(knstax_routing_peer PRIVATE
                 knx_core
             )
+        endif()
+        if(KNX_FEATURE_NETIP)
             # KNXnet/IP interface (tunnelling server + TP1 bridge) on a scripted line
             add_executable(knstax_interface_peer
                 interop/knstax_peer/knstax_interface_peer.cpp
