@@ -1,0 +1,2 @@
+# Fuzz inputs are octets, not text: no line ending conversion, no diffs.
+fuzz/corpus/** binary

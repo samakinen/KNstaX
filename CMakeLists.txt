@@ -447,6 +447,8 @@ else()
         set(KNX_HAS_ZLIB 0)
     endif()
 
+    include(${CMAKE_CURRENT_LIST_DIR}/cmake/knx_fuzzing.cmake)
+
     # ========================================================================
     # Create Library
     # ========================================================================
@@ -1080,6 +1082,31 @@ else()
             endif()
         endforeach()
     endif()  # BUILD_TESTS: end of the test-only section
+
+    # Fuzz targets, or the replay of their corpora as tests (fuzz/README.md).
+    if(KNX_BUILD_FUZZERS OR BUILD_TESTS)
+        knx_add_fuzz_target(fuzz_tp1_frame fuzz/fuzz_tp1_frame.cpp)
+        knx_add_fuzz_target(fuzz_dpt fuzz/fuzz_dpt.cpp)
+        knx_add_fuzz_target(fuzz_flash_log fuzz/fuzz_flash_log.cpp)
+        if(KNX_FEATURE_TP1)
+            knx_add_fuzz_target(fuzz_tpuart fuzz/fuzz_tpuart.cpp)
+        endif()
+        if(KNX_FEATURE_ETS_TOOLING)
+            knx_add_fuzz_target(fuzz_ets_import fuzz/fuzz_ets_import.cpp)
+        endif()
+        if(KNX_FEATURE_NETIP)
+            knx_add_fuzz_target(fuzz_cemi fuzz/fuzz_cemi.cpp)
+            knx_add_fuzz_target(fuzz_netip_codec fuzz/fuzz_netip_codec.cpp)
+            knx_add_fuzz_target(fuzz_netip_server fuzz/fuzz_netip_server.cpp)
+            if(KNX_FEATURE_TUNNELING)
+                knx_add_fuzz_target(fuzz_tunneling_server fuzz/fuzz_tunneling_server.cpp)
+            endif()
+        endif()
+        # The interop device's product: see knstax_device_peer above.
+        if(KNX_ENABLE_TEST_HOOKS AND CONFIG_KNX_DPT_FLOAT AND CONFIG_KNX_MAX_APDU_LENGTH GREATER_EQUAL 55)
+            knx_add_fuzz_target(fuzz_device fuzz/fuzz_device.cpp)
+        endif()
+    endif()
 
     if(KNX_BUILD_EXAMPLES)
 
