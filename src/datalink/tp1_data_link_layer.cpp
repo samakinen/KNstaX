@@ -78,7 +78,9 @@ util::Result<void> Tp1DataLinkLayer::init(const IndividualAddress& ownAddress) {
     }
 
     _rxTaskStopRequested.store(false);
-    _rxTask = nullptr;
+    setRxTask(nullptr);
+    _handover = {};
+    _handoverReady.store(false);
 
     if (_config.enableRxTask) {
         platform::TaskConfig rxTaskConfig{};
@@ -87,9 +89,9 @@ util::Result<void> Tp1DataLinkLayer::init(const IndividualAddress& ownAddress) {
         rxTaskConfig.stackSize = _config.rxTaskStackSize;
         rxTaskConfig.priority = _config.rxTaskPriority;
         rxTaskConfig.parameter = this;
-        _rxTask = _platform.createTask(rxTaskConfig);
+        setRxTask(_platform.createTask(rxTaskConfig));
 
-        if (!_rxTask) {
+        if (!rxTask()) {
             KNX_LOGE(TAG, "Failed to create RX task");
             _physicalPort.close(_physicalPort.context);
             return util::ErrorCode::ResourceUnavailable;
@@ -127,17 +129,23 @@ void Tp1DataLinkLayer::close() {
             _physicalPort.setQueueNotifyCallback(_physicalPort.context,
                 physical::Tp1MediumBackend::QueueNotifyCallback(), nullptr);
         }
-        _physicalPort.setReceiveCallback(_physicalPort.context, physical::ReceiveCallback(), nullptr);
 
         _rxTaskStopRequested.store(true);
-        if (_rxTask) {
+        if (const platform::TaskHandle task = rxTask()) {
             // Wake the RX worker out of its notify wait so it observes the stop
             // request immediately — on host platforms deleteTask() joins the
             // thread, which otherwise blocks for the full poll timeout.
-            (void)_platform.taskNotifyGive(_rxTask);
-            _platform.deleteTask(_rxTask);
-            _rxTask = nullptr;
+            (void)_platform.taskNotifyGive(task);
+            _platform.deleteTask(task);
+            setRxTask(nullptr);
+            // A frame not yet taken goes with the medium that holds it.
+            _handoverReady.store(false);
+            _handover = {};
         }
+
+        // Only now: the RX task calls it while it takes frames in, so clearing
+        // it with the task still running would pull it from under a call.
+        _physicalPort.setReceiveCallback(_physicalPort.context, physical::ReceiveCallback(), nullptr);
 
         // Ensure no further upper-layer callbacks will be invoked while tearing down.
         _rxCallback.store(nullptr, std::memory_order_release);
@@ -490,82 +498,88 @@ util::Result<Tp1DataLinkLayer::RxProgressState> Tp1DataLinkLayer::pollReceive() 
             }
         }
 
-        LDataFrame* const frame = &_rxFrame;
-        frame->tpdu.clear();
-
-        auto decodeResult = FrameCodec::decodeFrame(buffer, *frame);
-        if (decodeResult.isOk()) {
-            // L2 duplication prevention: suppress the repetition of the
-            // directly preceding correctly received frame (03_02_02 §2.3).
-            // Without this, a repeated broadcast (e.g. an unacked
-            // IndividualAddress_Read) is answered once per repetition — ETS
-            // then reports "more than one device in programming mode".
-            //
-            // BUT this only applies to broadcast/group traffic. A frame repeated
-            // to our OWN individual address is the connection-oriented peer
-            // telling us our previous response was lost: the transport layer
-            // MUST see it to retransmit the pending response (it owns duplicate
-            // detection by sequence number and never re-indicates the payload
-            // to the application). Dropping it here strands the connection until
-            // ETS times out — "Device does not respond" mid-download. The L2
-            // short-ack for the repetition was already sent at ISR level, so the
-            // peer's L2 is satisfied either way.
-            const bool toOwnIndividual =
-                frame->destinationType == AddressType::Individual
-                && !isIndividualBroadcastAddress(IndividualAddress(frame->destination.raw))
-                && IndividualAddress(frame->destination.raw) == _ownAddress;
-            if (!toOwnIndividual && isRepetitionOfLastRxFrame(*frame)) {
-                KNX_LOGD(TAG, "RX repetition of previous frame suppressed (src=0x%04X dst=0x%04X)",
-                         frame->source.raw, frame->destination.raw);
-                _stats.duplicatesDropped.fetch_add(1, std::memory_order_relaxed);
-                ++_rxOperation.readIndex;
-                continue;
-            }
-            rememberRxFrame(*frame);
-
-            const bool addressed = isAddressMatch(frame->destination, frame->destinationType);
-            KNX_LOGD(TAG,
-                     "RX %s 0x%04X→0x%04X %s tpdu=%s%s",
-                     frame->standardFrame ? "std" : "ext",
-                     frame->source.raw,
-                     frame->destination.raw,
-                     frame->destinationType == AddressType::Group ? "Group" : "Individual",
-                     util::formatHexBytes(frame->tpdu).c_str(),
-                     addressed ? "" : " (filtered)");
-
-            if (addressed) {
-                const auto* cb = _rxCallback.load(std::memory_order_acquire);
-                if (cb) {
-                    _rxFrameLent = true;
-                    (*cb)(*frame);
-                    _rxFrameLent = false;
-                }
-
-                _stats.rxFrames.fetch_add(1, std::memory_order_relaxed);
-                ++_rxOperation.deliveredCount;
-            } else {
-                _stats.filterDropped.fetch_add(1, std::memory_order_relaxed);
-            }
-        } else {
-            if (decodeResult.error() == util::ErrorCode::InvalidFrameSize) {
-                // A short buffer here is a physical-layer artifact (a lone
-                // ACK byte, a collision fragment) rather than a malformed
-                // telegram — frames that short never reached the wire as
-                // L_Data. Silent by design to avoid one WARN per bus ACK.
-            } else {
-                KNX_LOGW(TAG, "RX raw len=%zu bytes=%s decode failed: %s",
-                         buffer.size(),
-                         util::formatHexBytes(buffer).c_str(),
-                         util::errorCodeToString(decodeResult.error()));
-            }
-            _stats.decodeFailed.fetch_add(1, std::memory_order_relaxed);
+        if (deliverReceived(buffer)) {
+            ++_rxOperation.deliveredCount;
         }
-
         ++_rxOperation.readIndex;
     }
 
     finishRxOperation();
     return RxProgressState::Complete;
+}
+
+bool Tp1DataLinkLayer::deliverReceived(std::span<const uint8_t> buffer) {
+    LDataFrame* const frame = &_rxFrame;
+    frame->tpdu.clear();
+
+    auto decodeResult = FrameCodec::decodeFrame(buffer, *frame);
+    if (decodeResult.isOk()) {
+        // L2 duplication prevention: suppress the repetition of the
+        // directly preceding correctly received frame (03_02_02 §2.3).
+        // Without this, a repeated broadcast (e.g. an unacked
+        // IndividualAddress_Read) is answered once per repetition — ETS
+        // then reports "more than one device in programming mode".
+        //
+        // BUT this only applies to broadcast/group traffic. A frame repeated
+        // to our OWN individual address is the connection-oriented peer
+        // telling us our previous response was lost: the transport layer
+        // MUST see it to retransmit the pending response (it owns duplicate
+        // detection by sequence number and never re-indicates the payload
+        // to the application). Dropping it here strands the connection until
+        // ETS times out — "Device does not respond" mid-download. The L2
+        // short-ack for the repetition was already sent at ISR level, so the
+        // peer's L2 is satisfied either way.
+        const bool toOwnIndividual =
+            frame->destinationType == AddressType::Individual
+            && !isIndividualBroadcastAddress(IndividualAddress(frame->destination.raw))
+            && IndividualAddress(frame->destination.raw) == _ownAddress;
+        if (!toOwnIndividual && isRepetitionOfLastRxFrame(*frame)) {
+            KNX_LOGD(TAG, "RX repetition of previous frame suppressed (src=0x%04X dst=0x%04X)",
+                     frame->source.raw, frame->destination.raw);
+            _stats.duplicatesDropped.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+        rememberRxFrame(*frame);
+
+        const bool addressed = isAddressMatch(frame->destination, frame->destinationType);
+        KNX_LOGD(TAG,
+                 "RX %s 0x%04X→0x%04X %s tpdu=%s%s",
+                 frame->standardFrame ? "std" : "ext",
+                 frame->source.raw,
+                 frame->destination.raw,
+                 frame->destinationType == AddressType::Group ? "Group" : "Individual",
+                 util::formatHexBytes(frame->tpdu).c_str(),
+                 addressed ? "" : " (filtered)");
+
+        if (addressed) {
+            const auto* cb = _rxCallback.load(std::memory_order_acquire);
+            if (cb) {
+                _rxFrameLent = true;
+                (*cb)(*frame);
+                _rxFrameLent = false;
+            }
+
+            _stats.rxFrames.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        } else {
+            _stats.filterDropped.fetch_add(1, std::memory_order_relaxed);
+        }
+    } else {
+        if (decodeResult.error() == util::ErrorCode::InvalidFrameSize) {
+            // A short buffer here is a physical-layer artifact (a lone
+            // ACK byte, a collision fragment) rather than a malformed
+            // telegram — frames that short never reached the wire as
+            // L_Data. Silent by design to avoid one WARN per bus ACK.
+        } else {
+            KNX_LOGW(TAG, "RX raw len=%zu bytes=%s decode failed: %s",
+                     buffer.size(),
+                     util::formatHexBytes(buffer).c_str(),
+                     util::errorCodeToString(decodeResult.error()));
+        }
+        _stats.decodeFailed.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    return false;
 }
 
 void Tp1DataLinkLayer::setReceiveCallback(LDataCallback callback) {
@@ -580,8 +594,8 @@ void Tp1DataLinkLayer::setReceiveCallback(LDataCallback callback) {
 }
 
 size_t Tp1DataLinkLayer::processRxAvailable(uint32_t firstReadTimeoutMs) {
-    if (_rxTask) {
-        return 0u;
+    if (rxTask()) {
+        return (kOwnerDeliveryBuilt && _config.deliverOnOwner) ? takeHandedOverFrames() : 0u;
     }
 
     return processRxAvailableInternal(firstReadTimeoutMs);
@@ -784,11 +798,18 @@ void Tp1DataLinkLayer::physicalRxCallback(void* context) {
         return;
     }
 
+    // Closing: the task is going away, and nobody else may take its frames.
+    if (self->_rxTaskStopRequested.load()) {
+        return;
+    }
+
     // Disabled per-callback logging for performance
 
-    if (self->_rxTask) {
-        auto notifyResult = self->_platform.taskNotifyGive(self->_rxTask);
-        if (notifyResult.isError()) {
+    if (const platform::TaskHandle task = self->rxTask()) {
+        auto notifyResult = self->_platform.taskNotifyGive(task);
+        // On the owner's side nothing is lost: the task looks again when its
+        // wait times out, and only it may read the medium.
+        if (notifyResult.isError() && !self->_config.deliverOnOwner) {
             KNX_LOGW(TAG, "Failed to notify RX task, processing receive queue directly (error=%d)",
                      static_cast<int>(notifyResult.error()));
             if (!self->_rxProcessing.load()) {
@@ -826,18 +847,22 @@ void Tp1DataLinkLayer::physicalRxCallback(void* context) {
 // Non-ESP platforms have no cache to disable, so they keep the portable path.
 void KNX_DL_ISR_ATTR Tp1DataLinkLayer::physicalQueueNotifyCallback(void* context) {
     Tp1DataLinkLayer* self = static_cast<Tp1DataLinkLayer*>(context);
-    if (!self || !self->_rxTask) {
+    if (!self) {
+        return;
+    }
+    const platform::TaskHandle task = self->rxTask();
+    if (!task) {
         return;
     }
 
 #if defined(ESP_PLATFORM)
     BaseType_t higherPriorityTaskWoken = pdFALSE;
-    vTaskNotifyGiveFromISR(static_cast<TaskHandle_t>(self->_rxTask), &higherPriorityTaskWoken);
+    vTaskNotifyGiveFromISR(static_cast<TaskHandle_t>(task), &higherPriorityTaskWoken);
     if (higherPriorityTaskWoken == pdTRUE) {
         portYIELD_FROM_ISR(higherPriorityTaskWoken);
     }
 #else
-    (void)self->_platform.taskNotifyGiveFromISR(self->_rxTask);
+    (void)self->_platform.taskNotifyGiveFromISR(task);
 #endif
 }
 
@@ -855,7 +880,11 @@ void Tp1DataLinkLayer::rxTaskFunc(void* param) {
     // this task has to notice is close().
     if (self->_physicalPort.receiveWaitsForMedium) {
         while (!self->_rxTaskStopRequested.load()) {
-            (void)self->processRxAvailableInternal(kRxTaskMediumWaitMs);
+            if (kOwnerDeliveryBuilt && self->_config.deliverOnOwner) {
+                self->receiveForOwner(kRxTaskMediumWaitMs);
+            } else {
+                (void)self->processRxAvailableInternal(kRxTaskMediumWaitMs);
+            }
         }
         return;
     }
@@ -874,8 +903,68 @@ void Tp1DataLinkLayer::rxTaskFunc(void* param) {
         if (self->_rxTaskStopRequested.load()) {
             break;
         }
-        (void)self->processRxAvailableInternal(0);
+        if (kOwnerDeliveryBuilt && self->_config.deliverOnOwner) {
+            self->receiveForOwner(0u);
+        } else {
+            (void)self->processRxAvailableInternal(0);
+        }
     }
+}
+
+// RX task, deliverOnOwner: take every frame the medium has and hand each to
+// the owner. Returns when the medium has nothing left. Touches nothing but the
+// physical layer and the handover slot; everything else is the owner's.
+void Tp1DataLinkLayer::receiveForOwner(uint32_t waitMs) {
+    while (!_rxTaskStopRequested.load()) {
+        if (_physicalPort.beginReceive(_physicalPort.context, waitMs).isError()) {
+            if (waitMs != 0u) {
+                _platform.taskDelay(kRxTaskIdleDelayMs);  // the caller loops at once
+            }
+            return;
+        }
+        waitMs = 0u;
+        const auto progress = _physicalPort.pollReceive(_physicalPort.context);
+        if (progress.isError() || progress.value() != ProgressState::Success) {
+            return;
+        }
+        const auto view = _physicalPort.receivedFrameView(_physicalPort.context);
+        if (view.isError()) {
+            return;
+        }
+
+        _handover = view.value();
+        _handoverReady.store(true, std::memory_order_release);
+        if (_receiveReadyListener != nullptr) {
+            _receiveReadyListener(_receiveReadyContext);
+        }
+
+        // Until the owner is done with the frame the medium's own queue takes
+        // what arrives (and answers BUSY when it fills up), so it is kept
+        // moving here: the owner may be busy for a whole flash save.
+        const uint32_t pumpMs = _physicalPort.hasQueueNotify ? kRxTaskMediumWaitMs : kRxTaskNoNotifyPollMs;
+        while (_handoverReady.load(std::memory_order_acquire) && !_rxTaskStopRequested.load()) {
+            (void)_platform.taskNotifyTake(platform::TaskNotifyClearMode::Clear, pumpMs);
+            if (_physicalPort.pumpMedium != nullptr) {
+                _physicalPort.pumpMedium(_physicalPort.context);
+            }
+        }
+    }
+}
+
+// Owner, deliverOnOwner: the frame handed over, if any. The RX task fetches
+// the next one once it runs, and wakes the owner for it.
+size_t Tp1DataLinkLayer::takeHandedOverFrames() {
+    // Called from inside the receive callback: the frame is still lent.
+    if (_rxFrameLent || !_handoverReady.load(std::memory_order_acquire)) {
+        return 0u;
+    }
+    const bool delivered = deliverReceived(_handover);
+    // The callback may have closed the layer, which emptied the slot.
+    if (const platform::TaskHandle task = rxTask()) {
+        _handoverReady.store(false, std::memory_order_release);
+        (void)_platform.taskNotifyGive(task);
+    }
+    return delivered ? 1u : 0u;
 }
 
 size_t Tp1DataLinkLayer::processRxAvailableInternal(uint32_t firstReadTimeoutMs) {

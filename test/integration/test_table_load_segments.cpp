@@ -123,11 +123,12 @@ void inject(std::span<const uint8_t> tpdu)
 std::vector<SentFrame> pump(int budgetMs = 120)
 {
     std::vector<SentFrame> sent;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
+    // The device only works inside loop(): leave a loaded host time to answer.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(budgetMs, 100));
     while (std::chrono::steady_clock::now() < deadline) {
         gLoop();
         std::vector<uint8_t> wire;
-        while (gPhysical->getSentFrame(wire)) {
+        while (gPhysical->getSentFrame(wire, 0)) {
             datalink::LDataFrame decoded;
             if (datalink::FrameCodec::decodeFrame(wire, decoded).isError() || decoded.tpdu.empty()) {
                 continue;

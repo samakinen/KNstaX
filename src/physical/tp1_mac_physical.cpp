@@ -447,22 +447,27 @@ void Tp1MacPhysical::onTp1Event(const Tp1RxEvent& event, void* context) {
 }
 
 void Tp1MacPhysical::latchTxOutcome(const Tp1RxEvent& event) {
+    // Load and store, not an increment: one frame is in flight at a time, so
+    // there is one outcome to count, and Cortex-M0+ has no atomic increment.
+    const auto bumpOutcome = [this]() {
+        _txOutcomeSequence.store(_txOutcomeSequence.load(std::memory_order_relaxed) + 1u, std::memory_order_release);
+    };
     switch (event.type) {
         case Tp1RxEventType::TxAckResponse:
             _lastTxAckResponse = event.ackClass;
             _lastTxAckDeadlineMiss = false;
-            ++_txOutcomeSequence;
+            bumpOutcome();
             break;
         case Tp1RxEventType::TxAckDeadlineMiss:
             _lastTxAckResponse = Tp1AckClass::None;
             _lastTxAckDeadlineMiss = true;
-            ++_txOutcomeSequence;
+            bumpOutcome();
             break;
         case Tp1RxEventType::TxComplete:
             // Sent, with no acknowledge window to wait for: as good as an ACK.
             _lastTxAckResponse = Tp1AckClass::Ack;
             _lastTxAckDeadlineMiss = false;
-            ++_txOutcomeSequence;
+            bumpOutcome();
             break;
         default:
             break;

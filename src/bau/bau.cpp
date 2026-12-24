@@ -67,6 +67,7 @@ BusAccessUnit::BusAccessUnit(platform::Platform& platform,
     // The data link layers filter on the address table's own storage.
     if (_stackPort) {
         _stackPort->attachAddressTable(_addressTable);
+        _stackPort->setReceiveReadyListener(&BusAccessUnit::onReceiveReady, this);
 #if KNX_SECURE_ENABLED
         // A debounced loss of bus power saves the Data Secure replay state,
         // whatever the product does: one it forgets would lose the partners'
@@ -77,6 +78,11 @@ BusAccessUnit::BusAccessUnit(platform::Platform& platform,
         _stackPort->setBusPowerLostListener(&BusAccessUnit::onBusPowerLost, this);
 #endif
     }
+}
+
+// On a receive task: nothing but waking the owner.
+void BusAccessUnit::onReceiveReady(void* context) {
+    static_cast<BusAccessUnit*>(context)->_groups->wakeOwner();
 }
 
 #if KNX_SECURE_ENABLED

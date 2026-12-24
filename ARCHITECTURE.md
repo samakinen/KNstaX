@@ -122,7 +122,7 @@ The decision to acknowledge a telegram is made by the physical layer's own match
 - **A copy.** The bit-bang ISR decides from its own copy of the group addresses. The data link layer builds it from the view into a transient array and hands it over through `setAckGroupAddresses`; the core replaces its copy under the ISR lock. No interrupt reads the table's storage.
 - **The storage itself.** The TP-UART backend keeps no copy (`setAckGroupAddressView` returns true). Its receive interrupt scans the table's storage between two loads of a generation that `AddressTableDomain` bumps around every change (`util::SharedGroupAddressState`; the data link layer does the same for a list it owns). A read during a change, or one the generation shows was overlapped by one, is discarded: that frame is not acknowledged and its sender repeats it. This does not depend on the view being republished, so a change that is published late, or not at all, cannot make the interrupt act on half-written entries.
 
-On the cooperative platform the receive filter, the stack's loop and the publication run in one context, so the swap of pointer and count is a plain store at a point where no frame is being filtered. On a platform with a separate receive task the guarantee is relaxed: a telegram that arrives while a download changes the table is filtered by the old list, the new one or a mixture.
+On the cooperative platform the receive filter, the stack's loop and the publication run in one context, so the swap of pointer and count is a plain store at a point where no frame is being filtered. A device on a platform with a receive task filters in `loop()` as well (see "One owner, and the receive task"), so the same holds there.
 
 The layer filters and acknowledges on the table in force, so an address removed by an ETS Unload or a smaller download is no longer accepted or acknowledged.
 
@@ -231,6 +231,20 @@ Current state:
 - Narrow service interfaces such as `TimingPlatform`, `QueuePlatform`, `MutexPlatform`, and `TaskingPlatform` are preferred over broad `Platform` dependencies.
 
 Protocol and data-link code should depend only on the smallest required subset of platform behavior.
+
+### One owner, and the receive task
+
+A device's stack has one owner: the task that calls `BusAccessUnit::loop()` (through `EndpointRuntime` or `CommissionedProductRuntime`). Everything above the physical layer runs there and takes no locks: decoding and filtering, the transport connections, management and downloads, Data Secure, group objects, and saving to flash.
+
+A platform with tasks also has a receive task per medium (`knx_tp1_rx`). `Tp1DataLinkConfig::deliverOnOwner`, which the stack port sets, limits it to three things: wait for the medium, hand one frame at a time to `processRxAvailable()`, and wake the owner through `setReceiveReadyListener()`. While a frame waits for the owner the task keeps moving the medium's events into the physical layer's receive queue, so an owner that is busy for a flash save loses nothing until that queue is full (a TP1 device then answers BUSY).
+
+What follows for a product:
+
+- Received frames are handled when `loop()` runs, one per medium and call. `ownerWorkHint()` counts a waiting frame as immediate work, and the work-available callback fires for each one, on the receive task: it must only wake the owner.
+- `loop()` may block while a response is sent and acknowledged.
+- The owner's stack carries the management and Data Secure paths; the receive task's no longer does.
+
+The media synchronise what the sender and the receive task share inside the physical layer. A `Tp1DataLinkLayer` used on its own, without `deliverOnOwner`, still calls its receive callback on the receive task. The `thread-sanitizer` CI job runs the test suite against this rule.
 
 ### Cooperative (single-threaded) mode
 

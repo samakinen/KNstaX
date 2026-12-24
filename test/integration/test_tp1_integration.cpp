@@ -336,12 +336,26 @@ void test_tx_handover_to_a_waiting_task_keeps_its_frame(void) {
 
     std::atomic<bool> bBegun{false};
     knx::util::Result<void> bBegin = knx::util::ErrorCode::OperationFailed;
+    std::atomic<bool> aFinished{false};
+    knx::util::Result<datalink::Tp1DataLinkLayer::TxProgressState> progress =
+        datalink::Tp1DataLinkLayer::TxProgressState::Pending;
     std::thread taskB;
 
     platform.afterLock = [&]() {
         taskB = std::thread([&]() {
             bBegin = layer.beginTransmit(frameB);
             bBegun.store(true);
+            while (!aFinished.load()) {
+                std::this_thread::yield();
+            }
+            // B finishes its own operation: the task that took the mutex is
+            // the one that may give it back.
+            for (int poll = 0; poll < 100; ++poll) {
+                progress = layer.pollTransmit();
+                if (progress.isError() || progress.value() != datalink::Tp1DataLinkLayer::TxProgressState::Pending) {
+                    break;
+                }
+            }
         });
         while (!platform.otherWaitsForMutex.load()) {
             std::this_thread::yield();
@@ -353,19 +367,13 @@ void test_tx_handover_to_a_waiting_task_keeps_its_frame(void) {
         }
     };
 
-    TEST_ASSERT_TRUE(layer.sendFrame(frameA).isOk());
+    const auto aSent = layer.sendFrame(frameA);
+    aFinished.store(true);
     taskB.join();
+    TEST_ASSERT_TRUE(aSent.isOk());
     TEST_ASSERT_TRUE(bBegin.isOk());
 
     // B's operation is intact: it completes, and its frame is what went out.
-    knx::util::Result<datalink::Tp1DataLinkLayer::TxProgressState> progress =
-        datalink::Tp1DataLinkLayer::TxProgressState::Pending;
-    for (int poll = 0; poll < 100; ++poll) {
-        progress = layer.pollTransmit();
-        if (progress.isError() || progress.value() != datalink::Tp1DataLinkLayer::TxProgressState::Pending) {
-            break;
-        }
-    }
     TEST_ASSERT_TRUE(progress.isOk());
     TEST_ASSERT_EQUAL(static_cast<int>(datalink::Tp1DataLinkLayer::TxProgressState::Success),
                       static_cast<int>(progress.value()));

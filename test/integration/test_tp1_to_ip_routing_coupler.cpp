@@ -59,6 +59,14 @@ static knx::IpAddress pickIface() {
     return knx::IpAddress::fromOctets(127, 0, 0, 1);
 }
 
+/// As the stack composes its media: the receive tasks fetch, the test's own
+/// thread delivers, so the coupler and its filter table have one user.
+static knx::datalink::Tp1DataLinkConfig ownerDelivered() {
+    auto config = knx::datalink::Tp1DataLinkConfig::defaults();
+    config.deliverOnOwner = true;
+    return config;
+}
+
 static LDataFrame makeGroupRead(const IndividualAddress& src, const GroupAddress& dst, uint8_t hop) {
     LDataFrame out;
     out.standardFrame = true;
@@ -86,7 +94,7 @@ void test_tp1_to_ip_routing_forward_and_filter(void) {
 
     // Port A: TP1 line side (stub physical)
     testing::MockTp1Physical tp1Phys;
-    Tp1DataLinkLayer dlTp1(platform, tp1Phys);
+    Tp1DataLinkLayer dlTp1(platform, tp1Phys, &platform, ownerDelivered());
     TEST_ASSERT_TRUE(dlTp1.init(IndividualAddress(0x1100)).isOk());
     dlTp1.setPromiscuousMode(knx::datalink::PromiscuousMode::Enable);
 
@@ -94,7 +102,7 @@ void test_tp1_to_ip_routing_forward_and_filter(void) {
     IpRoutingPhysical ipPhys;
     ipPhys.setNetworkInterface(net);
     ipPhys.setMulticast(mcastGroup, NetIpPort(port), iface);
-    Tp1DataLinkLayer dlIp(platform, ipPhys);
+    Tp1DataLinkLayer dlIp(platform, ipPhys, &platform, ownerDelivered());
     TEST_ASSERT_TRUE(dlIp.init(IndividualAddress(0x1200)).isOk());
     dlIp.setPromiscuousMode(knx::datalink::PromiscuousMode::Enable);
 
@@ -102,7 +110,7 @@ void test_tp1_to_ip_routing_forward_and_filter(void) {
     IpRoutingPhysical rxPhys;
     rxPhys.setNetworkInterface(net);
     rxPhys.setMulticast(mcastGroup, NetIpPort(port), iface);
-    Tp1DataLinkLayer dlRx(platform, rxPhys);
+    Tp1DataLinkLayer dlRx(platform, rxPhys, &platform, ownerDelivered());
     TEST_ASSERT_TRUE(dlRx.init(IndividualAddress(0x1201)).isOk());
     dlRx.setPromiscuousMode(knx::datalink::PromiscuousMode::Enable);
 
@@ -131,6 +139,9 @@ void test_tp1_to_ip_routing_forward_and_filter(void) {
     tp1Phys.injectRxFrame(std::vector<uint8_t>(raw, raw + rawLen));
 
     for (int i = 0; i < 80 && !got.load(); ++i) {
+        (void)dlTp1.processRxAvailable(0);
+        (void)dlIp.processRxAvailable(0);
+        (void)dlRx.processRxAvailable(0);
         ::usleep(5 * 1000);
     }
     TEST_ASSERT_TRUE(got.load());
@@ -144,6 +155,9 @@ void test_tp1_to_ip_routing_forward_and_filter(void) {
 
     tp1Phys.injectRxFrame(std::vector<uint8_t>(raw, raw + rawLen));
     for (int i = 0; i < 40 && !got.load(); ++i) {
+        (void)dlTp1.processRxAvailable(0);
+        (void)dlIp.processRxAvailable(0);
+        (void)dlRx.processRxAvailable(0);
         ::usleep(5 * 1000);
     }
     TEST_ASSERT_FALSE(got.load());
@@ -166,7 +180,7 @@ void test_ip_routing_to_tp1_forward_and_filter(void) {
 
     // Port A: TP1 line side (stub physical)
     testing::MockTp1Physical tp1Phys;
-    Tp1DataLinkLayer dlTp1(platform, tp1Phys);
+    Tp1DataLinkLayer dlTp1(platform, tp1Phys, &platform, ownerDelivered());
     TEST_ASSERT_TRUE(dlTp1.init(IndividualAddress(0x1100)).isOk());
     dlTp1.setPromiscuousMode(knx::datalink::PromiscuousMode::Enable);
 
@@ -174,7 +188,7 @@ void test_ip_routing_to_tp1_forward_and_filter(void) {
     IpRoutingPhysical ipPhys;
     ipPhys.setNetworkInterface(net);
     ipPhys.setMulticast(mcastGroup, NetIpPort(port), iface);
-    Tp1DataLinkLayer dlIp(platform, ipPhys);
+    Tp1DataLinkLayer dlIp(platform, ipPhys, &platform, ownerDelivered());
     TEST_ASSERT_TRUE(dlIp.init(IndividualAddress(0x1200)).isOk());
     dlIp.setPromiscuousMode(knx::datalink::PromiscuousMode::Enable);
 
@@ -205,6 +219,8 @@ void test_ip_routing_to_tp1_forward_and_filter(void) {
     std::vector<uint8_t> forwardedRaw;
     bool forwarded = false;
     for (int i = 0; i < 80 && !forwarded; ++i) {
+        (void)dlTp1.processRxAvailable(0);
+        (void)dlIp.processRxAvailable(0);
         forwarded = tp1Phys.popTxFrame(forwardedRaw);
         if (!forwarded) {
             ::usleep(5 * 1000);
@@ -229,6 +245,8 @@ void test_ip_routing_to_tp1_forward_and_filter(void) {
     forwardedRaw.clear();
     forwarded = false;
     for (int i = 0; i < 40 && !forwarded; ++i) {
+        (void)dlTp1.processRxAvailable(0);
+        (void)dlIp.processRxAvailable(0);
         forwarded = tp1Phys.popTxFrame(forwardedRaw);
         if (!forwarded) {
             ::usleep(5 * 1000);

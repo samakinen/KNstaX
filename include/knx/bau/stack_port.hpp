@@ -175,6 +175,11 @@ public:
     /// Be told when the primary medium loses bus power (TP1 only; see
     /// physical::Tp1MacPhysical::setBusPowerLostListener). The BAU's.
     void setBusPowerLostListener(void (*listener)(void* context), void* context);
+    /// Be told that a received frame waits for processBackgroundWork(). Set
+    /// before init(). Runs on a receive task: only wake the owner.
+    void setReceiveReadyListener(void (*listener)(void* context), void* context);
+    /// Received frames waiting for processBackgroundWork().
+    size_t receivedFramesWaiting() const;
     util::Result<void> sendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data);
     util::Result<void> beginSendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data);
     util::Result<void> sendGroupValueRead(const GroupAddress& address);

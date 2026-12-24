@@ -18,6 +18,7 @@
 
 #include <thread>
 #include <atomic>
+#include <mutex>
 #include <array>
 #include <vector>
 #include <cstring>
@@ -56,6 +57,7 @@ void test_adapter_send_receive(void) {
     uint16_t port = ntohs(addr.sin_port);
 
     std::atomic<bool> running{true};
+    std::mutex clientMutex;  // the server thread writes the address, the test reads it
     sockaddr_in lastClient{}; socklen_t lastLen = sizeof(lastClient);
 
     std::thread server([&]() {
@@ -69,7 +71,10 @@ void test_adapter_send_receive(void) {
             ssize_t n = ::recvfrom(srv, buf, sizeof(buf), 0, (sockaddr*)&src, &slen);
             if (n < 6) continue;
             uint16_t st = (static_cast<uint16_t>(buf[2]) << 8) | buf[3];
-            lastClient = src; lastLen = slen;
+            {
+                std::lock_guard<std::mutex> lock(clientMutex);
+                lastClient = src; lastLen = slen;
+            }
 
             if (st == 0x0205) { // Connection Request
                 std::vector<uint8_t> resp;
@@ -137,7 +142,10 @@ void test_adapter_send_receive(void) {
     req.push_back(0x00);
     req.push_back(0x00);
     req.insert(req.end(), cemi.begin(), cemi.begin() + cemiResult.value());
-    ::sendto(srv, req.data(), req.size(), 0, (sockaddr*)&lastClient, lastLen);
+    {
+        std::lock_guard<std::mutex> lock(clientMutex);
+        ::sendto(srv, req.data(), req.size(), 0, (sockaddr*)&lastClient, lastLen);
+    }
 
     std::atomic<bool> got{false};
     dl.setReceiveCallback([&](const LDataFrame& in){
@@ -166,6 +174,7 @@ void test_adapter_send_receive_with_explicit_progression(void) {
     uint16_t port = ntohs(addr.sin_port);
 
     std::atomic<bool> running{true};
+    std::mutex clientMutex;  // the server thread writes the address, the test reads it
     sockaddr_in lastClient{}; socklen_t lastLen = sizeof(lastClient);
 
     std::thread server([&]() {
@@ -179,7 +188,10 @@ void test_adapter_send_receive_with_explicit_progression(void) {
             ssize_t n = ::recvfrom(srv, buf, sizeof(buf), 0, (sockaddr*)&src, &slen);
             if (n < 6) continue;
             uint16_t st = (static_cast<uint16_t>(buf[2]) << 8) | buf[3];
-            lastClient = src; lastLen = slen;
+            {
+                std::lock_guard<std::mutex> lock(clientMutex);
+                lastClient = src; lastLen = slen;
+            }
 
             if (st == 0x0205) {
                 std::vector<uint8_t> resp;
@@ -240,7 +252,10 @@ void test_adapter_send_receive_with_explicit_progression(void) {
     req.push_back(0x00);
     req.push_back(0x00);
     req.insert(req.end(), cemi.begin(), cemi.begin() + cemiResult.value());
-    ::sendto(srv, req.data(), req.size(), 0, (sockaddr*)&lastClient, lastLen);
+    {
+        std::lock_guard<std::mutex> lock(clientMutex);
+        ::sendto(srv, req.data(), req.size(), 0, (sockaddr*)&lastClient, lastLen);
+    }
 
     std::atomic<bool> got{false};
     dl.setReceiveCallback([&](const LDataFrame&) {

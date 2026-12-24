@@ -9,3 +9,8 @@ CONFIG_KNX_TP1_BITBANG=y
 # docs/reference/board_bringup_guide.md before connecting to a live bus.
 CONFIG_KNX_TP1_BITBANG_TX_PIN=4
 CONFIG_KNX_TP1_BITBANG_RX_PIN=5
+
+# app_main calls loop(), which handles every received telegram: downloads,
+# saving to flash and Data Secure run on its stack. The default (3584) is too
+# small for that.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288

@@ -40,6 +40,7 @@
 #include "knx/security/secure_application_layer.hpp"
 
 #include "../common/virtual_bitbang_tp1_driver.hpp"
+#include "../common/virtual_platform_test_utils.hpp"
 #include "../common/virtual_tp1_test_scheduler.hpp"
 
 #include <array>
@@ -78,6 +79,9 @@ VirtualBitBangTp1Driver* driver = nullptr;
 std::unique_ptr<VirtualBitBangTp1Driver> ownedDriver;
 std::unique_ptr<bau::BusAccessUnit> device;
 std::unique_ptr<VirtualTp1TestScheduler> scheduler;
+/// The device's owner task. A fibre, so that loop() can wait for the
+/// acknowledgement of a frame it sends while the test plays the bus.
+std::unique_ptr<testsupport::ScopedVirtualTask> owner;
 
 std::vector<std::vector<uint8_t>> groupWrites;
 
@@ -160,18 +164,16 @@ std::vector<uint8_t> secureTpdu(const security::SecureApplicationLayer::Key& key
     return tpdu;
 }
 
-/// Run the device -- its RX fibre and its owner loop -- for @p ms of virtual
+/// Run the device -- its RX fibre and its owner fibre -- for @p ms of virtual
 /// time, or until @p done.
 template <typename Done>
 bool runDeviceUntil(Done done, uint32_t ms = 500u) {
     for (uint32_t i = 0; i < ms; ++i) {
-        device->loop();
         if (done()) {
             return true;
         }
         runtime->advanceTimeMs(1u);
     }
-    device->loop();
     return done();
 }
 
@@ -226,12 +228,19 @@ void setUp(void) {
     device->securityObject().setSecurityMode(objects::SecurityMode::Enabled);
 
     scheduler = std::make_unique<VirtualTp1TestScheduler>(*runtime, *busPeer, *driver);
-    // Let the RX fibre reach its first wait and the bus settle.
+    owner = std::make_unique<testsupport::ScopedVirtualTask>(runtime->platform(), "owner", [] {
+        for (;;) {
+            device->loop();
+            runtime->platform().taskDelay(1u);
+        }
+    });
+    // Let both fibres reach their first wait and the bus settle.
     runtime->advanceTimeMs(10u);
     driver->clearSentFrames();
 }
 
 void tearDown(void) {
+    owner.reset();
     if (device) {
         device->close();
         device.reset();
@@ -246,7 +255,7 @@ void tearDown(void) {
 }
 
 // A group telegram secured with the group key arrives as bit cells, is
-// acknowledged by the ISR, decrypted on the RX task and lands in the group
+// acknowledged by the ISR, decrypted on the owner task and lands in the group
 // object. With Security Mode on and a key for the address, the same write in
 // plain must not.
 void test_secured_group_write_over_virtual_tp1_reaches_the_group_object(void) {

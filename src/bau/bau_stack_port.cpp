@@ -132,29 +132,30 @@ public:
                 // media this build contains.
 #if KNX_FEATURE_TP1
             } else if (_macPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_macPhysical);
+                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_macPhysical, ownerDeliveredConfig());
 #endif
 #if KNX_IP_TUNNELING
             } else if (_ipTunnelingPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipTunnelingPhysical);
+                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipTunnelingPhysical, ownerDeliveredConfig());
 #endif
 #if KNX_SECURE_IP_TUNNELING
             } else if (_ipSecureTunnelingPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipSecureTunnelingPhysical);
+                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipSecureTunnelingPhysical, ownerDeliveredConfig());
 #endif
 #if KNX_FEATURE_NETIP
             } else if (_ipRoutingPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipRoutingPhysical);
+                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipRoutingPhysical, ownerDeliveredConfig());
 #endif  // KNX_FEATURE_NETIP
 #if KNX_ENABLE_TEST_HOOKS
             } else if (_testPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_testPhysical);
+                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_testPhysical, ownerDeliveredConfig());
 #endif
             } else {
                 return util::Result<void>::err(util::ErrorCode::InvalidParameter);
             }
         }
 
+        _dataLink->setReceiveReadyListener(_receiveReadyListener, _receiveReadyContext);
         auto dlInit = _dataLink->init(ownAddress);
         if (!dlInit) {
             return dlInit;
@@ -209,6 +210,13 @@ public:
         }
     }
 
+    void setReceiveReadyListener(void (*listener)(void*), void* context) {
+        _receiveReadyListener = listener;
+        _receiveReadyContext = context;
+    }
+
+    bool receiveReady() const { return _dataLink && _dataLink->receiveReady(); }
+
     void setDataLinkPromiscuousMode(datalink::PromiscuousMode mode) {
         _promiscuousMode = mode;
         if (_dataLink) {
@@ -231,6 +239,15 @@ public:
 #endif
 
 private:
+    /// The stack has one owner, the task that calls BusAccessUnit::loop(): a
+    /// receive task only fetches frames, and loop() takes them from there.
+    static datalink::Tp1DataLinkConfig ownerDeliveredConfig()
+    {
+        auto config = datalink::Tp1DataLinkConfig::defaults();
+        config.deliverOnOwner = true;
+        return config;
+    }
+
     template <typename PhysicalT>
     void assignPhysical(std::unique_ptr<PhysicalT> physicalLayer)
     {
@@ -280,6 +297,8 @@ private:
 #endif
     std::unique_ptr<datalink::Tp1DataLinkLayer> _dataLink;
     std::optional<datalink::PromiscuousMode> _promiscuousMode;
+    void (*_receiveReadyListener)(void*){nullptr};
+    void* _receiveReadyContext{nullptr};
 };
 
 // ---------------------------------------------------------------------------
@@ -941,6 +960,29 @@ void BusAccessStackPort::setBusPowerLostListener(void (*listener)(void*), void* 
     if (_medium) {
         _medium->setBusPowerLostListener(listener, context);
     }
+}
+
+void BusAccessStackPort::setReceiveReadyListener(void (*listener)(void*), void* context)
+{
+    if (_medium) {
+        _medium->setReceiveReadyListener(listener, context);
+    }
+#if KNX_FEATURE_COUPLER
+    if (_secondaryMedium) {
+        _secondaryMedium->setReceiveReadyListener(listener, context);
+    }
+#endif
+}
+
+size_t BusAccessStackPort::receivedFramesWaiting() const
+{
+    size_t waiting = (_medium && _medium->receiveReady()) ? 1u : 0u;
+#if KNX_FEATURE_COUPLER
+    if (_secondaryMedium && _secondaryMedium->receiveReady()) {
+        ++waiting;
+    }
+#endif
+    return waiting;
 }
 
 void BusAccessStackPort::setWorkAvailableCallback(WorkAvailableCallback callback)

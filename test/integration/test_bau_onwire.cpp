@@ -206,6 +206,13 @@ static void waitForOutcomeCount(size_t expected, int timeoutMs = 2000) {
     }
 }
 
+// One pass of the owner loop, then whatever the device put on the wire. The
+// device handles received frames in loop() and nowhere else.
+static bool loopAndTakeSentFrame(std::vector<uint8_t>& frame) {
+    bauInstance->loop();
+    return physicalLayer->getSentFrame(frame, 5);
+}
+
 static void waitForOwnerWorkHint(size_t expectedLoopWork,
                                  size_t expectedDeferredWork,
                                  bool pumpLoop = false,
@@ -804,12 +811,23 @@ void test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses(vo
 
     physicalLayer->injectFrame(incomingWriteB);
 
-    waitForOwnerWorkHint(2u, 0u);
-
+    // One received frame at a time waits for the owner; the next stays with the
+    // medium and wakes the owner again once the first is taken.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
     hint = bauInstance->ownerWorkHint();
-    TEST_ASSERT_EQUAL_UINT32(2u, static_cast<uint32_t>(hint.pendingLoopWorkItems));
+    TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(hint.pendingLoopWorkItems));
     TEST_ASSERT_EQUAL_UINT32(1u, workAvailableCount.load(std::memory_order_relaxed));
 
+    const auto writesHandled = [] {
+        std::lock_guard<std::mutex> lk(gCbMutex);
+        return writtenObjects.size();
+    };
+    for (int attempt = 0; attempt < 2000 && writesHandled() < 2u; ++attempt) {
+        bauInstance->loop();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    TEST_ASSERT_EQUAL_UINT32(2u, static_cast<uint32_t>(writesHandled()));
+    TEST_ASSERT_TRUE(workAvailableCount.load(std::memory_order_relaxed) >= 2u);
     waitForOwnerWorkHint(0u, 0u, true);
 
     hint = bauInstance->ownerWorkHint();
@@ -817,13 +835,14 @@ void test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses(vo
     TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(hint.pendingLoopWorkItems));
     TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(hint.pendingDeferredWorkItems));
 
+    workAvailableCount.store(0u);
     physicalLayer->injectFrame(incomingWriteA);
 
     waitForOwnerWorkHint(1u, 0u);
 
     hint = bauInstance->ownerWorkHint();
     TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(hint.pendingLoopWorkItems));
-    TEST_ASSERT_EQUAL_UINT32(2u, workAvailableCount.load(std::memory_order_relaxed));
+    TEST_ASSERT_EQUAL_UINT32(1u, workAvailableCount.load(std::memory_order_relaxed));
 
     waitForOwnerWorkHint(0u, 0u, true);
 
@@ -852,9 +871,10 @@ void test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses(vo
         0x00, 0x00
     });
 
+    workAvailableCount.store(0u);
     physicalLayer->injectFrame(incomingRead);
     waitForOwnerWorkHint(1u, 0u);
-    TEST_ASSERT_EQUAL_UINT32(3u, workAvailableCount.load(std::memory_order_relaxed));
+    TEST_ASSERT_EQUAL_UINT32(1u, workAvailableCount.load(std::memory_order_relaxed));
 
     waitFlag(gotRead);
     waitForOwnerWorkHint(0u, 1u, true);
@@ -876,6 +896,32 @@ void test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses(vo
     hint = bauInstance->ownerWorkHint();
     TEST_ASSERT_FALSE(hint.hasImmediateWork());
     TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(hint.pendingDeferredWorkItems));
+}
+
+// The stack has one owner. A management request is answered from loop() and
+// never from the receive task: answered there, a download would change tables
+// and save them underneath a loop() that reads and saves the same ones.
+void test_bau_management_request_is_served_by_the_owner_loop_only(void) {
+    const std::vector<uint8_t> propertyRead = withChecksum({
+        0x88,       // ctrl: standard, no ACK
+        0x11, 0x0B, // src 1.1.11
+        0x11, 0x0A, // dest 1.1.10 (our own individual address)
+        0x65,       // individual + hop=6 + (tpduLen-1)=5
+        0x03, 0xD5, // A_PropertyValue_Read, connectionless
+        0x00, 0x01, // Device Object, PID_OBJECT_TYPE
+        0x10, 0x01  // one element from index 1
+    });
+    physicalLayer->injectFrame(propertyRead);
+
+    waitForOwnerWorkHint(1u, 0u);  // the receive task has it, the owner is told
+    std::vector<uint8_t> sent;
+    TEST_ASSERT_FALSE(physicalLayer->getSentFrame(sent, 100));
+
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
+    }
+    TEST_ASSERT_FALSE(sent.empty());
+    TEST_ASSERT_EQUAL_HEX8(0x03, sent[6]);
+    TEST_ASSERT_EQUAL_HEX8(0xD6, sent[7]);  // A_PropertyValue_Response
 }
 
 // ETS reads PID_SECURITY_MODE of the Security Interface Object with
@@ -903,7 +949,7 @@ void test_bau_function_property_ext_state_read_reports_security_mode_onwire(void
     physicalLayer->injectFrame(incoming);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -949,7 +995,7 @@ void test_bau_function_property_command_security_mode_refused_when_unsecured(voi
     physicalLayer->injectFrame(incoming);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -999,7 +1045,7 @@ void test_bau_secure_sync_request_is_answered_onwire_without_ack_request(void) {
     physicalLayer->injectFrame(request);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());  // an S-A_Sync_Response must reach the wire
@@ -1059,7 +1105,7 @@ void test_bau_secure_sync_request_is_answered_with_factory_key_and_mode_off(void
     physicalLayer->injectFrame(request);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());  // silence here is ETS's "unknown key" error
@@ -1100,7 +1146,7 @@ void test_bau_property_ext_write_tool_key_refused_when_unsecured(void) {
     physicalLayer->injectFrame(incoming);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -1343,7 +1389,7 @@ void test_bau_function_property_load_state_refused_when_unsecured(void) {
     physicalLayer->injectFrame(incoming);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -1386,7 +1432,7 @@ static std::vector<std::vector<uint8_t>> collectSentFrames(size_t limit) {
     std::vector<std::vector<uint8_t>> frames;
     for (int attempt = 0; attempt < 200 && frames.size() < limit; ++attempt) {
         std::vector<uint8_t> sent;
-        if (physicalLayer->getSentFrame(sent)) {
+        if (loopAndTakeSentFrame(sent)) {
             frames.push_back(std::move(sent));
             continue;
         }
@@ -1806,7 +1852,7 @@ void test_bau_secured_service_families_command_refused_when_unsecured(void) {
     physicalLayer->injectFrame(incoming);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -1842,7 +1888,7 @@ void test_bau_secured_service_families_state_read_answers_in_the_clear(void) {
     physicalLayer->injectFrame(incoming);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -1879,7 +1925,7 @@ void test_bau_secured_service_families_rejects_unsecurable_family(void) {
     physicalLayer->injectFrame(incoming);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -1926,7 +1972,7 @@ void test_bau_domain_address_read_answers_with_the_routing_group(void) {
     physicalLayer->injectFrame(frame);
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -1957,7 +2003,7 @@ void test_bau_domain_address_read_ignores_another_serial(void) {
 
     std::vector<uint8_t> sent;
     for (int attempt = 0; attempt < 30; ++attempt) {
-        if (physicalLayer->getSentFrame(sent)) break;
+        if (loopAndTakeSentFrame(sent)) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_TRUE(sent.empty());
@@ -2005,7 +2051,8 @@ static bool waitForIndividualAddress(uint16_t expected) {
         if (bauInstance->deviceObject().readIndividualAddress().raw == expected) {
             return true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        bauInstance->loop();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return false;
 }
@@ -2049,7 +2096,7 @@ void test_bau_serial_number_address_write_is_verified_by_read_from_new_address(v
     physicalLayer->injectFrame(serialNumberAddressReadFrame(serial));
 
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_FALSE(sent.empty());
@@ -2123,7 +2170,7 @@ void test_bau_programming_mode_serial_scan_answers_when_programming_mode_active(
     // The answer follows a random 0..1 s wait (03/05/02 2.17.1.4), sent from
     // the owner loop.
     std::vector<uint8_t> sent;
-    for (int attempt = 0; attempt < 200 && !physicalLayer->getSentFrame(sent); ++attempt) {
+    for (int attempt = 0; attempt < 200 && !loopAndTakeSentFrame(sent); ++attempt) {
         bauInstance->loop();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
@@ -2151,7 +2198,7 @@ void test_bau_programming_mode_serial_scan_is_silent_without_programming_mode(vo
 
     std::vector<uint8_t> sent;
     for (int attempt = 0; attempt < 30; ++attempt) {
-        if (physicalLayer->getSentFrame(sent)) break;
+        if (loopAndTakeSentFrame(sent)) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     TEST_ASSERT_TRUE(sent.empty());
@@ -2203,6 +2250,7 @@ int main(void) {
     RUN_TEST(test_bau_deferred_auto_group_value_response_requires_explicit_progression);
     RUN_TEST(test_bau_deferred_auto_group_value_response_drops_newest_when_full);
     RUN_TEST(test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses);
+    RUN_TEST(test_bau_management_request_is_served_by_the_owner_loop_only);
 
     return UNITY_END();
 }

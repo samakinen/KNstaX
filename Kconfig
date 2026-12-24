@@ -789,7 +789,10 @@ menu "KNX Stack Configuration"
             default 3072
             range 2048 8192
             help
-                Stack size for frame reception task
+                Stack size of the task that fetches frames from the medium and
+                wakes the task that calls loop(). Frames are handled by the
+                latter: size its stack (CONFIG_ESP_MAIN_TASK_STACK_SIZE when it
+                is app_main) for management and KNX Data Secure.
     endmenu
 
     menu "Management"

@@ -137,9 +137,11 @@ struct LinkDiagnostics {
  *
  * @thread_safety Most methods are NOT thread-safe. Treat the BAU and its
  * group objects as single-owner runtime state. Call `loop()` and other public
- * BAU APIs from one owner context. Inbound group services from lower layers are
- * marshaled onto `loop()` context before they mutate group objects or invoke
- * group-object callbacks.
+ * BAU APIs from one owner context. A platform's receive task only fetches frames
+ * from the medium and wakes the owner; every received frame, management and
+ * downloads included, is handled inside `loop()`. The device answers nothing
+ * while `loop()` is not called, and the owner's stack must have room for the
+ * management and Data Secure paths.
  */
 class BusAccessUnit {
 public:
@@ -503,6 +505,8 @@ public:
 #endif  // KNX_FEATURE_COUPLER
 
 private:
+    /// The stack port's receive listener: wakes the owner. Runs on a receive task.
+    static void onReceiveReady(void* context);
 #if KNX_SECURE_ENABLED
     /// The stack port's bus power lost listener: requestPowerFailSave() and wake the owner.
     static void onBusPowerLost(void* context);

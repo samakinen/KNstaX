@@ -19,6 +19,7 @@
 #pragma once
 
 #include "knx/bau/bau.hpp"
+#include "knx/platform/mutex.hpp"
 #include "knx/platform/raii_resources.hpp"
 
 #include <array>
@@ -69,6 +70,7 @@ public:
     void pumpGroupObjectTransmissions(uint32_t nowMs);
     void refreshWorkAvailabilityState();
     /// Call the owner's work callback, if it has one, whatever the hint says.
+    /// The one function here that any task may call.
     void wakeOwner();
 
     OwnerWorkHint ownerWorkHint() const;
@@ -180,6 +182,9 @@ private:
     bool _autoResponseActive{false};
     size_t _droppedAutomaticResponses{0};
     size_t _droppedInboundGroupEvents{0};
+    /// Guards the callback: a receive task calls it while the owner may be
+    /// replacing it. Recursive, so the callback may use the owner's API.
+    platform::LocalRecursiveMutex _wakeMutex;
     BusAccessUnit::WorkAvailableCallback _workAvailableCallback{};
     bool _hadImmediateWork{false};
 

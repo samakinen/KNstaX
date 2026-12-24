@@ -69,16 +69,15 @@ void test_ip_routing_physical_send_receive(void) {
     physA.setNetworkInterface(net);
     physA.setMulticast(group, NetIpPort(port), iface);
     Tp1DataLinkLayer dlA(platform, physA);
-    TEST_ASSERT_TRUE(dlA.init(IndividualAddress(0x1101)).isOk());
+    // Before init(): the RX task delivers from then on.
     TEST_ASSERT_TRUE(dlA.addGroupAddress(GroupAddress(0x0100)).isOk());
+    TEST_ASSERT_TRUE(dlA.init(IndividualAddress(0x1101)).isOk());
 
     IpRoutingPhysical physB;
     physB.setNetworkInterface(net);
     physB.setMulticast(group, NetIpPort(port), iface);
     Tp1DataLinkLayer dlB(platform, physB);
-    TEST_ASSERT_TRUE(dlB.init(IndividualAddress(0x1102)).isOk());
     TEST_ASSERT_TRUE(dlB.addGroupAddress(GroupAddress(0x0100)).isOk());
-
     std::atomic<bool> got{false};
     LDataFrame received;
 
@@ -86,6 +85,7 @@ void test_ip_routing_physical_send_receive(void) {
         received = in;
         got.store(true);
     });
+    TEST_ASSERT_TRUE(dlB.init(IndividualAddress(0x1102)).isOk());
 
     LDataFrame out;
     out.standardFrame = true;

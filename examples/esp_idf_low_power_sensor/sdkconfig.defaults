@@ -10,3 +10,8 @@ CONFIG_KNX_TP1_BITBANG_RX_PIN=5
 # power management enabled the sleep-hint API still works but nothing sleeps.
 CONFIG_PM_ENABLE=y
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+
+# app_main calls loop(), which handles every received telegram: downloads,
+# saving to flash and Data Secure run on its stack. The default (3584) is too
+# small for that.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288

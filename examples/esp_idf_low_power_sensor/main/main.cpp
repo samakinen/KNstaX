@@ -53,9 +53,8 @@ constexpr const char* TAG = "LpContact";
 
 constexpr gpio_num_t kContactGpio = GPIO_NUM_6;
 
-/// Set from the KNX stack's work-available callback, which may run from the
-/// data-link RX context. Only ever set here and cleared in the main loop.
-std::atomic<bool> g_knxWorkPending{false};
+/// The task that calls loop(); the KNX stack's work-available callback wakes it.
+platform::TaskHandle g_ownerTask{nullptr};
 
 /// Set from the contact's GPIO ISR.
 std::atomic<bool> g_contactChanged{false};
@@ -171,10 +170,11 @@ extern "C" void app_main(void)
 
     auto app = std::move(appResult.value());
 
-    // The stack calls this when owner-context work appears. It can run from the
-    // data-link RX context, so it must stay non-blocking — set a flag, nothing
-    // more.
-    app->setWorkAvailableCallback([]() { g_knxWorkPending.store(true, std::memory_order_relaxed); });
+    // The stack calls this when work for loop() appears, a received telegram
+    // above all: nothing is answered until loop() runs. It can run on the
+    // receive task, so it must stay non-blocking — wake this task, nothing more.
+    g_ownerTask = platform.currentTask();
+    app->setWorkAvailableCallback([]() { (void)platform.taskNotifyGive(g_ownerTask); });
 
     // Send-on-change plus a slow heartbeat: a contact that never moves still
     // proves it is alive once an hour, without a telegram every second.
@@ -201,22 +201,21 @@ extern "C" void app_main(void)
             }
         }
 
-        g_knxWorkPending.store(false, std::memory_order_relaxed);
         app->loop();
 
         // Ask the stack what it still needs. `maxSleepMs` accounts for pending
         // cyclic sends and deferred transmissions, so honouring it is what keeps
         // the heartbeat on time while still allowing long idle periods.
         const auto hint = app->ownerWorkHint();
-        if (hint.hasImmediateWork() || g_knxWorkPending.load(std::memory_order_relaxed)
-            || g_contactChanged.load(std::memory_order_relaxed)) {
+        if (hint.hasImmediateWork() || g_contactChanged.load(std::memory_order_relaxed)) {
             continue;  // more to do; do not sleep yet
         }
 
-        // With automatic light sleep configured, a plain delay is the sleep:
-        // the idle task enters light sleep for its duration and any KNX edge or
-        // contact edge wakes it early.
+        // With automatic light sleep configured, this wait is the sleep: the
+        // idle task enters light sleep for its duration. A telegram ends it at
+        // once through the callback above; work that appeared since loop() has
+        // left its notification behind, so the wait returns immediately.
         const uint32_t sleepMs = hint.maxSleepMs.value_or(1000u);
-        platform.delay(sleepMs == 0u ? 1u : sleepMs);
+        (void)platform.taskNotifyTake(platform::TaskNotifyClearMode::Clear, sleepMs == 0u ? 1u : sleepMs);
     }
 }

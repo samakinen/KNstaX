@@ -104,12 +104,13 @@ void injectFromEts(std::span<const uint8_t> tpdu) {
 /// Run the owner loop for a while and collect everything the device sent.
 std::vector<SentFrame> pumpAndCollect(int budgetMs = 200) {
     std::vector<SentFrame> sent;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
+    // The device only works inside loop(): leave a loaded host time to answer.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(budgetMs, 100));
     while (std::chrono::steady_clock::now() < deadline) {
         gBau->loop();
 
         std::vector<uint8_t> wire;
-        while (gPhysical->getSentFrame(wire)) {
+        while (gPhysical->getSentFrame(wire, 0)) {
             datalink::LDataFrame decoded;
             if (datalink::FrameCodec::decodeFrame(wire, decoded).isError() || decoded.tpdu.empty()) {
                 continue;

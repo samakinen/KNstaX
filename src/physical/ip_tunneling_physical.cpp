@@ -51,6 +51,7 @@ void IpTunnelingPhysical::drainInboundOnce(uint32_t timeoutMs)
         return;
     }
 
+    const std::lock_guard<std::recursive_mutex> clientLock(clientMutex_);
     (void)client_.poll(static_cast<int>(timeoutMs));
 }
 
@@ -166,6 +167,7 @@ util::Result<uint32_t> IpTunnelingPhysical::beginTransmit(std::span<const uint8_
     }
 
     pendingTxCemi_.assign(cemi.begin(), cemi.begin() + cemiResult.value());
+    const std::lock_guard<std::recursive_mutex> clientLock(clientMutex_);
     auto sendRes = client_.sendCemi(std::span<const uint8_t>(pendingTxCemi_.data(), pendingTxCemi_.size()), true,
                                     netip::TunnelingSessionClient::kTunnelingRequestTimeoutMs);
     txState_ = sendRes.isOk() ? ProgressState::Success : util::progressStateFromError(sendRes.error());

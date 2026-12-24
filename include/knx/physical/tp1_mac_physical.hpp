@@ -102,6 +102,10 @@ public:
     /// Frames dropped because they were longer than MAX_RX_FRAME_SIZE.
     size_t rxOversizedDrops() const { return _rxOversizedDrops.load(std::memory_order_relaxed); }
     /// Acknowledged frames dropped because the receive queue was full.
+    /// Take in the medium's queued events (frames into the receive queue, a TX
+    /// outcome) without releasing the frame receivedFrameView() handed out.
+    void pumpMedium() { (void)_backend->service(); }
+
     size_t rxQueueOverflowDrops() const { return _rxOverflowDropsTotal.load(std::memory_order_relaxed); }
 
     void setReceiveCallback(ReceiveCallback callback, void* context);
@@ -198,9 +202,12 @@ private:
     // TX outcome of the last frame, latched from the backend's TX-ACK events
     // before anything else looks at the event. The sequence advances once
     // per outcome, so a transmitter can tell "no answer yet" from "answered".
-    Tp1AckClass _lastTxAckResponse{Tp1AckClass::None};
-    bool _lastTxAckDeadlineMiss{false};
-    uint32_t _txOutcomeSequence{0};
+    // The medium is serviced by the sender (pollTransmit) and by the data link
+    // layer's RX task; either may take in the outcome the sender waits for. The
+    // sequence is written last (release) and read first (acquire).
+    std::atomic<Tp1AckClass> _lastTxAckResponse{Tp1AckClass::None};
+    std::atomic<bool> _lastTxAckDeadlineMiss{false};
+    std::atomic<uint32_t> _txOutcomeSequence{0};
     Tp1MediumConfig _config;
     platform::TimingPlatform* _timingPlatform;
     ReceiveCallback _rxCallback;

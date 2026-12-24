@@ -14,6 +14,7 @@
 
 #include <thread>
 #include <atomic>
+#include <mutex>
 #include <array>
 #include <vector>
 #include <cstring>
@@ -57,6 +58,7 @@ int main() {
     std::atomic<bool> disconnectReceived{false};
     std::atomic<bool> descriptionReceived{false};
     std::atomic<bool> keepaliveReceived{false};
+    std::mutex clientMutex;  // the server thread writes the address, the test reads it
     sockaddr_in lastClient{}; socklen_t lastLen = sizeof(lastClient);
 
     std::thread server([&]() {
@@ -70,7 +72,10 @@ int main() {
             ssize_t n = ::recvfrom(srv, buf, sizeof(buf), 0, (sockaddr*)&src, &slen);
             if (n < 6) continue;
             uint16_t st = (static_cast<uint16_t>(buf[2]) << 8) | buf[3];
-            lastClient = src; lastLen = slen;
+            {
+                std::lock_guard<std::mutex> lock(clientMutex);
+                lastClient = src; lastLen = slen;
+            }
 
             if (st == 0x0205) { // Connection Request
                 std::vector<uint8_t> resp;
@@ -255,7 +260,10 @@ int main() {
     req.push_back(0x00);
     req.push_back(0x00);
     req.insert(req.end(), cemi.begin(), cemi.end());
-    ::sendto(srv, req.data(), req.size(), 0, (sockaddr*)&lastClient, lastLen);
+    {
+        std::lock_guard<std::mutex> lock(clientMutex);
+        ::sendto(srv, req.data(), req.size(), 0, (sockaddr*)&lastClient, lastLen);
+    }
 
     // Receive once on client and verify callback
     std::atomic<bool> got{false};

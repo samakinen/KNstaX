@@ -255,6 +255,12 @@ struct Tp1DataLinkConfig {
     uint32_t rxTaskPriority{5};      // RX task priority (0 = lowest)
     uint32_t txMutexTimeout{1000};   // TX mutex timeout in milliseconds
     bool enableRxTask{config::RX_TASK_ENABLED_DEFAULT};  // Run RX processing on a background task; false: the main loop calls processRxAvailable()
+    /// With enableRxTask: the task only takes frames off the medium and hands
+    /// them over one at a time; they are decoded, filtered and delivered by
+    /// processRxAvailable(), on the owner's task. Everything above this layer
+    /// then runs on one task (see setReceiveReadyListener()). False: the RX
+    /// task delivers them itself, and the receive callback runs on it.
+    bool deliverOnOwner{false};
     
     static Tp1DataLinkConfig defaults() {
         return Tp1DataLinkConfig{};
@@ -374,6 +380,25 @@ public:
      * Returns the number of frames successfully decoded and delivered to the upper layer.
      */
     size_t processRxAvailable(uint32_t firstReadTimeoutMs = 100);
+
+    /// Told that a frame waits for processRxAvailable(). Runs on the RX task.
+    using ReceiveReadyListener = void (*)(void* context);
+    /**
+     * @brief With Tp1DataLinkConfig::deliverOnOwner: be told when a frame waits
+     *
+     * @thread_safety Set before init(). The listener runs on the RX task and
+     * must only wake the owner.
+     */
+    void setReceiveReadyListener(ReceiveReadyListener listener, void* context)
+    {
+        _receiveReadyListener = listener;
+        _receiveReadyContext = context;
+    }
+    /// Whether the RX task has handed over a frame that is not yet taken.
+    bool receiveReady() const
+    {
+        return config::RX_TASK_ENABLED_DEFAULT && _handoverReady.load(std::memory_order_acquire);
+    }
     
     /**
      * @brief Use another component's list of group addresses as the filter (one copy)
@@ -524,6 +549,9 @@ private:
         // frames when polled) are polled on a short interval instead of the
         // long notify timeout.
         bool hasQueueNotify{false};
+        /// Takes in what the medium has queued without touching the frame
+        /// last handed out; null when the medium buffers by itself.
+        void (*pumpMedium)(void*){nullptr};
         /// The physical waits for the medium inside beginReceive(timeoutMs)
         /// rather than returning at once, so the RX task can sleep in it.
         bool receiveWaitsForMedium{false};
@@ -633,6 +661,13 @@ private:
             .hasQueueNotify = requires(ConcretePhysical* p,
                                        physical::Tp1MediumBackend::QueueNotifyCallback cb,
                                        void* ctx) { p->setQueueNotifyCallback(cb, ctx); },
+            .pumpMedium = [] {
+                if constexpr (requires(ConcretePhysical* p) { p->pumpMedium(); }) {
+                    return +[](void* context) { static_cast<ConcretePhysical*>(context)->pumpMedium(); };
+                } else {
+                    return static_cast<void (*)(void*)>(nullptr);
+                }
+            }(),
             .receiveWaitsForMedium =
                 requires(ConcretePhysical* p) { { p->receiveWaitsForMedium() } -> std::same_as<bool>; },
         };
@@ -701,7 +736,13 @@ private:
     Tp1DataLinkConfig _config;
 
     platform::Mutex _txMutex;
+    /// Read by the task itself and by the medium's interrupt, and written after
+    /// the task has started: only through rxTask() and setRxTask(). Builtins
+    /// and not std::atomic, whose accessors an unoptimised build may leave as
+    /// functions in flash, where the interrupt must not go.
     platform::TaskHandle _rxTask{nullptr};
+    [[gnu::always_inline]] platform::TaskHandle rxTask() const { return __atomic_load_n(&_rxTask, __ATOMIC_ACQUIRE); }
+    void setRxTask(platform::TaskHandle task) { __atomic_store_n(&_rxTask, task, __ATOMIC_RELEASE); }
     std::atomic<bool> _rxTaskStopRequested{false};
 
     struct TxOperationState {
@@ -756,6 +797,22 @@ private:
     /// Set while _rxFrame is lent to the receive callback. A pollReceive()
     /// made from inside the callback answers Busy instead of decoding over it.
     bool _rxFrameLent{false};
+
+    // The frame the RX task hands to the owner (deliverOnOwner): a view of the
+    // physical layer's buffer, which stays put until the task's next receive.
+    // The flag passes the ownership: the task sets it with the view in place,
+    // the owner clears it when done, and only then does the task receive again.
+    std::span<const uint8_t> _handover{};
+    std::atomic<bool> _handoverReady{false};
+    ReceiveReadyListener _receiveReadyListener{nullptr};
+    void* _receiveReadyContext{nullptr};
+
+    /// Without tasks there is nobody to take over from: compiled out.
+    static constexpr bool kOwnerDeliveryBuilt = config::RX_TASK_ENABLED_DEFAULT;
+    void receiveForOwner(uint32_t waitMs);
+    size_t takeHandedOverFrames();
+    /// Decode, filter and deliver one frame; true when it went to the callback's side.
+    bool deliverReceived(std::span<const uint8_t> buffer);
 
     // Guard against re-entrant RX callback processing (important for test/mocked physical layers).
     std::atomic<bool> _rxProcessing{false};

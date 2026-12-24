@@ -93,9 +93,10 @@ int runPlainCommissionerTest()
 
     std::atomic<bool> running{true};
     std::atomic<bool> disconnectReceived{false};
-    uint8_t programmingMode = 0x00;
-    uint8_t subnetByte = 0x11;
-    uint8_t deviceByte = 0x0A;
+    // Shared with the server thread.
+    std::atomic<uint8_t> programmingMode{0x00};
+    std::atomic<uint8_t> subnetByte{0x11};
+    std::atomic<uint8_t> deviceByte{0x0A};
     const std::array<uint8_t, 2> manufacturerId{0x12, 0x34};
 
     std::thread server([&]() {

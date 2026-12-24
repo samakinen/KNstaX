@@ -13,8 +13,12 @@
 #include "knx/application/apci_services.hpp"
 #include "knx/platform/linux_platform.hpp"
 #include "../mocks/mock_physical_layer.hpp"
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 using namespace knx;
@@ -597,6 +601,97 @@ void test_adding_to_a_view_copies_it(void) {
     TEST_ASSERT_EQUAL_HEX16(0x0801u, view[0].raw);
 }
 
+namespace {
+
+std::vector<uint8_t> groupWriteTo(uint16_t destination) {
+    datalink::LDataFrame frame;
+    frame.source = IndividualAddress(1, 1, 11);
+    frame.destination = GroupAddress(destination);
+    frame.destinationType = AddressType::Group;
+    frame.priority = Priority::Low;
+    frame.hopCount = 6;
+    frame.setTpdu(protocol::TPCI::UnnumberedData, application::APCIService::GroupValueWrite, {0x01});
+    std::array<uint8_t, 64> raw{};
+    const auto encoded = datalink::FrameCodec::encodeFrame(frame, raw);
+    TEST_ASSERT_TRUE(encoded.isOk());
+    return {raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(encoded.value())};
+}
+
+/// A layer with a receive task that hands its frames to the owner.
+struct OwnerDelivered {
+    knx::platform::LinuxPlatform platform;
+    MockPhysicalLayer physical;
+    std::atomic<unsigned> wakes{0};
+    std::vector<uint16_t> delivered;             // no lock: the owner's alone
+    std::vector<std::thread::id> deliveredOn;
+    datalink::Tp1DataLinkLayer layer{platform, physical, config()};
+
+    static datalink::Tp1DataLinkConfig config() {
+        auto c = datalink::Tp1DataLinkConfig::defaults();
+        c.enableRxTask = true;
+        c.deliverOnOwner = true;
+        return c;
+    }
+
+    OwnerDelivered() {
+        layer.setPromiscuousMode(datalink::PromiscuousMode::Enable);
+        layer.setReceiveCallback([this](const datalink::LDataFrame& frame) {
+            delivered.push_back(frame.destination.raw);
+            deliveredOn.push_back(std::this_thread::get_id());
+        });
+        layer.setReceiveReadyListener(
+            [](void* context) { static_cast<OwnerDelivered*>(context)->wakes.fetch_add(1u); }, this);
+        TEST_ASSERT_TRUE(layer.init(IndividualAddress(1, 1, 10)).isOk());
+    }
+
+    bool waitReady() {
+        for (int i = 0; i < 2000 && !layer.receiveReady(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return layer.receiveReady();
+    }
+};
+
+} // namespace
+
+// Frames that arrive while the owner is busy (a flash save) are neither lost
+// nor delivered behind its back: they come in order, on the owner's thread,
+// each announced to it.
+void test_owner_delivery_keeps_order_and_runs_on_the_owner_thread(void) {
+    OwnerDelivered link;
+    constexpr uint16_t kFrames = 20;
+    for (uint16_t i = 0; i < kFrames; ++i) {
+        link.physical.injectFrame(groupWriteTo(static_cast<uint16_t>(0x0100 + i)));
+    }
+    TEST_ASSERT_TRUE(link.waitReady());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the busy owner
+    TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(link.delivered.size()));
+    TEST_ASSERT_EQUAL_UINT32(1u, link.wakes.load());
+
+    for (uint16_t i = 0; i < kFrames; ++i) {
+        TEST_ASSERT_TRUE(link.waitReady());
+        TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(link.layer.processRxAvailable(0)));
+    }
+    TEST_ASSERT_EQUAL_UINT32(kFrames, static_cast<uint32_t>(link.delivered.size()));
+    TEST_ASSERT_EQUAL_UINT32(kFrames, link.wakes.load());
+    for (uint16_t i = 0; i < kFrames; ++i) {
+        TEST_ASSERT_EQUAL_UINT16(0x0100 + i, link.delivered[i]);
+        TEST_ASSERT_TRUE(link.deliveredOn[i] == std::this_thread::get_id());
+    }
+    link.layer.close();
+}
+
+// Closing with a frame still waiting neither hangs nor delivers it.
+void test_owner_delivery_closes_with_a_frame_waiting(void) {
+    OwnerDelivered link;
+    link.physical.injectFrame(groupWriteTo(0x0100));
+    TEST_ASSERT_TRUE(link.waitReady());
+    link.layer.close();
+    TEST_ASSERT_FALSE(link.layer.receiveReady());
+    TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(link.layer.processRxAvailable(0)));
+    TEST_ASSERT_TRUE(link.delivered.empty());
+}
+
 int run_all_datalink_edge_case_tests(void) {
     UNITY_BEGIN();
     RUN_TEST(test_group_address_view_is_the_filter);
@@ -619,6 +714,8 @@ int run_all_datalink_edge_case_tests(void) {
     RUN_TEST(test_group_address_capacity_is_a_promise);
     RUN_TEST(test_additional_individual_address_capacity_is_a_promise);
     RUN_TEST(test_frame_longer_than_the_configured_apdu_is_dropped_and_counted);
+    RUN_TEST(test_owner_delivery_keeps_order_and_runs_on_the_owner_thread);
+    RUN_TEST(test_owner_delivery_closes_with_a_frame_waiting);
     return UNITY_END();
 }
 

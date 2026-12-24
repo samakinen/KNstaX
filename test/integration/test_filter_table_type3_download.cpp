@@ -26,6 +26,7 @@
 
 #include "../mocks/mock_physical_layer.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -97,11 +98,12 @@ void inject(std::span<const uint8_t> tpdu)
 std::vector<Sent> pump(int budgetMs = 40)
 {
     std::vector<Sent> sent;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
+    // The device only works inside loop(): leave a loaded host time to answer.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(budgetMs, 100));
     while (std::chrono::steady_clock::now() < deadline) {
         gBau->loop();
         std::vector<uint8_t> wire;
-        while (gPhysical->getSentFrame(wire)) {
+        while (gPhysical->getSentFrame(wire, 0)) {
             datalink::LDataFrame decoded;
             if (datalink::FrameCodec::decodeFrame(wire, decoded).isError() || decoded.tpdu.empty()) {
                 continue;

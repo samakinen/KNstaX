@@ -10,6 +10,7 @@
 #include "knx/platform/network_interface.hpp"
 #include "knx/platform/platform.hpp"
 
+#include <atomic>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -78,7 +79,8 @@ private:
     netip::ip_secure::SecureTunnelingClient::Options options_;
 
     bool initialized_{};
-    PhysicalLayerState state_{PhysicalLayerState::Idle};
+    /// Written by the sender and by the RX task.
+    std::atomic<PhysicalLayerState> state_{PhysicalLayerState::Idle};
 
     ReceiveCallback rxCb_{};
     void* rxCtx_{};
@@ -93,6 +95,11 @@ private:
     uint64_t rxDeadlineMs_{0};
     platform::TimingPlatform* timingPlatform_{nullptr};
     std::mutex rxMutex_;
+    /// One user of client_ at a time: the sender waits for its acknowledgement
+    /// on the socket the RX task polls, and both use the client's buffers and
+    /// sequence counters. Recursive: a received frame's callback may poll
+    /// again. Taken before rxMutex_.
+    std::recursive_mutex clientMutex_;
 };
 
 } // namespace physical

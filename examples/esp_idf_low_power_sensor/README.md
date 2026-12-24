@@ -15,15 +15,18 @@ visualisation that `1` means *open* rather than *on*.
 ## The API this example exists for
 
 ```cpp
-app->setWorkAvailableCallback([]{ /* set a flag; never block */ });
+app->setWorkAvailableCallback([]{ platform.taskNotifyGive(ownerTask); });  // never block
 const auto hint = app->ownerWorkHint();
 if (!hint.hasImmediateWork()) {
-    platform.delay(hint.maxSleepMs.value_or(1000u));   // idle task light-sleeps
+    platform.taskNotifyTake(platform::TaskNotifyClearMode::Clear,
+                            hint.maxSleepMs.value_or(1000u));   // idle task light-sleeps
 }
 ```
 
-`setWorkAvailableCallback()` may fire from the data-link RX context, so it must
-stay non-blocking — set a flag and nothing more.
+`setWorkAvailableCallback()` may fire on the data link's receive task, so it must
+stay non-blocking — wake the task that calls `loop()` and nothing more. Do wake
+it: received telegrams are handled in `loop()`, so a plain delay here would hold
+every answer back until it ends.
 
 `ownerWorkHint().maxSleepMs` accounts for pending cyclic sends and deferred
 transmissions, so honouring it keeps the heartbeat on time while still allowing

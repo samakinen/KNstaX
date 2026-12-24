@@ -14,6 +14,7 @@
 
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <chrono>
 #include <cstring>
 #include <span>
@@ -56,6 +57,7 @@ int main()
     std::atomic<bool> keepaliveReceived{false};
     sockaddr_in lastClient{};
     socklen_t lastLen = sizeof(lastClient);
+    std::mutex clientMutex;  // the server thread writes the address, the test reads it
     sockaddr_in lastTunnelingClient{};
     socklen_t lastTunnelingLen = sizeof(lastTunnelingClient);
 
@@ -79,8 +81,11 @@ int main()
             lastLen = slen;
 
             if (serviceType == 0x0205) {
-                lastTunnelingClient = src;
-                lastTunnelingLen = slen;
+                {
+                    std::lock_guard<std::mutex> lock(clientMutex);
+                    lastTunnelingClient = src;
+                    lastTunnelingLen = slen;
+                }
                 std::vector<uint8_t> resp;
                 writeHeader(resp, 0x0206, 20);
                 resp.push_back(0x01);
@@ -99,8 +104,11 @@ int main()
                 resp.push_back(0x00);
                 ::sendto(srv, resp.data(), resp.size(), 0, reinterpret_cast<sockaddr*>(&src), slen);
             } else if (serviceType == 0x0207) {
-                lastTunnelingClient = src;
-                lastTunnelingLen = slen;
+                {
+                    std::lock_guard<std::mutex> lock(clientMutex);
+                    lastTunnelingClient = src;
+                    lastTunnelingLen = slen;
+                }
                 keepaliveReceived.store(true);
                 std::vector<uint8_t> resp;
                 writeHeader(resp, 0x0208, 8);
@@ -108,8 +116,11 @@ int main()
                 resp.push_back(0x00);
                 ::sendto(srv, resp.data(), resp.size(), 0, reinterpret_cast<sockaddr*>(&src), slen);
             } else if (serviceType == 0x0420 && n >= 10) {
-                lastTunnelingClient = src;
-                lastTunnelingLen = slen;
+                {
+                    std::lock_guard<std::mutex> lock(clientMutex);
+                    lastTunnelingClient = src;
+                    lastTunnelingLen = slen;
+                }
                 const uint8_t seq = buf[8];
                 std::vector<uint8_t> ack;
                 writeHeader(ack, 0x0421, 10);
@@ -364,7 +375,10 @@ int main()
     req.push_back(0x00);
     req.push_back(0x00);
     req.insert(req.end(), cemi.begin(), cemi.end());
-    ::sendto(srv, req.data(), req.size(), 0, reinterpret_cast<sockaddr*>(&lastTunnelingClient), lastTunnelingLen);
+    {
+        std::lock_guard<std::mutex> lock(clientMutex);
+        ::sendto(srv, req.data(), req.size(), 0, reinterpret_cast<sockaddr*>(&lastTunnelingClient), lastTunnelingLen);
+    }
 
     std::atomic<bool> got{false};
     client.setReceiveCallback([&](std::span<const uint8_t> frame) {

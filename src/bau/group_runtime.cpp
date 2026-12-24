@@ -113,13 +113,19 @@ BusAccessUnit::OwnerWorkHint GroupRuntime::ownerWorkHint() const
 {
     OwnerWorkHint hint;
     hint.pendingLoopWorkItems = queuedInboundGroupEventCount();
+    if (_stackPort != nullptr) {
+        hint.pendingLoopWorkItems += _stackPort->receivedFramesWaiting();
+    }
     hint.pendingDeferredWorkItems = _autoResponseQueueCount;
     return hint;
 }
 
 void GroupRuntime::setWorkAvailableCallback(BusAccessUnit::WorkAvailableCallback callback)
 {
-    _workAvailableCallback = std::move(callback);
+    {
+        platform::LocalLock<platform::LocalRecursiveMutex> lock(_wakeMutex);
+        _workAvailableCallback = std::move(callback);
+    }
     if (_stackPort != nullptr) {
         _stackPort->setWorkAvailableCallback([this]() {
             notifyWorkAvailableIfTransitioned();
@@ -130,6 +136,7 @@ void GroupRuntime::setWorkAvailableCallback(BusAccessUnit::WorkAvailableCallback
 
 void GroupRuntime::wakeOwner()
 {
+    platform::LocalLock<platform::LocalRecursiveMutex> lock(_wakeMutex);
     if (_workAvailableCallback) {
         _workAvailableCallback();
     }
@@ -143,8 +150,8 @@ void GroupRuntime::refreshWorkAvailabilityState()
 void GroupRuntime::notifyWorkAvailableIfTransitioned()
 {
     const bool hasImmediateWork = ownerWorkHint().hasImmediateWork();
-    if (!_hadImmediateWork && hasImmediateWork && _workAvailableCallback) {
-        _workAvailableCallback();
+    if (!_hadImmediateWork && hasImmediateWork) {
+        wakeOwner();
     }
     _hadImmediateWork = hasImmediateWork;
 }

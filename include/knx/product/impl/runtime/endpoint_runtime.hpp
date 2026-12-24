@@ -11,6 +11,7 @@
 #include "knx/bau/bau.hpp"
 #include "knx/objects/application_program_object.hpp"
 #include "knx/objects/property_kernel.hpp"
+#include "knx/platform/mutex.hpp"
 #include "knx/platform/platform.hpp"
 #include "knx/config.hpp"
 #if KNX_FEATURE_NETIP
@@ -401,9 +402,12 @@ public:
 
     void setWorkAvailableCallback(WorkAvailableCallback callback)
     {
-        _workAvailableCallback = std::move(callback);
+        {
+            platform::LocalLock<platform::LocalRecursiveMutex> lock(_wakeMutex);
+            _workAvailableCallback = std::move(callback);
+        }
         if (_bau) {
-            _bau->setWorkAvailableCallback([this]() { notifyWorkAvailableIfTransitioned(); });
+            _bau->setWorkAvailableCallback([this]() { notifyExternalWork(); });
         }
 
         refreshWorkAvailabilityState();
@@ -818,7 +822,7 @@ public:
         _bau->management().setFactoryResetCallback([this]() { _bindings.notifyFactoryReset(); });
 
         if (_workAvailableCallback) {
-            _bau->setWorkAvailableCallback([this]() { notifyWorkAvailableIfTransitioned(); });
+            _bau->setWorkAvailableCallback([this]() { notifyExternalWork(); });
         }
 
         const auto init = _bau->init(_config.defaultIndividualAddress,
@@ -961,11 +965,12 @@ public:
     }
 
 public:
-    /// Wake the owner for work that arrived outside the BAU (a KNXnet/IP
-    /// Device Management request). Safe from another task, as the callback
+    /// Wake the owner for work that arrived on another task (a received
+    /// frame, a KNXnet/IP Device Management request). Safe from another task, as the callback
     /// installed by setWorkAvailableCallback() must be.
     void notifyExternalWork()
     {
+        platform::LocalLock<platform::LocalRecursiveMutex> lock(_wakeMutex);
         if (_workAvailableCallback) {
             _workAvailableCallback();
         }
@@ -975,8 +980,8 @@ private:
     void notifyWorkAvailableIfTransitioned()
     {
         const bool hasImmediateWork = ownerWorkHint().hasImmediateWork();
-        if (!_hadImmediateWork && hasImmediateWork && _workAvailableCallback) {
-            _workAvailableCallback();
+        if (!_hadImmediateWork && hasImmediateWork) {
+            notifyExternalWork();
         }
         _hadImmediateWork = hasImmediateWork;
     }
@@ -1022,6 +1027,7 @@ private:
     std::array<PendingBusAction<port_id_type>, kPendingActionCapacity> _pendingActions{};
     ProductPortCore _core;
     bool _programmingModeActive{false};
+    platform::LocalRecursiveMutex _wakeMutex;  ///< guards the callback, see notifyExternalWork()
     WorkAvailableCallback _workAvailableCallback{};
     bool _hadImmediateWork{false};
     bau::BusAccessUnit::TimeSourceFn _timeSource{};

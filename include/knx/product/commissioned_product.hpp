@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <functional>
@@ -1398,7 +1399,7 @@ public:
 #if KNX_SECURE_ENABLED
         _mcTimerStore = std::make_unique<detail::PersistentMcTimerStore>(_knxPersistenceIdentity.storageNamespace);
         physical->setMcTimerStore(_mcTimerStore.get());
-        physical->setLatencySettingsSource([this]() { return secureRoutingLatencySettings(); });
+        physical->setLatencySettingsSource([this]() { return publishedLatencySettings(); });
 #endif
 
         // Kept across the move: the stack port owns the physical for as long
@@ -1474,6 +1475,7 @@ public:
             routing->setSecureRoutingSerial(serial);
         }
         seedSecureRoutingLatencyDefaults();
+        publishLatencySettings();
 
         // A backbone key ETS downloaded before the last restart came back with
         // the KNXnet/IP Parameter Object while the runtime started, but through
@@ -1624,6 +1626,9 @@ public:
     {
         _runtime.loop();
 #if KNX_FEATURE_NETIP
+#if KNX_SECURE_ENABLED
+        publishLatencySettings();
+#endif
         serviceDeviceManagement();
 #endif
 
@@ -2123,6 +2128,13 @@ private:
     /// physical the runtime owns holds a pointer to this server.
     std::unique_ptr<netip::DeviceManagementServer> _deviceManagement{};
 #if KNX_SECURE_ENABLED
+    static constexpr uint32_t kDefaultLatencySettings =
+        (static_cast<uint32_t>(physical::IpRoutingPhysical::LatencySettings{}.latencyToleranceMs) << 8)
+        | physical::IpRoutingPhysical::LatencySettings{}.syncLatencyFraction;
+    /// The secure routing latency settings for the receive task: tolerance << 8 | fraction.
+    std::atomic<uint32_t> _latencySettings{kDefaultLatencySettings};
+#endif
+#if KNX_SECURE_ENABLED
     std::unique_ptr<netip::ip_secure::SecureSessionServer> _secureSessions{};
     bool _sessionSerialSet{false};
 #endif
@@ -2273,10 +2285,28 @@ private:
     }
 
     /// Read on the routing receive task once a second; see
-    /// IpRoutingPhysical::setLatencySettingsSource.
+    /// IpRoutingPhysical::setLatencySettingsSource. The property tables are
+    /// the owner's, so loop() publishes the values and this only reads them.
+    physical::IpRoutingPhysical::LatencySettings publishedLatencySettings() const
+    {
+        const uint32_t packed = _latencySettings.load(std::memory_order_relaxed);
+        physical::IpRoutingPhysical::LatencySettings settings{};
+        settings.latencyToleranceMs = static_cast<uint16_t>(packed >> 8);
+        settings.syncLatencyFraction = static_cast<uint8_t>(packed & 0xFFu);
+        return settings;
+    }
+
+    void publishLatencySettings()
+    {
+        const auto settings = secureRoutingLatencySettings();
+        _latencySettings.store((static_cast<uint32_t>(settings.latencyToleranceMs) << 8) | settings.syncLatencyFraction,
+                               std::memory_order_relaxed);
+    }
+
+    /// The values the property tables hold now. Owner context.
     physical::IpRoutingPhysical::LatencySettings secureRoutingLatencySettings() const
     {
-        // Once a second on the receive task: copied, not allocated.
+        // On every loop(): copied, not allocated.
         physical::IpRoutingPhysical::LatencySettings settings{};
         std::array<uint8_t, 2> tolerance{};
         const auto toleranceLength = _runtime.copyReferenceObjectProperty(
