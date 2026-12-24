@@ -203,6 +203,16 @@ checks the answers, including after a restart.
 CI installs the library and builds and runs the sample. If the sample ever
 needs a change in the stack, that is the defect of section 1.
 
+Writing it found three such defects, now corrected:
+
+- `startCommissionedProduct()` builds and starts the product in one call, which
+  left no moment to add an interface object. The objects are part of the
+  bindings.
+- The receive task assumed that every TP1 backend wakes it, and looked at one
+  that does not only every 10 seconds. `setQueueNotifyCallback()` now returns
+  whether the backend will notify, and the default is no.
+- The installed package did not find ZLIB, nor ask for C++23.
+
 ## 6. Order and status
 
 Each step is pushed when the host, profile, sanitizer, thread, size, ESP-IDF
@@ -213,4 +223,4 @@ and firmware checks pass.
 | 1 | Section 2 | done |
 | 2 | Section 3 | done |
 | 3 | Section 4 | done |
-| 4 | Section 5 | planned |
+| 4 | Section 5 | done |

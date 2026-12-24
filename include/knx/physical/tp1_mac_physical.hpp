@@ -109,7 +109,8 @@ public:
     size_t rxQueueOverflowDrops() const { return _rxOverflowDropsTotal.load(std::memory_order_relaxed); }
 
     void setReceiveCallback(ReceiveCallback callback, void* context);
-    void setQueueNotifyCallback(QueueNotifyCallback callback, void* context);
+    /// @return see Tp1MediumBackend::setQueueNotifyCallback().
+    bool setQueueNotifyCallback(QueueNotifyCallback callback, void* context);
     void setTimingPlatform(platform::TimingPlatform* timingPlatform);
     void setTxOutcomeTimeoutMs(uint32_t timeoutMs);
     uint32_t txOutcomeTimeoutMs() const;

@@ -9,6 +9,11 @@ for ETS-commissioned product firmware.
 
 ---
 
+> Does the device need something the stack does not have: a datapoint type, an
+> interface object, a storage chip, a transceiver? None of these takes a change
+> to the stack. [`examples/custom_product`](../../examples/custom_product/) has
+> one of each.
+
 ## Architecture Overview
 
 The product layer has two tiers.

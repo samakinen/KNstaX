@@ -154,12 +154,28 @@ public:
     }
 
     virtual util::Result<void> setBusMonitorMode(bool enabled) = 0;
+    /// Called often by the stack, from its receive task or loop(), and while it
+    /// waits for the outcome of a frame it sends: the place to report events
+    /// (setEventCallback()) for what happened since the last call.
     virtual util::Result<void> service() = 0;
     virtual util::Result<void> setOwnAddress([[maybe_unused]] uint16_t addressRaw) { return util::Result<void>::ok(); }
 
-    virtual void setQueueNotifyCallback(QueueNotifyCallback callback, void* context) {
+    /**
+     * @brief Register the wake-up for the stack's receive task
+     *
+     * A backend that learns of received octets or frames by itself, in an
+     * interrupt or a task, calls @p callback then, and returns true: the
+     * stack's receive task sleeps until it does. Null unregisters.
+     *
+     * The default returns false: the stack calls service() every 10 ms. That
+     * works, at the price of the wake-ups and of up to 10 ms for each frame.
+     * Without a receive task (bare metal) service() is called from loop(), and
+     * this makes no difference.
+     */
+    virtual bool setQueueNotifyCallback(QueueNotifyCallback callback, void* context) {
         (void)callback;
         (void)context;
+        return false;
     }
 
     // ── ACK decision inputs (task context, ahead of time) ──────────────────

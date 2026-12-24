@@ -184,8 +184,9 @@ util::Result<void> BitBangMediumBackendAdapter::requestDiagnosticsSnapshot() {
     return util::Result<void>::ok();
 }
 
-void BitBangMediumBackendAdapter::setQueueNotifyCallback(QueueNotifyCallback callback, void* context) {
+bool BitBangMediumBackendAdapter::setQueueNotifyCallback(QueueNotifyCallback callback, void* context) {
     _driver.setQueueNotifyCallback(callback, context);
+    return true;
 }
 
 util::Result<void> BitBangMediumBackendAdapter::service() {

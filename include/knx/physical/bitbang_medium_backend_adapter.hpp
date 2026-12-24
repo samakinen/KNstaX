@@ -50,7 +50,7 @@ public:
 
     util::Result<void> requestDiagnosticsSnapshot() override;
 
-    void setQueueNotifyCallback(QueueNotifyCallback callback, void* context);
+    bool setQueueNotifyCallback(QueueNotifyCallback callback, void* context) override;
 
 private:
     static void rxShim(std::span<const uint8_t> frame, void* context);

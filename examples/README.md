@@ -44,6 +44,11 @@ Built by `knx_sdk_example_contracts` and gated by `knx_sdk_release_gate`.
 | [`ip_routing_device/`](ip_routing_device/) | An **end device** reached over KNXnet/IP routing multicast via `IpRoutingOptions`. "Routing" is the transport mode here, not forwarding between subnetworks — for that, see `tp1_line_coupler/`. |
 | [`tp1_ip_interface/`](tp1_ip_interface/) | KNXnet/IP interface via `IpTunnelingOptions`. |
 
+[`custom_product/`](custom_product/) is built differently: a project of its own
+on an installed KNstaX, with a datapoint type, an interface object, a storage
+class and a bus driver that the stack does not have. Start there when a device
+needs something KNstaX does not offer.
+
 ```bash
 cmake -S . -B build_examples -DKNX_BUILD_EXAMPLES=ON
 cmake --build build_examples -j

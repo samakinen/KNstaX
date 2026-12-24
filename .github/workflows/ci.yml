@@ -420,6 +420,38 @@ jobs:
           . "$IDF_PATH/export.sh"
           idf.py -DIDF_TARGET=${{ matrix.target }} build
 
+  # A product with its own datapoint type, interface object, storage and bus
+  # driver, on the installed library: what a new device needs must be possible
+  # without a change to the stack.
+  custom-product:
+    name: Product on the installed library
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build libmbedtls-dev zlib1g-dev
+
+      - name: Build and install the library
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/knstax"
+          cmake --build build -j"$(nproc)"
+          cmake --install build
+
+      - name: Build the product
+        run: |
+          cp -r examples/custom_product "$RUNNER_TEMP/product"
+          cmake -S "$RUNNER_TEMP/product" -B "$RUNNER_TEMP/product_build" -G Ninja \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/knstax" "-DCMAKE_CXX_FLAGS=-Wall -Wextra -Werror"
+          cmake --build "$RUNNER_TEMP/product_build"
+
+      - name: Run it
+        run: ctest --test-dir "$RUNNER_TEMP/product_build" --output-on-failure
+
   ci-passed:
     name: CI passed
     if: always()
@@ -434,6 +466,7 @@ jobs:
       - interop
       - fuzz
       - esp-idf
+      - custom-product
     runs-on: ubuntu-24.04
     steps:
       - name: Every job succeeded

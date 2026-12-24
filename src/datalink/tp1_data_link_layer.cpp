@@ -98,8 +98,8 @@ util::Result<void> Tp1DataLinkLayer::init(const IndividualAddress& ownAddress) {
         }
 
         if (_physicalPort.setQueueNotifyCallback) {
-            _physicalPort.setQueueNotifyCallback(_physicalPort.context,
-                physicalQueueNotifyCallback, this);
+            _mediumNotifies.store(_physicalPort.setQueueNotifyCallback(_physicalPort.context,
+                                                                       physicalQueueNotifyCallback, this));
         }
     }
     
@@ -126,7 +126,7 @@ void Tp1DataLinkLayer::close() {
         // callback under its interrupt lock, so once this returns no
         // interrupt can still reach this object.
         if (_physicalPort.setQueueNotifyCallback) {
-            _physicalPort.setQueueNotifyCallback(_physicalPort.context,
+            (void)_physicalPort.setQueueNotifyCallback(_physicalPort.context,
                 physical::Tp1MediumBackend::QueueNotifyCallback(), nullptr);
         }
 
@@ -893,11 +893,10 @@ void Tp1DataLinkLayer::rxTaskFunc(void* param) {
     // a queue) or not at all, and the task waits on the notification instead —
     // with a long timeout when there is a notifier to wake it, and a short one
     // when the only way to find out is to look.
-    const uint32_t pollTimeoutMs = self->_physicalPort.hasQueueNotify
-        ? kRxTaskPollTimeoutMs
-        : kRxTaskNoNotifyPollMs;
-
+    // Asked every time: the notifier is registered once this task exists.
     while (!self->_rxTaskStopRequested.load()) {
+        const uint32_t pollTimeoutMs =
+            self->_mediumNotifies.load() ? kRxTaskPollTimeoutMs : kRxTaskNoNotifyPollMs;
         (void)self->_platform.taskNotifyTake(platform::TaskNotifyClearMode::Clear,
                                              pollTimeoutMs);
         if (self->_rxTaskStopRequested.load()) {
@@ -941,7 +940,7 @@ void Tp1DataLinkLayer::receiveForOwner(uint32_t waitMs) {
         // Until the owner is done with the frame the medium's own queue takes
         // what arrives (and answers BUSY when it fills up), so it is kept
         // moving here: the owner may be busy for a whole flash save.
-        const uint32_t pumpMs = _physicalPort.hasQueueNotify ? kRxTaskMediumWaitMs : kRxTaskNoNotifyPollMs;
+        const uint32_t pumpMs = _mediumNotifies.load() ? kRxTaskMediumWaitMs : kRxTaskNoNotifyPollMs;
         while (_handoverReady.load(std::memory_order_acquire) && !_rxTaskStopRequested.load()) {
             (void)_platform.taskNotifyTake(platform::TaskNotifyClearMode::Clear, pumpMs);
             if (_physicalPort.pumpMedium != nullptr) {

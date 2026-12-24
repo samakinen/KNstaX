@@ -40,6 +40,9 @@ change the API, and **Changed** and **Removed** say what to do about it.
   other tools reach by the usual services, several instances of a type, access
   levels, and values stored with the device's configuration
   (`KNX_PRODUCT_INTERFACE_OBJECTS`, 0 in the `tp1-*` profiles).
+- `examples/custom_product`: a product with a datapoint type, an interface
+  object, storage and a bus driver of its own, on the installed library. CI
+  builds and runs it.
 - The datapoint catalogue has every sub-type of 03/07/02 whose layout the
   stack knows, over 300, and new codecs: DPT 23, 25, 26, 27, 29 (64-bit
   energy), 30, 206, 217, 219, 221, 222, 225, 235, 238, 249 to 254 (tunable
@@ -122,6 +125,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
   follows the log is not blank.
 - Closing a tunnel could hang for a keepalive interval.
 - Several DPT codecs encoded or decoded values wrongly.
+- A TP1 backend of the product's own that did not call the queue notify callback
+  was looked at only every 10 seconds on a platform with a receive task.
+  `Tp1MediumBackend::setQueueNotifyCallback()` now returns whether the backend
+  notifies; an override has to return `true`.
+- `find_package(KNstaX)` finds ZLIB by itself, and the target asks for C++23.
 - An extended function property request with a property identifier above 255
   reached the property with the identifier modulo 256.
 - The ETS product gave text and colour objects (DPT 16, 19, 232 and others)

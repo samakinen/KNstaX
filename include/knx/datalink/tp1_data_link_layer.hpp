@@ -531,7 +531,8 @@ private:
         util::Result<ProgressState> (*pollReceive)(void*){nullptr};
         util::Result<std::span<const uint8_t>> (*receivedFrameView)(void*){nullptr};
         void (*setReceiveCallback)(void*, physical::ReceiveCallback, void*){nullptr};
-        void (*setQueueNotifyCallback)(void*, physical::Tp1MediumBackend::QueueNotifyCallback, void*){nullptr};
+        /// Returns whether the physical will notify; see _mediumNotifies.
+        bool (*setQueueNotifyCallback)(void*, physical::Tp1MediumBackend::QueueNotifyCallback, void*){nullptr};
         physical::PhysicalLayerState (*getState)(const void*){nullptr};
         util::Result<void> (*setBusMonitorMode)(void*, Toggle){nullptr};
         util::Result<void> (*setOwnAddress)(void*, uint16_t){nullptr};
@@ -544,11 +545,6 @@ private:
 #endif
         /// The medium repeats frames itself; null or false: this layer repeats.
         bool (*mediumRepeats)(const void*){nullptr};
-        // True when the physical can notify the RX task about queued frames.
-        // Physicals without it (e.g. the IP adapters, which only surface
-        // frames when polled) are polled on a short interval instead of the
-        // long notify timeout.
-        bool hasQueueNotify{false};
         /// Takes in what the medium has queued without touching the frame
         /// last handed out; null when the medium buffers by itself.
         void (*pumpMedium)(void*){nullptr};
@@ -594,13 +590,14 @@ private:
             .setReceiveCallback = [](void* context, physical::ReceiveCallback callback, void* callbackContext) {
                 static_cast<ConcretePhysical*>(context)->setReceiveCallback(std::move(callback), callbackContext);
             },
-            .setQueueNotifyCallback = [](void* context, physical::Tp1MediumBackend::QueueNotifyCallback callback, void* callbackContext) {
+            .setQueueNotifyCallback = [](void* context, physical::Tp1MediumBackend::QueueNotifyCallback callback, void* callbackContext) -> bool {
                 if constexpr (requires(ConcretePhysical* p) { p->setQueueNotifyCallback(callback, callbackContext); }) {
-                    static_cast<ConcretePhysical*>(context)->setQueueNotifyCallback(callback, callbackContext);
+                    return static_cast<ConcretePhysical*>(context)->setQueueNotifyCallback(callback, callbackContext);
                 } else {
                     (void)context;
                     (void)callback;
                     (void)callbackContext;
+                    return false;
                 }
             },
             .getState = [](const void* context) -> physical::PhysicalLayerState {
@@ -658,9 +655,6 @@ private:
                     return false;
                 }
             },
-            .hasQueueNotify = requires(ConcretePhysical* p,
-                                       physical::Tp1MediumBackend::QueueNotifyCallback cb,
-                                       void* ctx) { p->setQueueNotifyCallback(cb, ctx); },
             .pumpMedium = [] {
                 if constexpr (requires(ConcretePhysical* p) { p->pumpMedium(); }) {
                     return +[](void* context) { static_cast<ConcretePhysical*>(context)->pumpMedium(); };
@@ -744,6 +738,10 @@ private:
     [[gnu::always_inline]] platform::TaskHandle rxTask() const { return __atomic_load_n(&_rxTask, __ATOMIC_ACQUIRE); }
     void setRxTask(platform::TaskHandle task) { __atomic_store_n(&_rxTask, task, __ATOMIC_RELEASE); }
     std::atomic<bool> _rxTaskStopRequested{false};
+    /// The physical wakes the RX task for what it queued. One that does not
+    /// (the IP adapters, a backend without a notifier) only surfaces frames
+    /// when polled, so the task then looks on a short interval.
+    std::atomic<bool> _mediumNotifies{false};
 
     struct TxOperationState {
         bool active{false};

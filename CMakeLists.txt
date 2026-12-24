@@ -466,6 +466,9 @@ else()
         $<INSTALL_INTERFACE:include>
     )
 
+    # The headers are C++23 too: a product that links the library compiles as such.
+    target_compile_features(knx_core PUBLIC cxx_std_23)
+
     target_link_libraries(knx_core PUBLIC
         ${PLATFORM_LIBS}
     )

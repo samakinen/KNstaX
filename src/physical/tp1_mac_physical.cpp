@@ -378,8 +378,8 @@ void Tp1MacPhysical::setReceiveCallback(ReceiveCallback callback, void* context)
              context);
 }
 
-void Tp1MacPhysical::setQueueNotifyCallback(QueueNotifyCallback callback, void* context) {
-    _backend->setQueueNotifyCallback(callback, context);
+bool Tp1MacPhysical::setQueueNotifyCallback(QueueNotifyCallback callback, void* context) {
+    return _backend->setQueueNotifyCallback(callback, context);
 }
 
 void Tp1MacPhysical::setTimingPlatform(platform::TimingPlatform* timingPlatform) {

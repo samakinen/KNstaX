@@ -171,6 +171,42 @@ private:
     std::vector<uint8_t> _lastSentFrame{};
 };
 
+/// A driver that does the least the interface asks for: it has no way to wake
+/// the stack, and hands over what it has when it is serviced.
+class QuietTp1Backend final : public knx::physical::Tp1MediumBackend {
+public:
+    util::Result<void> init(const knx::physical::Tp1MediumConfig&) override { return util::Result<void>::ok(); }
+    void close() override {}
+    util::Result<size_t> sendFrame(std::span<const uint8_t> octets) override {
+        ++sent;
+        return octets.size();
+    }
+    void setEventCallback(knx::physical::Tp1EventCallback callback, void* context) override {
+        _callback = std::move(callback);
+        _context = context;
+    }
+    knx::physical::Tp1MediumState getState() const override { return knx::physical::Tp1MediumState::Idle; }
+    knx::physical::Tp1CapabilityProfile getCapabilities() const override { return {}; }
+    util::Result<void> setBusMonitorMode(bool) override { return util::Result<void>::ok(); }
+    util::Result<void> service() override {
+        if (pending.exchange(false)) {
+            knx::physical::Tp1RxEvent event;
+            event.type = knx::physical::Tp1RxEventType::TelegramEnd;
+            event.frame = frame;
+            _callback(event, _context);
+        }
+        return util::Result<void>::ok();
+    }
+
+    std::vector<uint8_t> frame;
+    std::atomic<bool> pending{false};
+    std::atomic<int> sent{0};
+
+private:
+    knx::physical::Tp1EventCallback _callback{};
+    void* _context{nullptr};
+};
+
 } // namespace
 
 
@@ -896,6 +932,28 @@ void test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses(vo
     hint = bauInstance->ownerWorkHint();
     TEST_ASSERT_FALSE(hint.hasImmediateWork());
     TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(hint.pendingDeferredWorkItems));
+}
+
+// The receive task used to assume that every TP1 backend wakes it, and looked
+// at one that does not only every ten seconds.
+void test_bau_receives_from_a_backend_that_does_not_notify(void) {
+    auto owned = std::make_unique<QuietTp1Backend>();
+    auto* backend = owned.get();
+    knx::platform::LinuxPlatform platform;
+    knx::bau::BusAccessUnit bau(platform, std::unique_ptr<knx::physical::Tp1MediumBackend>(std::move(owned)));
+    TEST_ASSERT_TRUE(bau.init(IndividualAddress(1, 1, 10)).isOk());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));  // the receive task is in its wait
+
+    // A_PropertyValue_Read of PID_OBJECT_TYPE of the Device Object, without
+    // acknowledge; the answer shows that it arrived.
+    backend->frame = withChecksum({0x88, 0x11, 0x0B, 0x11, 0x0A, 0x65, 0x03, 0xD5, 0x00, 0x01, 0x10, 0x01});
+    backend->pending = true;
+    for (int i = 0; i < 2000 && backend->sent == 0; ++i) {
+        bau.loop();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    TEST_ASSERT_TRUE(backend->sent > 0);
+    bau.close();
 }
 
 // The stack has one owner. A management request is answered from loop() and
@@ -2250,6 +2308,7 @@ int main(void) {
     RUN_TEST(test_bau_deferred_auto_group_value_response_requires_explicit_progression);
     RUN_TEST(test_bau_deferred_auto_group_value_response_drops_newest_when_full);
     RUN_TEST(test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses);
+    RUN_TEST(test_bau_receives_from_a_backend_that_does_not_notify);
     RUN_TEST(test_bau_management_request_is_served_by_the_owner_loop_only);
 
     return UNITY_END();
