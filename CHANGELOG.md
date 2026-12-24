@@ -1,0 +1,85 @@
+# Changelog
+
+What a product built on KNstaX notices. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/): before 1.0 a minor version may
+change the API, and **Changed** and **Removed** say what to do about it.
+
+## [Unreleased]
+
+### Added
+
+- **Bare-metal Cortex-M** without an RTOS or a crypto library
+  (`KNX_PLATFORM=baremetal`, `CooperativePlatform`), with a reference port for
+  the GD32F103 in `ports/gd32f1`.
+- **TP-UART2** backend over a board's UART HAL, with bus power-fail handling.
+- `FlashLogPersistence`: power-cut-safe storage for MCUs without NVS.
+- Kconfig as the configuration of standalone builds too, with profiles, table
+  capacities, optional features and heap policies. `tp1-small` fits a part
+  with 128 KiB of flash and 20 KiB of RAM.
+- Data Secure on such parts: portable AES-128, fixed-capacity key tables, a
+  seeded random source, device certificate helpers, and sending sequence
+  numbers that are never reused after a reset or a power cut.
+- KNX IP devices: KNXnet/IP Device Management (version 1) over UDP and TCP,
+  plain or in a KNXnet/IP Secure session, so that a secured backbone can be
+  commissioned. Not yet run against ETS.
+- ETS parameters as a `constexpr` layout read in place from the downloaded
+  image, and the ETS product file built with the firmware from the same
+  definition and configuration.
+- `ProgrammingControls`, factory reset from the device, `PID_IO_LIST`, access
+  levels from the profile tables, group object diagnostics.
+- Coupler: persisted filter table and configuration, Type 3 filter loading.
+- Fuzz targets for everything that decodes received or stored octets
+  (`fuzz/`), and ThreadSanitizer, fuzzing and ESP-IDF builds in CI.
+- `SECURITY.md`: how to report a vulnerability.
+
+### Changed
+
+- **Received frames are handled in `loop()`**, no longer on the receive task.
+  Nothing is answered while `loop()` is not called: an owner that sleeps must
+  be woken by the work-available callback, and its stack needs room for
+  management and Data Secure. On ESP-IDF, set
+  `CONFIG_ESP_MAIN_TASK_STACK_SIZE` (the examples use 12288) when `app_main`
+  calls `loop()`.
+- One error type, `util::ErrorCode`, in every `Result`.
+- Configuration made before `init()` is the factory default.
+- Group objects transmit on their first association only.
+- Property reads are refused below the access level the profile requires.
+- ESP32 parts with one timer per group drive it at register level (with an
+  ESP-IDF that names the count, such as 6.1; the driver is used otherwise).
+
+### Removed
+
+- The old ESP32 TPUART backend. The new TP-UART2 backend has no ESP-IDF UART
+  HAL.
+- The previous parameter model; see the
+  [product authoring guide](docs/reference/product_authoring_guide.md).
+
+### Fixed
+
+- Data races between the receive task and `loop()`, among them a restart
+  during a save that could write the same bank twice.
+- A TP1 transmit handover race that could stop all sending.
+- `FlashLog`: records of an older life behind the end of the log could become
+  readable again and win over newer ones. The bank is now closed when what
+  follows the log is not blank.
+- Closing a tunnel could hang for a keepalive interval.
+- Several DPT codecs encoded or decoded values wrongly.
+- The stack did not compile with Clang or with ESP-IDF 5.3, both documented as
+  supported.
+
+### Security
+
+- A cEMI frame, for example in a KNXnet/IP routing telegram, could make the
+  decoder read one octet past the end of the received data. The frame was then
+  refused.
+- Importing a crafted `.knxprod` could read far past the end of the file (host
+  tools only).
+- `PID_BACKBONE_KEY` could be read in plain. Keys and password hashes are now
+  never readable, and are written only with the Tool Key.
+
+## [0.3.0-alpha] - 2026-08-20
+
+The first public state of the repository; it was not tagged.
+
+[Unreleased]: https://github.com/samakinen/KNstaX/commits/main

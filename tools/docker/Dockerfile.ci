@@ -1,5 +1,6 @@
-# The packages of every job in .github/workflows/ci.yml on the runner's Ubuntu,
-# so that any CI job can be repeated locally:
+# The packages of the jobs in .github/workflows/ci.yml on the runner's Ubuntu, so
+# that they can be repeated locally (the esp-idf job uses the espressif/idf
+# images instead):
 #
 #   docker build -t knstax-ci -f tools/docker/Dockerfile.ci tools/docker
 #   docker run --rm -v "$PWD":/src -w /src knstax-ci ./build.sh test
@@ -14,7 +15,7 @@ ENV DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 LANG=C.UTF-8
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-        g++ cmake ninja-build git ca-certificates \
+        g++ g++-14 clang-19 libclang-rt-19-dev llvm-19 cmake ninja-build git ca-certificates \
         libmbedtls-dev zlib1g-dev \
         python3 python3-xmlschema python3-venv python3-pip \
         gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib \

@@ -4,10 +4,11 @@
 # Host build and test suite (also under the host-small and host-minimal
 # profiles), the same suite under ASan/UBSan, the media gates (including the
 # configuration the Habinari knxip image ships), the bare-metal size gate (one
-# reference device per profile and core), and the KNXnet/IP interop harness.
-# Everything here runs on a stock Ubuntu runner: no
-# ESP-IDF and no hardware. The ESP-IDF build of the stack is exercised by the
-# firmware job of the Habinari project, which builds every image that ships.
+# reference device per profile and core), the KNXnet/IP interop harness, the
+# fuzz targets, and the ESP-IDF examples on the oldest and the newest supported
+# ESP-IDF. Nothing here runs on hardware.
+#
+# "CI passed" at the end is the one check that branch rules require.
 
 name: CI
 
@@ -15,9 +16,16 @@ on:
   push:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**']
+  # Every pull request, documentation too: a required check that never starts
+  # would block it.
   pull_request:
-    paths-ignore: ['**.md', 'docs/**']
+  # Weekly: longer fuzzing, and notice when the runner image or a tool moves.
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 # A newer push to the same branch or pull request makes the older run moot.
 concurrency:
@@ -39,7 +47,10 @@ jobs:
           - secure: "ON"
             tunneling: "OFF"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+
+      - name: Version and changelog are consistent
+        run: python3 scripts/ci/check_release.py
 
       - name: Install dependencies
         run: |
@@ -75,7 +86,7 @@ jobs:
           - profile: host-minimal
             ctest_args: -LE needs-full-capacity
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -99,22 +110,25 @@ jobs:
   # The stack has one owner, the task that calls loop(); the receive tasks only
   # fetch frames for it. ThreadSanitizer fails the run when anything else
   # touches the stack's state from a second thread.
+  # GCC 14: the runtime of GCC 13 does not know pthread_mutex_clocklock, which
+  # std::timed_mutex uses, and reports every such lock as an error.
   thread-sanitizer:
     name: Host CTest under ThreadSanitizer
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ninja-build libmbedtls-dev zlib1g-dev python3-xmlschema
+            g++-14 ninja-build libmbedtls-dev zlib1g-dev python3-xmlschema
 
       # -Wno-tsan: std::atomic_thread_fence is not modelled, and GCC says so.
       - name: Configure
         run: >
           cmake -S . -B build_tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON
+          -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14
           "-DCMAKE_CXX_FLAGS=-fsanitize=thread -O1 -g -Wno-tsan"
           "-DCMAKE_C_FLAGS=-fsanitize=thread -O1 -g"
           -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread
@@ -156,7 +170,7 @@ jobs:
             variant: secure
             cpu: cortex-m3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -204,7 +218,7 @@ jobs:
 
       - name: Upload the gate report and map file
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: size-gate-${{ matrix.id }}
           if-no-files-found: warn
@@ -222,7 +236,7 @@ jobs:
     name: Reference port (gd32f1)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -238,7 +252,7 @@ jobs:
             -DKNX_GD32F1_WERROR=ON
           cmake --build build_port
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: gd32f1-example
           path: |
@@ -253,7 +267,7 @@ jobs:
       ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:abort_on_error=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -296,7 +310,7 @@ jobs:
               -DKNX_FEATURE_TUNNELING=OFF -DKNX_FEATURE_VIRTUAL_BUS=OFF
               -DKNX_FEATURE_ETS_TOOLING=OFF -DKNX_ENABLE_TEST_HOOKS=OFF
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -314,7 +328,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -339,3 +353,90 @@ jobs:
 
       - name: Interop suite
         run: ctest --test-dir build_interop -R interop_pytest --output-on-failure
+
+  # Coverage-guided fuzzing of every decoder that reads octets from the bus,
+  # the network, a file or flash (fuzz/README.md). It is also the build with
+  # Clang. The committed corpus itself runs in every CTest job above.
+  fuzz:
+    name: Fuzzing (libFuzzer, Clang)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 libclang-rt-19-dev llvm-19 ninja-build libmbedtls-dev zlib1g-dev
+
+      - name: Configure
+        run: >
+          cmake -S . -B build_fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DKNX_BUILD_FUZZERS=ON -DBUILD_TESTS=OFF
+          -DCMAKE_C_COMPILER=clang-19 -DCMAKE_CXX_COMPILER=clang++-19
+
+      - name: Build
+        run: cmake --build build_fuzz -j"$(nproc)"
+
+      - name: Fuzz
+        env:
+          ASAN_SYMBOLIZER_PATH: /usr/bin/llvm-symbolizer-19
+        run: scripts/ci/run_fuzzers.sh build_fuzz ${{ github.event_name == 'schedule' && 900 || 60 }}
+
+      - name: Upload the failing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-findings
+          if-no-files-found: ignore
+          path: |
+            build_fuzz/fuzz-findings
+            build_fuzz/fuzz-logs
+
+  # The examples, on the oldest ESP-IDF that idf_component.yml allows and on
+  # the newest one used, each for an Xtensa and a RISC-V part: the two families
+  # declare the registers of the bit-bang backend differently.
+  esp-idf:
+    name: ESP-IDF ${{ matrix.idf }}, ${{ matrix.target }} (${{ matrix.example }})
+    runs-on: ubuntu-24.04
+    container: espressif/idf:${{ matrix.idf }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { idf: v5.3, target: esp32, example: esp_idf_switch }
+          - { idf: v5.3, target: esp32c6, example: esp_idf_low_power_sensor }
+          - { idf: v6.1, target: esp32, example: esp_idf_switch }
+          - { idf: v6.1, target: esp32c6, example: esp_idf_temperature_sensor }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        shell: bash
+        working-directory: examples/${{ matrix.example }}
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py -DIDF_TARGET=${{ matrix.target }} build
+
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs:
+      - host
+      - host-profiles
+      - thread-sanitizer
+      - size-gate
+      - reference-port
+      - sanitizers
+      - media-gating
+      - interop
+      - fuzz
+      - esp-idf
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
