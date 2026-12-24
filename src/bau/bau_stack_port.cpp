@@ -148,7 +148,9 @@ public:
 #endif  // KNX_FEATURE_NETIP
 #if KNX_ENABLE_TEST_HOOKS
             } else if (_testPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_testPhysical, ownerDeliveredConfig());
+                auto config = ownerDeliveredConfig();
+                config.enableRxTask = config.enableRxTask && !_testPhysical->polledReceive();
+                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_testPhysical, config);
 #endif
             } else {
                 return util::Result<void>::err(util::ErrorCode::InvalidParameter);
@@ -316,13 +318,13 @@ BusAccessStackPort::BusAccessStackPort(platform::Platform& platform,
     , _secondaryMedium(std::move(secondary))
 {
 }
-#else
+#endif
+
 BusAccessStackPort::BusAccessStackPort(platform::Platform& platform, std::unique_ptr<Medium> primary)
     : _platform(platform)
     , _medium(std::move(primary))
 {
 }
-#endif
 
 BusAccessStackPort::~BusAccessStackPort() = default;
 

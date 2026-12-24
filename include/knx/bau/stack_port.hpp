@@ -67,15 +67,14 @@ public:
     /// in bau_stack_port.cpp; only the create*StackPort factories make one.
     class Medium;
 
-#if KNX_FEATURE_COUPLER
-    /// Build a stack port over @p primary. A non-null @p secondary makes it a
-    /// coupler routing between the two. Use the create*StackPort factories.
-    BusAccessStackPort(platform::Platform& platform,
-                       std::unique_ptr<Medium> primary,
-                       std::unique_ptr<Medium> secondary = nullptr);
-#else
     /// Build a stack port over @p primary. Use the create*StackPort factories.
     BusAccessStackPort(platform::Platform& platform, std::unique_ptr<Medium> primary);
+#if KNX_FEATURE_COUPLER
+    /// As above; a non-null @p secondary makes it a coupler routing between the
+    /// two. Not a default argument: that would need Medium complete here.
+    BusAccessStackPort(platform::Platform& platform,
+                       std::unique_ptr<Medium> primary,
+                       std::unique_ptr<Medium> secondary);
 #endif
     ~BusAccessStackPort();
 

@@ -289,6 +289,11 @@ public:
     const physical::GroupAckFilter* groupAckFilter() const { return _groupAckFilter; }
 #endif
 
+    /// Let the stack port poll for frames in loop() instead of on a receive
+    /// task, so that a run on one thread is repeatable. Set before the start.
+    void setPolledReceive(bool polled) { _polledReceive = polled; }
+    bool polledReceive() const { return _polledReceive; }
+
     void queueAsyncOutcome(physical::TxOutcomeState outcome)
     {
         std::lock_guard<std::mutex> lock(_mutex);
@@ -300,6 +305,7 @@ private:
     const physical::GroupAckFilter* _groupAckFilter{nullptr};
 #endif
     bool _open{false};
+    bool _polledReceive{false};
     size_t _txCount{0};
     physical::PhysicalLayerState _state{physical::PhysicalLayerState::Idle};
     physical::ReceiveCallback _callback{};
