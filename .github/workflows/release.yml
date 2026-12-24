@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2025-2026 Sami Mäkinen
+#
+# A pushed tag v<version> becomes a GitHub release whose text is that version's
+# CHANGELOG.md entry. The procedure is docs/reference/releasing.md.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    name: GitHub release
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: The tag, the version and the changelog agree
+        run: python3 scripts/ci/check_release.py --tag "$TAG" --notes "$RUNNER_TEMP/notes.md"
+
+      - name: The commit is on main and CI passed on it
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "::error::$TAG is not on main"; exit 1; }
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          [ "$passed" -gt 0 ] ||
+            { echo "::error::CI has not passed on $GITHUB_SHA; run this job again once it has"; exit 1; }
+
+      - name: Create the release
+        run: |
+          case "$TAG" in *-*) set -- --prerelease ;; *) set -- ;; esac
+          gh release create "$TAG" --verify-tag --title "KNstaX ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" "$@"
