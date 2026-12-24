@@ -5,7 +5,7 @@
 
 | | |
 |---|---|
-| Status | **In progress**, 4 December 2026: phase A, most of phases B and C, and the size work of §8 done (§7); KNXnet/IP Device Management, the cEMI Server object, PHYS_IACK and the structural optimisations open. Bench checks of §5 not run (no bus) |
+| Status | **In progress**, 4 December 2026: phase A, most of phases B and C, and the size work of §8 done (§7); KNXnet/IP Device Management v1 (plain and secured) and PHYS_IACK done too; its version 2, the cEMI Server object and some structural optimisations open. Bench checks of §5 not run (no bus) |
 | Goal | KNstaX feature complete for the profiles it presents (System B 07B0 on TP1, KNX IP Device Class C, the TP1 coupler), as close to the specification as the hardware at hand allows, and leaner on the hot paths |
 | Builds on | [knx_conformance_status.md](../reference/knx_conformance_status.md) "Known gaps", [tp1_bitbang_isr.md](../reference/tp1_bitbang_isr.md) §9, [cortex-m-tpuart2-support.md](cortex-m-tpuart2-support.md) §3.8, [memory-reductions.md](memory-reductions.md) |
 

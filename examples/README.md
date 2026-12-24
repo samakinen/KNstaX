@@ -28,11 +28,9 @@ idf.py build flash monitor
 before connecting to a live installation.** An inverted TX polarity holds the
 bus dominant and takes down the whole line, not just your device.
 
-KNstaX's CI does not build these. After a change to the bit-bang backend, build
-one by hand for both an xtensa and a RISC-V target: the two SoC families
-declare the GPIO registers the backend writes differently. (The
-[Habinari](https://github.com/samakinen/habinari-firmware) CI builds its
-ESP32-C6 firmware against KNstaX, which covers the RISC-V side.)
+CI builds each of them, on ESP-IDF 5.3 and 6.1 and for both an Xtensa and a
+RISC-V part between them: the two SoC families declare the GPIO registers the
+bit-bang backend writes differently. It does not run them.
 
 ## Host examples
 

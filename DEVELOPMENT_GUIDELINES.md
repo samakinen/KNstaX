@@ -438,6 +438,10 @@ that are hard to stage physically, and a wire-level interop harness using `xknx`
 as an independent peer. Neither substitutes for HIL validation on real
 transceivers.
 
+Code that decodes octets from the bus, the network, flash or a file is reached
+by a fuzz target ([fuzz/README.md](fuzz/README.md)). A new decoder gets one, or
+a place in an existing one, and what fuzzing finds gets a unit test as well.
+
 ---
 
 ## Performance and memory safety
@@ -449,7 +453,8 @@ transceivers.
 - Always bound-check. Prefer `std::span` or range-checked accessors.
 - Initialise every variable; release every resource in a destructor.
 - AddressSanitizer and UndefinedBehaviorSanitizer run over the whole host
-  suite in CI (the `sanitizers` job) — keep them clean.
+  suite in CI (the `sanitizers` job), and ThreadSanitizer in its own — keep
+  them clean.
 
 ---
 
@@ -466,7 +471,7 @@ Before committing:
 - Unit and integration tests pass
 - Stubs marked `[STUB]` with a TODO, and absent from feature claims
 - Specification compliance verified against a cited clause
-- Docs updated alongside the code
+- Docs updated alongside the code, and `CHANGELOG.md` when a product notices
 - A new setter follows the configuration-before-`init()` rule and says which case it is
 
 For a TP1 change, additionally:
@@ -484,6 +489,7 @@ For a TP1 change, additionally:
 | A KNX service or interface object gains/loses behaviour | [docs/reference/knx_conformance_status.md](docs/reference/knx_conformance_status.md) |
 | Architectural consequence | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | User-facing capability | [README.md](README.md) |
+| Anything a product notices when it upgrades | [CHANGELOG.md](CHANGELOG.md), under *Unreleased* |
 | Authoring surface or product API | [docs/reference/product_authoring_guide.md](docs/reference/product_authoring_guide.md) |
 | Exporter output or ETS workflow | [docs/reference/ets_export_guide.md](docs/reference/ets_export_guide.md) |
 | A new failure mode worth recognising | [docs/reference/troubleshooting.md](docs/reference/troubleshooting.md) |

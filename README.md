@@ -230,7 +230,7 @@ stronger claim, kept in its own column on purpose.
 | KNXnet/IP routing (multicast), KNX IP medium | Yes | **Yes** — commissioned from ETS6 on an ESP32-C6 over Wi-Fi (unsecured backbone); also tested against `xknx` in CI |
 | KNXnet/IP tunnelling (unicast) | Yes, client and interface server | **No** — tested on the wire against `xknx` in CI |
 | KNXnet/IP Secure Tunnelling | Yes, ECDH + `.knxkeys` import | **No** — tested on the wire against `xknx` in CI |
-| KNXnet/IP Device Management | **No** — a secured IP backbone cannot be commissioned without it | — |
+| KNXnet/IP Device Management | Yes, version 1, for products on KNXnet/IP routing: over UDP and TCP, plain or in a KNXnet/IP Secure session | **No** — host-tested end to end; commissioning a secured backbone from ETS has not been tried |
 | KNX Secure Routing | Yes, opt-in; needs a provisioned backbone key | **No** |
 | Couplers / Router Object | Yes, opt-in via `configureRouterRole()` | **No** — the routing actions have not run on a real two-line installation |
 | Serial-number commissioning | Yes | **No** |
@@ -238,7 +238,7 @@ stronger claim, kept in its own column on purpose.
 
 | Platform | Status |
 |---|---|
-| ESP-IDF 5.3+ (ESP32 family) | Validated on an ESP32-C6 with the bit-bang backend |
+| ESP-IDF 5.3+ (ESP32 family) | Validated on an ESP32-C6 with the bit-bang backend; 5.3 and 6.1 are built in CI |
 | Bare-metal Cortex-M, single-threaded (`CooperativePlatform`) | Validated on a GD32F103 (Cortex-M3) with a TP-UART2; Cortex-M0+ and M4 are built and size-checked in CI |
 | Linux / macOS / Windows host | Development and tests; not a product target |
 
@@ -295,7 +295,8 @@ product on that part, see the H8i8o: its complete image is about 118 KB of a
 - The ISR core and the TP1 wire path are allocation-free.
 - `scripts/ci/knstax_size_budget.py` checks an ESP-IDF linker map against a
   flash budget and fails if a gated-out KNXnet/IP symbol reaches the link. Run
-  it by hand: CI has no ESP-IDF build.
+  it by hand on a product's map: CI builds the ESP-IDF examples but sets no
+  budget for them.
 
 Table capacities are Kconfig options, set per profile:
 
@@ -344,16 +345,18 @@ runtime and commissioning flows. On top of it:
 - a **TP-UART2 chip simulator** on the virtual bus runs the TP-UART backend's
   tests, including the acknowledge deadline, without a chip;
 - a **wire-level interop harness** drives the stack with real KNXnet/IP frames
-  using `xknx` as an independent peer ([interop/README.md](interop/README.md)).
+  using `xknx` as an independent peer ([interop/README.md](interop/README.md));
+- **fuzz targets** for everything that decodes octets from the bus, the
+  network, flash or a file. Their corpus runs with the suite, and CI fuzzes on
+  from it ([fuzz/README.md](fuzz/README.md)).
 
 **CI** (`.github/workflows/ci.yml`) runs the host suite with KNX Secure on and
 off and in the `host-small` and `host-minimal` profiles, again under
-AddressSanitizer and UndefinedBehaviorSanitizer; builds the library alone in
-the TP1-only, KNXnet/IP-only and knxip shapes with warnings as errors; runs
-the interop suite and the size gate; and builds the GD32F1 reference port.
-**CI does not build for ESP-IDF.** After touching the bit-bang backend, build
-an ESP-IDF example by hand for both an xtensa and a RISC-V target: the two SoC
-families declare its GPIO registers differently.
+AddressSanitizer and UndefinedBehaviorSanitizer and under ThreadSanitizer;
+builds the library alone in the TP1-only, KNXnet/IP-only and knxip shapes with
+warnings as errors; runs the interop suite, the fuzz targets and the size
+gate; and builds the GD32F1 reference port and the ESP-IDF examples, on
+ESP-IDF 5.3 and 6.1 for both an Xtensa and a RISC-V part.
 
 Host and virtual-bus results do not replace electrical and timing validation
 on real transceivers.
@@ -407,7 +410,7 @@ and the like) still work as overrides over the profile, but are deprecated.
 
 ### Requirements
 
-- GCC 13+, Clang 17+, AppleClang 16+ or MSVC 19.38+ (C++23)
+- GCC 13+, Clang 19+ (older ones lack `std::expected` with libstdc++), AppleClang 16+ or MSVC 19.38+ (C++23)
 - CMake 3.21+, Python 3
 - ESP-IDF 5.3+ for ESP32 targets
 - Bare-metal Cortex-M: `-DKNX_PLATFORM=baremetal` with
@@ -461,7 +464,11 @@ lists what stands between the stack and a certifiable device.
 | [Conformance status](docs/reference/knx_conformance_status.md) | Service-by-service inventory; what is missing and why |
 | [Architecture](ARCHITECTURE.md) | Internal structure and invariants |
 | [Quick reference](QUICK_REFERENCE.md) | Commands and APIs on one page |
+| [Changelog](CHANGELOG.md) | What changed, and what an upgrade asks of a product |
+| [Security policy](SECURITY.md) | Reporting a vulnerability; what a product has to do itself |
+| [Fuzz targets](fuzz/README.md) | Running them, and what to do with a finding |
 | [Development guidelines](DEVELOPMENT_GUIDELINES.md) | Contributing |
+| [Releasing](docs/reference/releasing.md) | Version numbers, the release steps, repository rules |
 
 [Design records](docs/design/README.md) explain why the bare-metal platform,
 the small-target profile, the parameter model, the software AES and Data Secure
@@ -472,7 +479,8 @@ time. They are history; the documents above describe the current state.
 
 Branch, add tests, keep `./build.sh test` green, and read
 [DEVELOPMENT_GUIDELINES.md](DEVELOPMENT_GUIDELINES.md) first — it carries
-architectural invariants that a pull request will be measured against.
+architectural invariants that a pull request will be measured against. Report a
+vulnerability privately, as [SECURITY.md](SECURITY.md) says, not as an issue.
 
 ## Licence
 
