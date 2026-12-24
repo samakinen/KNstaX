@@ -40,6 +40,23 @@ struct ZipEntry {
     bool isDirectory;
 };
 
+/// Largest member that is unpacked. The size comes from the archive, and the
+/// memory for it is taken before the first octet is inflated.
+constexpr uint32_t MAX_UNCOMPRESSED_SIZE = 100u * 1024u * 1024u;
+
+constexpr size_t END_CENTRAL_DIR_SIZE = 22;
+constexpr size_t CENTRAL_DIR_ENTRY_SIZE = 46;
+constexpr size_t LOCAL_HEADER_SIZE = 30;
+
+// Little-endian fields; the caller has checked that they are in the buffer.
+uint16_t le16(std::span<const uint8_t> data, size_t at) {
+    return static_cast<uint16_t>(data[at] | (data[at + 1] << 8));
+}
+
+uint32_t le32(std::span<const uint8_t> data, size_t at) {
+    return le16(data, at) | (static_cast<uint32_t>(le16(data, at + 2)) << 16);
+}
+
 /**
  * Extract entries from ZIP central directory
  */
@@ -47,53 +64,41 @@ bool extractZipEntries(
     std::span<const uint8_t> buffer,
     std::vector<ZipEntry>& entries
 ) {
-    if (buffer.size() < 22) return false;
+    if (buffer.size() < END_CENTRAL_DIR_SIZE) return false;
 
     // Find end of central directory record (search backwards)
-    const uint8_t* endCentralDir = nullptr;
-    for (int i = static_cast<int>(buffer.size()) - 22; i >= 0; --i) {
-        uint32_t sig = (buffer[i] << 0) | (buffer[i + 1] << 8) |
-                      (buffer[i + 2] << 16) | (buffer[i + 3] << 24);
-        if (sig == END_CENTRAL_DIR_SIGNATURE) {
-            endCentralDir = buffer.data() + i;
-            break;
-        }
+    size_t end = buffer.size() - END_CENTRAL_DIR_SIZE;
+    while (le32(buffer, end) != END_CENTRAL_DIR_SIGNATURE) {
+        if (end == 0) return false;
+        --end;
     }
 
-    if (!endCentralDir) return false;
+    const uint16_t numEntries = le16(buffer, end + 10);
+    size_t pos = le32(buffer, end + 16);
 
-    // Parse end of central directory
-    uint16_t numEntries = (endCentralDir[10] << 0) | (endCentralDir[11] << 8);
-    uint32_t centralDirOffset = (endCentralDir[16] << 0) | (endCentralDir[17] << 8) |
-                                (endCentralDir[18] << 16) | (endCentralDir[19] << 24);
+    // The central directory lies before its end record.
+    const auto directory = buffer.first(end);
+    for (uint16_t i = 0; i < numEntries; ++i) {
+        if (pos > directory.size() || directory.size() - pos < CENTRAL_DIR_ENTRY_SIZE) break;
+        if (le32(directory, pos) != CENTRAL_DIR_SIGNATURE) break;
 
-    if (centralDirOffset >= buffer.size()) return false;
-
-    // Parse central directory entries
-    const uint8_t* pos = buffer.data() + centralDirOffset;
-    for (uint16_t i = 0; i < numEntries && pos < endCentralDir; ++i) {
-        uint32_t sig = (pos[0] << 0) | (pos[1] << 8) |
-                      (pos[2] << 16) | (pos[3] << 24);
-        if (sig != CENTRAL_DIR_SIGNATURE) break;
-
-        uint16_t filenameLen = (pos[28] << 0) | (pos[29] << 8);
-        uint16_t extraLen = (pos[30] << 0) | (pos[31] << 8);
-        uint16_t commentLen = (pos[32] << 0) | (pos[33] << 8);
+        const size_t filenameLen = le16(directory, pos + 28);
+        const size_t extraLen = le16(directory, pos + 30);
+        const size_t commentLen = le16(directory, pos + 32);
+        const auto name = directory.subspan(pos + CENTRAL_DIR_ENTRY_SIZE);
+        if (name.size() < filenameLen) break;
 
         ZipEntry entry;
-        entry.filename.assign(reinterpret_cast<const char*>(pos + 46), filenameLen);
-        entry.compressionMethod = (pos[10] << 0) | (pos[11] << 8);
-        entry.compressedSize = (pos[20] << 0) | (pos[21] << 8) |
-                              (pos[22] << 16) | (pos[23] << 24);
-        entry.uncompressedSize = (pos[24] << 0) | (pos[25] << 8) |
-                                 (pos[26] << 16) | (pos[27] << 24);
-        entry.localHeaderOffset = (pos[42] << 0) | (pos[43] << 8) |
-                                 (pos[44] << 16) | (pos[45] << 24);
+        entry.filename.assign(reinterpret_cast<const char*>(name.data()), filenameLen);
+        entry.compressionMethod = le16(directory, pos + 10);
+        entry.compressedSize = le32(directory, pos + 20);
+        entry.uncompressedSize = le32(directory, pos + 24);
+        entry.localHeaderOffset = le32(directory, pos + 42);
         entry.isDirectory = !entry.filename.empty() && entry.filename.back() == '/';
 
         entries.push_back(entry);
 
-        pos += 46 + filenameLen + extraLen + commentLen;
+        pos += CENTRAL_DIR_ENTRY_SIZE + filenameLen + extraLen + commentLen;
     }
 
     return !entries.empty();
@@ -107,20 +112,13 @@ bool extractFileData(
     const ZipEntry& entry,
     std::vector<uint8_t>& data
 ) {
-    if (entry.localHeaderOffset + 30 > buffer.size()) return false;
+    const size_t header = entry.localHeaderOffset;
+    if (header > buffer.size() || buffer.size() - header < LOCAL_HEADER_SIZE) return false;
+    if (le32(buffer, header) != LOCAL_FILE_SIGNATURE) return false;
 
-    const uint8_t* localHeader = buffer.data() + entry.localHeaderOffset;
-    uint32_t sig = (localHeader[0] << 0) | (localHeader[1] << 8) |
-                  (localHeader[2] << 16) | (localHeader[3] << 24);
-    if (sig != LOCAL_FILE_SIGNATURE) return false;
-
-    uint16_t filenameLen = (localHeader[26] << 0) | (localHeader[27] << 8);
-    uint16_t extraLen = (localHeader[28] << 0) | (localHeader[29] << 8);
-
-    uint32_t dataOffset = entry.localHeaderOffset + 30 + filenameLen + extraLen;
-    uint32_t dataSize = entry.compressedSize;
-
-    if (dataOffset + dataSize > buffer.size()) return false;
+    const size_t dataOffset = header + LOCAL_HEADER_SIZE + le16(buffer, header + 26) + le16(buffer, header + 28);
+    const size_t dataSize = entry.compressedSize;
+    if (dataOffset > buffer.size() || buffer.size() - dataOffset < dataSize) return false;
 
     // Only support uncompressed (method 0) and DEFLATE (method 8)
     if (entry.compressionMethod == 0) {
@@ -131,6 +129,7 @@ bool extractFileData(
     if (entry.compressionMethod == 8) {
 #if KNX_HAS_ZLIB
         // DEFLATE (raw, no zlib/gzip wrapper) — used by most real ETS .knxprog files
+        if (entry.uncompressedSize > MAX_UNCOMPRESSED_SIZE) return false;
         data.resize(entry.uncompressedSize);
 
         z_stream zs{};

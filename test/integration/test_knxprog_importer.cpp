@@ -2,6 +2,8 @@
 // Copyright (C) 2025-2026 Sami Mäkinen
 
 #include <unity.h>
+#include <algorithm>
+#include <initializer_list>
 #include <vector>
 #include <cstring>
 #include <fstream>
@@ -279,6 +281,37 @@ void test_KnxprogImporter_DeflateCompression(void) {
 }
 
 // Main test runner
+// Found by fuzz_ets_import: lengths and offsets in the archive were followed
+// past its end. Each copy is its own allocation, so AddressSanitizer sees it.
+void test_KnxprogImporter_LengthsOutsideTheArchive(void) {
+    constexpr size_t kCentralDirectory = 0x140;  // of createEmbeddedKnxprog()
+    const auto importWith = [](size_t at, std::initializer_list<uint8_t> octets) {
+        auto archive = createEmbeddedKnxprog();
+        std::copy(octets.begin(), octets.end(), archive.begin() + static_cast<std::ptrdiff_t>(at));
+        KnxprogImporter importer;
+        EtsConfigLoader loader;
+        return importer.importFromBuffer(archive, loader).success;
+    };
+    // The first entry's name, extra field and comment; its data; its header.
+    TEST_ASSERT_FALSE(importWith(kCentralDirectory + 28, {0xFF, 0xFF}));
+    (void)importWith(kCentralDirectory + 30, {0xFF, 0xFF});
+    (void)importWith(kCentralDirectory + 32, {0xFF, 0xFF});
+    (void)importWith(kCentralDirectory + 20, {0xFF, 0xFF, 0xFF, 0xFF});
+    (void)importWith(kCentralDirectory + 42, {0xF0, 0xFF, 0xFF, 0xFF});
+    // Where the central directory starts: just before its end record, and far out.
+    const size_t end = createEmbeddedKnxprog().size() - 22;
+    TEST_ASSERT_FALSE(importWith(end + 16, {static_cast<uint8_t>(end - 1), static_cast<uint8_t>((end - 1) >> 8), 0, 0}));
+    TEST_ASSERT_FALSE(importWith(end + 16, {0xFF, 0xFF, 0xFF, 0xFF}));
+    // Every truncation.
+    const auto whole = createEmbeddedKnxprog();
+    for (size_t length = 0; length < whole.size(); ++length) {
+        const std::vector<uint8_t> cut(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(length));
+        KnxprogImporter importer;
+        EtsConfigLoader loader;
+        TEST_ASSERT_FALSE(importer.importFromBuffer(cut, loader).success);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     
@@ -297,6 +330,7 @@ int main(void) {
     RUN_TEST(test_KnxprogImporter_LoaderIntegration);
     RUN_TEST(test_KnxprogImporter_ManifestAttributes);
     RUN_TEST(test_KnxprogImporter_DeviceExtraction);
+    RUN_TEST(test_KnxprogImporter_LengthsOutsideTheArchive);
 #if KNX_HAS_ZLIB
     RUN_TEST(test_KnxprogImporter_DeflateCompression);
 #endif
