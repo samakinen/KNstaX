@@ -832,6 +832,7 @@ else()
         # The KNXnet/IP client role (tunnelling, gateway discovery, device
         # management, IP Secure sessions) exists only with tunnelling on.
         if(KNX_FEATURE_TUNNELING)
+            knx_add_test(test_session_keepalive_runner SOURCES test/unit/test_session_keepalive_runner.cpp LABELS unit)
             knx_add_test(test_netip_tunneling SOURCES test/unit/test_netip_tunneling.cpp LABELS unit)
             knx_add_test(test_netip_tunneling_session_client SOURCES test/unit/test_netip_tunneling_session_client.cpp LABELS unit)
             knx_add_test(test_netip_tunneling_client_rules SOURCES test/unit/test_netip_tunneling_client_rules.cpp LABELS unit)
