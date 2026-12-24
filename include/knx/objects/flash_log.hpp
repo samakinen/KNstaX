@@ -235,7 +235,8 @@ private:
     uint32_t liveBytes();
 
     bool bankBlank(uint8_t bank);
-    bool pageBlank(uint32_t pageAddr);
+    bool blank(uint32_t addr, uint32_t len);
+    bool pageBlank(uint32_t pageAddr) { return blank(pageAddr, _hal.geometry.page_size); }
     enum class Erase : uint8_t { Done, Failed, Deferred };
     Erase erasePage(uint32_t pageAddr, bool mustProceed);
     bool eraseBank(uint8_t bank);

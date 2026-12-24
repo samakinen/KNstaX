@@ -168,12 +168,12 @@ void FlashLog::push(Cursor& cursor, std::span<const uint8_t> bytes)
     }
 }
 
-bool FlashLog::pageBlank(uint32_t pageAddr)
+bool FlashLog::blank(uint32_t addr, uint32_t len)
 {
     std::array<uint8_t, STAGE_BYTES> chunk{};
-    for (uint32_t done = 0; done < _hal.geometry.page_size; done += chunk.size()) {
-        const size_t n = std::min<size_t>(chunk.size(), _hal.geometry.page_size - done);
-        if (!read(pageAddr + done, chunk.data(), n)) {
+    for (uint32_t done = 0; done < len; done += chunk.size()) {
+        const size_t n = std::min<size_t>(chunk.size(), len - done);
+        if (!read(addr + done, chunk.data(), n)) {
             return false;
         }
         for (size_t i = 0; i < n; ++i) {
@@ -381,10 +381,13 @@ util::Result<void> FlashLog::mount()
         off += recordBytes(r.length);
     }
     // Past a header that fails its check nothing can be found again, so the
-    // bank takes no more records; the next save compacts.
-    _writeOffset = step == Step::Corrupt ? _bankBytes : off;
-    if (step == Step::Corrupt) {
-        KNX_LOGW(TAG, "Unreadable record header at offset %lu; bank closed", static_cast<unsigned long>(off));
+    // bank takes no more records; the next save compacts. The same when what
+    // follows the log is not blank: a record saved up against it would make
+    // stale records readable again, and later than itself.
+    const bool closed = step == Step::Corrupt || !blank(bankAddress(_active) + off, _bankBytes - off);
+    _writeOffset = closed ? _bankBytes : off;
+    if (closed) {
+        KNX_LOGW(TAG, "Unreadable data at offset %lu; bank closed", static_cast<unsigned long>(off));
     }
 
     _spareDirty = !bankBlank(static_cast<uint8_t>(_active ^ 1u));

@@ -12,6 +12,7 @@
 #include "knx/objects/flash_hal_virtual.hpp"
 #include "knx/objects/flash_log.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -530,6 +531,32 @@ void powerCutEverywhere(uint32_t writeUnit, uint32_t reserve)
 
 }  // namespace
 
+// Found by fuzz_flash_log: a save that ended where stale records began made
+// them readable, and as the later ones they won over the record just saved.
+void test_stale_records_behind_the_log_do_not_come_back(void)
+{
+    FlashHalVirtual flash(geometry(2u));
+    {
+        FlashLog log(flash.hal());
+        TEST_ASSERT_TRUE(log.mount().isOk());
+        TEST_ASSERT_TRUE(log.save(1, pattern(1, 0, 8)).isOk());
+        TEST_ASSERT_TRUE(log.save(2, pattern(2, 0, 8)).isOk());
+        TEST_ASSERT_TRUE(log.save(1, pattern(1, 1, 8)).isOk());
+    }
+    // The middle record's 16 octets read as blank: the log ends before them.
+    auto memory = flash.memory();
+    std::fill_n(memory.begin() + 12 + 16, 16, uint8_t{0xFF});
+
+    FlashLog log(flash.hal());
+    TEST_ASSERT_TRUE(log.mount().isOk());
+    TEST_ASSERT_TRUE(pattern(1, 0, 8) == *loadOpt(log, 1));
+    TEST_ASSERT_TRUE(log.save(1, pattern(1, 2, 8)).isOk());
+    TEST_ASSERT_TRUE(pattern(1, 2, 8) == *loadOpt(log, 1));
+    TEST_ASSERT_TRUE(log.mount().isOk());
+    TEST_ASSERT_TRUE(pattern(1, 2, 8) == *loadOpt(log, 1));
+    TEST_ASSERT_EQUAL_UINT64(0u, flash.contractViolations());
+}
+
 void test_power_cut_at_every_step_write_unit_2(void) { powerCutEverywhere(2u, 0u); }
 void test_power_cut_at_every_step_write_unit_8(void) { powerCutEverywhere(8u, 0u); }
 void test_power_cut_at_every_step_write_unit_1_compacting_only_when_full(void) { powerCutEverywhere(1u, 1u); }
@@ -565,6 +592,7 @@ int main(void)
     RUN_TEST(test_erase_all_and_formatting_go_ahead_through_the_guard);
     RUN_TEST(test_failed_program_closes_the_bank_and_the_next_save_compacts);
     RUN_TEST(test_garbage_after_the_log_closes_the_bank_but_keeps_what_precedes_it);
+    RUN_TEST(test_stale_records_behind_the_log_do_not_come_back);
     RUN_TEST(test_scenario_compacts_and_erases);
     RUN_TEST(test_power_cut_at_every_step_write_unit_2);
     RUN_TEST(test_power_cut_at_every_step_write_unit_8);
