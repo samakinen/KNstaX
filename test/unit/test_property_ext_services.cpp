@@ -51,19 +51,6 @@ constexpr auto kSecurityIaTable = static_cast<PropertyID>(54); // PID_SECURITY_I
 constexpr auto kProgramVersion =
     static_cast<PropertyID>(knx::objects::AppProgramProperty::ProgramVersion);  // RW, PDT_GENERIC_05
 
-/// The core objects at the indices the BAU gives them (bau.cpp).
-/// The Security Interface Object only with KNX Secure.
-const std::array<InterfaceObjectType, KNX_SECURE_ENABLED ? 6 : 5> kCoreObjects = {
-    InterfaceObjectType::device(),
-    InterfaceObjectType::addressTable(),
-    InterfaceObjectType::associationTable(),
-    InterfaceObjectType::groupObjectTable(),
-    InterfaceObjectType::applicationProgram(),
-#if KNX_SECURE_ENABLED
-    InterfaceObjectType::security(),
-#endif
-};
-
 struct ClassicDescription {
     bool seen{false};
     PropertyID propertyId{};
@@ -77,8 +64,9 @@ struct ClassicDescription {
 
 struct Fixture {
     InterfaceObjectManager manager;
-    PropertyServices classic;
-    PropertyExtServices services;
+    PropertyGateway gateway;
+    PropertyServices classic{gateway};
+    PropertyExtServices services{gateway};
 
     bool valueResponseSeen = false;
     APCIService valueService{};
@@ -93,86 +81,11 @@ struct Fixture {
     ClassicDescription classicDescription;
     PropertyValueResponse classicValue;
 
-    std::optional<InterfaceObjectType> typeAt(InterfaceObjectIndex index) const
-    {
-        if (index.value() >= kCoreObjects.size()) {
-            return std::nullopt;
-        }
-        return kCoreObjects[index.value()];
-    }
-
     Fixture()
     {
         TEST_ASSERT_TRUE(manager.init(false).isOk());
 
-        // The providers below are the BAU's (bau.cpp), on the core objects.
-        const PropertyReadProvider read =
-            [this](const knx::IndividualAddress&, const PropertyValueReadRequest& request,
-                   std::span<uint8_t> out) -> std::optional<knx::util::Result<size_t>> {
-            const auto type = typeAt(request.objectIndex);
-            if (!type) {
-                return std::nullopt;
-            }
-            PropertyServiceDataBuffer data;
-            if (manager.readProperty(*type, InterfaceObjectInstance(1), request.propertyId,
-                                     request.startIndex, request.elementCount, data).isError()) {
-                return std::nullopt;
-            }
-            std::copy(data.begin(), data.end(), out.begin());
-            return knx::util::Result<size_t>(data.size());
-        };
-        const PropertyWriteProvider write =
-            [this](const knx::IndividualAddress&, const PropertyValueWriteRequest& request)
-            -> knx::util::Result<void> {
-            const auto type = typeAt(request.objectIndex);
-            if (!type || manager.writeProperty(*type, InterfaceObjectInstance(1), request.propertyId,
-                                               request.startIndex, request.data.span()).isError()) {
-                return knx::util::Result<void>::err(knx::util::ErrorCode::OperationFailed);
-            }
-            return knx::util::Result<void>::ok();
-        };
-        const PropertyDescriptionProvider describe =
-            [this](const knx::IndividualAddress&, InterfaceObjectIndex objectIndex, PropertyID propertyId,
-                   knx::PropertyIndex propertyIndex) -> std::optional<PropertyDescriptionInfo> {
-            const auto type = typeAt(objectIndex);
-            if (!type) {
-                return std::nullopt;
-            }
-            knx::objects::PropertyDescription description;
-            if (manager.describeProperty(*type, InterfaceObjectInstance(1), propertyId,
-                                         propertyIndex.value(), description).isError()) {
-                return std::nullopt;
-            }
-            PropertyDescriptionInfo info;
-            info.objectIndex = objectIndex;
-            info.propertyId = description.id;
-            info.propertyIndex = knx::PropertyIndex(static_cast<uint8_t>(description.index));
-            info.type = description.type;
-            info.maxElements = description.maxElements;
-            info.writeAccess = knx::objects::canWrite(description.capability) ? knx::PropertyWriteAccess::Allowed
-                                                                              : knx::PropertyWriteAccess::Denied;
-            info.readable = knx::objects::canRead(description.capability);
-            info.readLevel = description.readLevel;
-            info.writeLevel = description.writeLevel;
-            return info;
-        };
-
-        services.setReadProvider(read);
-        services.setWriteProvider(write);
-        services.setDescriptionProvider(describe);
-        services.setObjectResolver(
-            [](uint16_t objectType, uint16_t objectInstance) -> std::optional<InterfaceObjectIndex> {
-                // One object of each core type, so only instance 1 exists.
-                for (size_t i = 0; i < kCoreObjects.size(); ++i) {
-                    if (kCoreObjects[i].value() == objectType && objectInstance == 1) {
-                        return InterfaceObjectIndex(static_cast<uint8_t>(i));
-                    }
-                }
-                return std::nullopt;
-            });
-        classic.setReadProvider(read);
-        classic.setWriteProvider(write);
-        classic.setDescriptionProvider(describe);
+        gateway.setBackend(&manager);
 
         services.setValueResponseCallback(
             [this](const knx::IndividualAddress&, APCIService service,
@@ -363,7 +276,7 @@ void test_PropertyExt_InstanceZeroAndMissingInstancesAreAddressVoid(void) {
 void test_PropertyExt_AccessLevelsOfProgModeAreEnforced(void) {
     Fixture f;
     uint8_t partnerLevel = 3;
-    f.services.setAccessLevelQuery([&](const knx::IndividualAddress&) { return partnerLevel; });
+    f.gateway.setAccessLevelQuery([&](const knx::IndividualAddress&) { return partnerLevel; });
 
     auto read = makeValueRequest(kDeviceObjectType, 1, kProgMode, 1, 1);
     TEST_ASSERT_TRUE(f.services.handleValueRead(source(), read).isOk());
@@ -568,7 +481,8 @@ void test_PropertyExtDescription_ReadOnlyPropertyIsNotWriteEnabled(void) {
 void test_PropertyExtDescription_IndexZeroIsObjectType(void) {
     // §3.4.3.2: "Property Index = 0 shall mean the first Property".
     Fixture f;
-    for (const auto type : kCoreObjects) {
+    for (const auto* object : f.manager.objects()) {
+        const auto type = object->objectType();
         const auto response = f.extDescribe(type.value(), 0, 0);
         TEST_ASSERT_EQUAL(static_cast<uint16_t>(PropertyID::ObjectType), response.header.propertyId);
         TEST_ASSERT_EQUAL(0, response.propertyIndex);
@@ -608,7 +522,8 @@ void test_PropertyExtDescription_ReportsTheDatapointTypeOf0305_01(void) {
     // 03/05/01 §4.2.1: PID_OBJECT_TYPE is DPT_PropDataType (7.010), on every
     // object.
     Fixture f;
-    for (const auto type : kCoreObjects) {
+    for (const auto* object : f.manager.objects()) {
+        const auto type = object->objectType();
         const auto response = f.extDescribe(type.value(), static_cast<uint16_t>(PropertyID::ObjectType), 0);
         TEST_ASSERT_EQUAL(7, response.dptMain);
         TEST_ASSERT_EQUAL(10, response.dptSub);
@@ -645,8 +560,8 @@ void test_PropertyDatapointType_TableLookups(void) {
 // by-PID request in either family reports the property's own index.
 void test_ClassicAndExtendedDescriptionsAgreeOnEveryIndex(void) {
     Fixture f;
-    for (size_t object = 0; object < kCoreObjects.size(); ++object) {
-        const uint16_t type = kCoreObjects[object].value();
+    for (size_t object = 0; object < f.manager.objects().size(); ++object) {
+        const uint16_t type = f.manager.objects()[object]->objectType().value();
         uint8_t previousPid = 0;
         uint8_t index = 0;
         for (;; ++index) {
@@ -773,17 +688,16 @@ void test_FunctionPropertyExt_CommandReachesProviderAndAnswers(void) {
     Fixture f;
     bool invoked = false;
     FunctionPropertyInvocation seenInvocation{};
-    f.services.setFunctionProvider(
-        [&](const knx::IndividualAddress&, const PropertyExtHeader&,
-            FunctionPropertyInvocation invocation, const knx::RequestSecurity&,
-            std::span<const uint8_t> input,
-            FunctionPropertyExtResponse::DataBuffer& output) -> std::optional<KnxReturnCode> {
+    f.gateway.setFunctionPropertyHandler(
+        [&](const knx::IndividualAddress&, const FunctionPropertyRequest& call)
+            -> knx::util::Result<FunctionPropertyResult> {
             invoked = true;
-            seenInvocation = invocation;
-            for (uint8_t byte : input) {
-                (void)output.push_back(static_cast<uint8_t>(byte + 1));
+            seenInvocation = call.invocation;
+            FunctionPropertyResult result;
+            for (uint8_t byte : call.data) {
+                (void)result.data.push_back(static_cast<uint8_t>(byte + 1));
             }
-            return KnxReturnCode::Success;
+            return result;
         });
 
     FunctionPropertyExtRequest request;

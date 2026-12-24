@@ -104,6 +104,9 @@ struct AddressTableIndex : StrongValue<AddressTableIndex, uint16_t, 0, true, 0> 
 struct InterfaceObjectType : StrongValue<InterfaceObjectType, uint16_t, 0> {
     using StrongValue::StrongValue;
 
+    /// 50 001 to 65 535: "manufacturer specific" (03/07/03 §2.1).
+    constexpr bool isManufacturerSpecific() const { return value() > 50000u; }
+
     // Standard KNX System Interface Object Types (0-99) per Table 1
     static constexpr InterfaceObjectType device() { return InterfaceObjectType(0); }
     static constexpr InterfaceObjectType addressTable() { return InterfaceObjectType(1); }

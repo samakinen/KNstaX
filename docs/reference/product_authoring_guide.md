@@ -457,6 +457,76 @@ using StatusPort = StatePort<Port::Status, "status", "Status", PumpStatusDpt>;
 
 ---
 
+## Interface objects of your own
+
+Group objects are for the installation. For settings, counters and commands that
+belong to a tool (a DCA, a service program, your production line), a product adds
+interface objects. Management clients read and write their properties with the
+same services as those of the standard's objects.
+
+```cpp
+class Meter final : public objects::ProductInterfaceObject {
+public:
+    uint16_t limit{100};
+    uint32_t total{0};
+
+    void count(uint32_t amount) { total += amount; persistedValueChanged(); }
+
+    InterfaceObjectType objectType() const override { return InterfaceObjectType(50001); }
+    objects::KernelBinding kernelBinding() const override {
+        return {kProperties.data(), kProperties.size(), {const_cast<Meter*>(this)}};
+    }
+    uint8_t persistenceSlot() const override { return 0; }
+    void onMasterReset(application::EraseCode code) override;   // set back limit and total
+
+private:
+    static const std::array<objects::PropertyHandler, 3> kProperties;
+};
+
+constexpr objects::ScalarPropertyData<Meter, uint16_t> kLimit{
+    [](const Meter& m) { return util::Result<uint16_t>(m.limit); },
+    [](Meter& m, const uint16_t& v) { m.limit = v; return util::Result<void>::ok(); }};
+// kTotal in the same way
+
+constexpr std::array<objects::PropertyHandler, 3> Meter::kProperties{
+    objects::objectTypeProperty<50001>(),
+    objects::persistedProperty(objects::ScalarProperty<Meter, uint16_t>::make(
+        static_cast<application::PropertyID>(201), application::PropertyDataType::UnsignedInt,
+        objects::PropertyCapability::ReadWrite, &kLimit)),
+    objects::persistedProperty(objects::ScalarProperty<Meter, uint32_t>::make(
+        static_cast<application::PropertyID>(202), application::PropertyDataType::UnsignedLong,
+        objects::PropertyCapability::ReadWrite, &kTotal), objects::PropertyCapability::ReadOnly),
+};
+
+Meter meter;                          // must outlive the product
+bindings.addInterfaceObject(meter);   // makeCommissionedBindings(...), before the start
+```
+
+- Object types from 50 001 and property identifiers from 201 are the
+  manufacturer's. The first property is `objectTypeProperty`.
+- A mistake in the declaration (a type or slot that is not allowed, a table
+  without `objectTypeProperty`) makes the start fail, and the log says why.
+- Two objects of one type are its instances 1 and 2, in the order added.
+- `CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS` is how many the product may add. The
+  `tp1-*` profiles have 0, and the call then does not compile and says so.
+- `persistedProperty()` stores the value with the device's configuration.
+  `persistenceSlot()` (0 to 15) is where: unique in the product, and never to be
+  changed or reused, like a parameter's offset. `limit` above can be written over
+  the bus, `total` only read; both are stored.
+- An object with persisted properties overrides `onMasterReset()`. The stack does
+  not know the values it started with, so what the object does not set back
+  survives a factory reset.
+- `withAccessLevels(property, read, write)` limits who may use a property on a
+  device with A_Authorize keys. With Data Secure active, writing needs the Tool Key
+  and reading does not: give a secret no read direction.
+- `FunctionProperty::make(id)` declares a command; the object runs it in
+  `invokeFunctionProperty()`.
+- `datapointType()` names the Datapoint Type of a property for tools that show it.
+- Everything is called from the context that calls `loop()`. Call
+  `persistedValueChanged()` from there too.
+
+---
+
 ## In-Repo References
 
 **Working examples:**
@@ -668,7 +738,7 @@ Product firmware should not need to. If you do, note that the advanced
 | Facet | Covers |
 |---|---|
 | `bau.transmission()` | Retry policy, send outcomes, automatic read responses, drop counters |
-| `bau.management()` | Programming mode, coupler role, optional interface objects (these need `CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y`, which the `tp1-*` profiles leave off) |
+| `bau.management()` | Programming mode, coupler role, the standard's optional interface objects (these need `CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y`, which the `tp1-*` profiles leave off) |
 | `bau.link()` | Raw frame injection and promiscuous mode — bypasses filtering and the group-object runtime entirely; for sniffers, bridges and tests |
 
 Each is a non-owning view holding one reference, so `bau.transmission().poll()`

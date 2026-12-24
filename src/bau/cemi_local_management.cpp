@@ -243,8 +243,14 @@ util::Result<size_t> DeviceManagement::handleLocalManagement(std::span<const uin
                            objectType, call.propertyId, command, requiredLevel)) {
                 return length;  // refused: neither return code nor data
             }
-            // Anonymous: no Data Security, no individual address.
-            const auto result = invokeFunctionPropertyOfType(IndividualAddress(0), objectType, call);
+            // Anonymous: no Data Security, no individual address. Instance 0 is
+            // "unspecified" and means the first.
+            const auto index = objects->findObject(objectType, request[3] == 0 ? uint16_t{1} : request[3]);
+            if (!index.has_value()) {
+                return length;
+            }
+            call.objectIndex = *index;
+            const auto result = invokeFunctionProperty(IndividualAddress(0), call);
             if (result.isOk()) {
                 const auto& value = result.value();
                 if (length + 1u + value.data.size() <= response.size()) {

@@ -38,7 +38,7 @@
 namespace knx {
 namespace bau {
 
-class DeviceModel final {
+class DeviceModel final : public application::PropertyBackend {
 public:
     DeviceModel(objects::DeviceObject& deviceObject,
                 objects::AddressTableObject& addressTable,
@@ -55,8 +55,8 @@ public:
     DeviceModel& operator=(const DeviceModel&) = delete;
     DeviceModel(DeviceModel&&) = delete;
     DeviceModel& operator=(DeviceModel&&) = delete;
-    // The device object may outlive the model; PID_IO_LIST points into it.
-    ~DeviceModel() { _deviceObject.setInterfaceObjectList(nullptr); }
+    // The stack port may outlive the model.
+    ~DeviceModel();
 
     objects::DeviceObject& deviceObject() { return _deviceObject; }
     const objects::DeviceObject& deviceObject() const { return _deviceObject; }
@@ -102,6 +102,12 @@ public:
     /// can be declared but its object, and so its properties, do not exist.
     bool referenceObjectsInstantiated() const { return _interfaceObjectManager != nullptr; }
 #endif
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    /// Add an object of the product's own, before init().
+    /// AlreadyInitialized after it; else as InterfaceObjectManager::checkProductObject().
+    util::Result<void> addProductObject(objects::ProductInterfaceObject& object);
+#endif
+
     /// The interface objects; null before they are created.
     objects::InterfaceObjectManager* interfaceObjectManager() { return _interfaceObjectManager.get(); }
 
@@ -144,9 +150,21 @@ public:
                                                  application::PropertyID propertyId,
                                                  uint16_t startIndex,
                                                  std::span<const uint8_t> data);
-    /// The index->type mapping ETS addresses objects by; the Function
-    /// Property services need the same mapping the property services use.
-    std::optional<InterfaceObjectType> objectTypeForIndex(InterfaceObjectIndex objectIndex) const;
+
+    // --- PropertyBackend: what the property services answer from --------------
+    //
+    // The InterfaceObjectManager's own answers, except that a write has the
+    // follow-ups of a download (table loads, key tables, persistence).
+
+    std::optional<InterfaceObjectType> objectTypeAt(InterfaceObjectIndex index) const override;
+    std::optional<InterfaceObjectIndex> findObject(InterfaceObjectType type, uint16_t instance) const override;
+    std::optional<application::PropertyDescriptionInfo> describe(InterfaceObjectIndex index,
+                                                                 application::PropertyID propertyId,
+                                                                 PropertyIndex propertyIndex) const override;
+    util::Result<size_t> read(InterfaceObjectIndex index, application::PropertyID propertyId, uint16_t startIndex,
+                              uint8_t elementCount, std::span<uint8_t> out) override;
+    util::Result<void> write(InterfaceObjectIndex index, application::PropertyID propertyId, uint16_t startIndex,
+                             std::span<const uint8_t> data) override;
 
     // --- Persistence ----------------------------------------------------------
     //
@@ -262,8 +280,6 @@ private:
     /// SecurityInterfaceObject::SendingReserveWriter: stores the ceiling.
     static bool storeSendingCeiling(void* context, uint64_t ceiling);
 #endif
-    util::Result<void> writeProperty(const application::PropertyValueWriteRequest& request);
-    void markDirtyIfPersisted(InterfaceObjectType objectType, application::PropertyID propertyId);
 #if KNX_SECURE_ENABLED
     void afterSecurityObjectWrite();
 #endif
@@ -287,7 +303,10 @@ private:
     std::vector<std::unique_ptr<objects::GenericInterfaceObject>> _referenceObjects;
     std::vector<InterfaceObjectType> _referenceObjectTypes;
 #endif
-    std::vector<InterfaceObjectType> _indexToTypeMap;
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    /// Added before init(), which hands them to the manager.
+    util::FixedVector<objects::ProductInterfaceObject*, config::PRODUCT_INTERFACE_OBJECTS> _productObjects;
+#endif
     bool _restoring{false};
 
 #if KNX_SECURE_ENABLED

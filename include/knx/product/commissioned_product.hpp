@@ -854,6 +854,37 @@ public:
     }
 
     /**
+     * Add an interface object of the product's own, which ETS and other
+     * management clients then reach; see "Interface objects of your own" in
+     * the product authoring guide. @p object is kept by reference and must
+     * outlive the product. Objects of one type are its instances 1, 2, ... in
+     * the order they are added.
+     *
+     * The start fails with InvalidParameter when the type is below 50 001, the
+     * property table is not valid, or a persisted property has no
+     * persistenceSlot() or one another object has, and with
+     * ResourceUnavailable when there are more than KNX_PRODUCT_INTERFACE_OBJECTS.
+     */
+    template <std::derived_from<objects::ProductInterfaceObject> ObjectT>
+    auto& addInterfaceObject(ObjectT& object) &
+    {
+        static_assert(sizeof(ObjectT) != 0 && KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS,
+                      "addInterfaceObject() needs CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS, the number of objects the "
+                      "product adds, in this product's KNX configuration");
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+        _endpointBindings.addInterfaceObject(object);
+#endif
+        return *this;
+    }
+
+    template <std::derived_from<objects::ProductInterfaceObject> ObjectT>
+    auto addInterfaceObject(ObjectT& object) && -> CommissionedBindingsBuilder&&
+    {
+        addInterfaceObject(object);
+        return std::move(*this);
+    }
+
+    /**
      * Register a callback that fires every time the device lifecycle state changes.
      *
      * Called at most once per loop() invocation, only on actual state transitions:

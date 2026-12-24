@@ -597,6 +597,18 @@ menu "KNX Stack Configuration"
                 with setReferenceInterfaceObjectTypes(); with this off that
                 call does not compile. Off saves about 4.5 KiB of flash.
 
+        config KNX_PRODUCT_INTERFACE_OBJECTS
+            int "Interface objects of the product's own"
+            range 0 16
+            default 4
+            help
+                How many interface objects of manufacturer-specific types the
+                product can add with addInterfaceObject(), for settings and
+                values that ETS or another tool reads and writes as properties.
+                With 0 the support is not compiled, and a call to
+                addInterfaceObject() does not build. Each costs a few
+                pointers in RAM besides the object itself.
+
         config KNX_ENABLE_GO_DIAGNOSTICS
             bool "Group object diagnostics"
             depends on KNX_ENABLE_FUNCTION_PROPERTIES
@@ -611,8 +623,8 @@ menu "KNX Stack Configuration"
             default y
             help
                 DPT 9 (2-octet float) and DPT 14 (4-octet float), the types
-                composed of them (DPT 222, 255), and the semantic types built on them (temperature, illuminance,
-                power and so on). A product port that uses one does not compile
+                composed of them (DPT 222, 255), and the semantic types built on
+                them (temperature, illuminance, power and so on). A product port that uses one does not compile
                 when this is off. Off also keeps floating point arithmetic out
                 of the image where the group object code allows it.
 

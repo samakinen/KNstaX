@@ -38,8 +38,8 @@ function(knx_add_test name)
     # NEEDS names the optional features (Kconfig symbols without the KNX_
     # prefix, or the group KNX_ENABLE_ stripped: COUPLER, SECURITY,
     # GO_DIAGNOSTICS, FUNCTION_PROPERTIES, PROPERTY_EXT, MEMORY_EXT,
-    # NETWORK_PARAMETER, REFERENCE_OBJECTS, NETIP, DPT_FLOAT, DPT_TIME, DPT_STRING, DPT_COLOUR,
-    # DPT_ACCESS, DPT_CATALOGUE) the test cannot run without. A feature that is
+    # NETWORK_PARAMETER, REFERENCE_OBJECTS, PRODUCT_INTERFACE_OBJECTS, NETIP,
+    # DPT_FLOAT, DPT_TIME, DPT_STRING, DPT_COLOUR, DPT_ACCESS, DPT_CATALOGUE) the test cannot run without. A feature that is
     # off is absent from the build, so the test is not registered at all; the
     # reason goes to knx_tests_not_registered.txt in the build directory and to
     # the configure log, so a profile's gaps are listed rather than silent.
@@ -49,10 +49,16 @@ function(knx_add_test name)
             set(_knx_symbol "CONFIG_KNX_${feature}")
         elseif(feature STREQUAL "NETIP")
             set(_knx_symbol "CONFIG_KNX_BUILD_NETIP")
+        elseif(feature STREQUAL "PRODUCT_INTERFACE_OBJECTS")
+            set(_knx_symbol "CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS")  # a number; 0 is off
         elseif(feature STREQUAL "DPT_CATALOGUE")
             set(_knx_symbol "CONFIG_KNX_ENABLE_DPT_CATALOGUE")
         else()
             set(_knx_symbol "CONFIG_KNX_ENABLE_${feature}")
+        endif()
+        if(NOT DEFINED ${_knx_symbol})
+            # A misspelt feature would otherwise drop the test from every build.
+            message(FATAL_ERROR "knx_add_test(${name}): NEEDS ${feature} is not a feature (no ${_knx_symbol})")
         endif()
         if(NOT ${_knx_symbol})
             message(STATUS "knx_add_test: ${name} not registered (needs-${feature})")

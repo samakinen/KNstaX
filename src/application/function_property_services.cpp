@@ -8,6 +8,7 @@
 
 #include "knx/application/function_property_services.hpp"
 
+#include "knx/application/property_gateway.hpp"
 #include "knx/util/log.hpp"
 
 #include <algorithm>
@@ -28,15 +29,8 @@ util::Result<void> FunctionPropertyServices::handleRequest(const IndividualAddre
     }
 
     // §3.4.5.3: when the addressed property is not PDT_FUNCTION, the response
-    // carries neither a return code nor data.  An absent handler is the same
-    // observable situation, so it takes the same path.
-    if (!_handler) {
-        _responseCallback(source, request.objectIndex, request.propertyId, false,
-                          FunctionPropertyReturnCode::Success, {});
-        return util::Result<void>::ok();
-    }
-
-    auto result = _handler(source, request);
+    // carries neither a return code nor data.
+    auto result = _access.invoke(source, request);
     if (result.isError()) {
         KNX_LOGD(TAG, "Object %u property %u is not a function property",
                  static_cast<unsigned>(request.objectIndex.value()),

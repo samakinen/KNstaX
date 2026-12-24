@@ -870,17 +870,7 @@ void BusAccessStackPort::configureDataSecure(objects::SecurityInterfaceObject& s
 void BusAccessStackPort::setFunctionPropertyHandler(application::FunctionPropertyHandler handler)
 {
     if (_application) {
-        _application->functionPropertyServices().setHandler(std::move(handler));
-    }
-}
-#endif
-
-#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
-void BusAccessStackPort::setExtendedFunctionPropertyProvider(
-    application::PropertyExtServices::FunctionProvider provider)
-{
-    if (_application) {
-        _application->propertyExtServices().setFunctionProvider(std::move(provider));
+        _application->setFunctionPropertyHandler(std::move(handler));
     }
 }
 #endif
@@ -1006,12 +996,6 @@ void BusAccessStackPort::setWorkAvailableCallback(WorkAvailableCallback callback
 // Property and memory access
 // ---------------------------------------------------------------------------
 
-// Every interface object the device model announces must find a slot in the
-// management server, or the property services would answer it as absent.
-static_assert(application::ManagementServer::kMaxInterfaceObjects
-                  == objects::InterfaceObjectManager::kMaxInterfaceObjects,
-              "ManagementServer::kMaxInterfaceObjects must match the interface objects a device can have");
-
 // The regions the stack maps itself: the group address, association and group
 // object table segments and the application's parameter image (DeviceModel),
 // and with the coupler role the Filter Table (DeviceManagement).
@@ -1019,32 +1003,10 @@ inline constexpr size_t kStackMemoryRegions = 4u + (KNX_FEATURE_COUPLER ? 1u : 0
 static_assert(config::MEMORY_REGIONS >= kStackMemoryRegions,
               "KNX_MEMORY_REGIONS is below the regions the stack maps: 4, or 5 with KNX_ENABLE_COUPLER");
 
-void BusAccessStackPort::registerPropertyObject(InterfaceObjectType objectType,
-                                                InterfaceObjectIndex objectIndex)
+void BusAccessStackPort::setPropertyBackend(application::PropertyBackend* backend)
 {
     if (_application) {
-        _application->registerPropertyObject(objectType, objectIndex);
-    }
-}
-
-void BusAccessStackPort::setPropertyReadProvider(PropertyReadProvider provider)
-{
-    if (_application) {
-        _application->setPropertyReadProvider(std::move(provider));
-    }
-}
-
-void BusAccessStackPort::setPropertyWriteProvider(PropertyWriteProvider provider)
-{
-    if (_application) {
-        _application->setPropertyWriteProvider(std::move(provider));
-    }
-}
-
-void BusAccessStackPort::setPropertyDescriptionProvider(PropertyDescriptionProvider provider)
-{
-    if (_application) {
-        _application->setPropertyDescriptionProvider(std::move(provider));
+        _application->setPropertyBackend(backend);
     }
 }
 

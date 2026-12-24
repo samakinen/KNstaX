@@ -70,38 +70,15 @@ void ManagementServer::init() {
 
     // Initialize service handlers
     _deviceDescriptorService = std::make_unique<DeviceDescriptorService>(*_deviceDescriptor);
-    _propertyServices = std::make_unique<PropertyServices>();
+    _propertyServices = std::make_unique<PropertyServices>(_propertyGateway);
 #if KNX_FEATURE_PROPERTY_EXT
-    _propertyExtServices = std::make_unique<PropertyExtServices>();
-    // 03/05/01 §4.18.5.2.5: "The Object Instance shall for each Object Type
-    // start with 1 and shall ascend with the local Interface Object index in
-    // the device."
-    _propertyExtServices->setObjectResolver(
-        [this](uint16_t objectType, uint16_t objectInstance) -> std::optional<InterfaceObjectIndex> {
-            std::optional<InterfaceObjectIndex> found;
-            for (const auto& candidate : _registeredObjects) {
-                if (candidate.type.value() != objectType) {
-                    continue;
-                }
-                // Count, rather than rely on, the announcement order.
-                uint16_t rank = 1;
-                for (const auto& other : _registeredObjects) {
-                    if (other.type.value() == objectType && other.index.value() < candidate.index.value()) {
-                        ++rank;
-                    }
-                }
-                if (rank == objectInstance) {
-                    found = candidate.index;
-                }
-            }
-            return found;
-        });
+    _propertyExtServices = std::make_unique<PropertyExtServices>(_propertyGateway);
 #endif
     _memoryService = std::make_unique<MemoryService>(*_addressSpace);
     _authorizationService = std::make_unique<AuthorizationService>();
     _restartService = std::make_unique<RestartService>();
 #if KNX_FEATURE_FUNCTION_PROPERTIES
-    _functionPropertyServices = std::make_unique<FunctionPropertyServices>();
+    _functionPropertyServices = std::make_unique<FunctionPropertyServices>(_propertyGateway);
 #endif
     // In every build, KNX_ENABLE_NETWORK_PARAMETER or not: it also answers
     // the serial-number services, which commission a device without its
@@ -141,20 +118,6 @@ void ManagementServer::changeOwnAddress(const IndividualAddress& newAddress) {
     _send.setOwnAddress(newAddress);
     if (_individualAddressUpdateCallback) {
         _individualAddressUpdateCallback(newAddress);
-    }
-}
-
-void ManagementServer::registerPropertyObject(InterfaceObjectType objectType,
-                                              InterfaceObjectIndex objectIndex)
-{
-    // The first announcement of an index wins.
-    bool known = false;
-    for (const auto& object : _registeredObjects) {
-        known = known || object.index == objectIndex;
-    }
-    if (!known && !_registeredObjects.push_back(RegisteredObject{objectIndex, objectType})) {
-        KNX_LOGW(TAG, "Interface object %d not recorded: more than %zu objects",
-                 objectIndex.value(), kMaxInterfaceObjects);
     }
 }
 
@@ -199,49 +162,6 @@ util::Result<void> ManagementServer::registerMemoryRegion(const MemoryRegion& re
         });
 
     return util::Result<void>::ok();
-}
-
-void ManagementServer::setPropertyReadProvider(PropertyReadProvider provider)
-{
-    // Both property service families get the same provider: A_PropertyValue_*
-    // and A_PropertyExtValue_* address the same interface objects, and ETS
-    // chooses between them per device profile — a Data Secure device is driven
-    // through the extended ones.
-#if KNX_FEATURE_PROPERTY_EXT
-    if (_propertyExtServices) {
-        _propertyExtServices->setReadProvider(provider);
-    }
-#endif
-    if (_propertyServices) {
-        _propertyServices->setReadProvider(std::move(provider));
-    }
-}
-
-void ManagementServer::setPropertyWriteProvider(PropertyWriteProvider provider)
-{
-#if KNX_FEATURE_PROPERTY_EXT
-    if (_propertyExtServices) {
-        _propertyExtServices->setWriteProvider(provider);
-    }
-#endif
-    if (_propertyServices) {
-        _propertyServices->setWriteProvider(std::move(provider));
-    }
-}
-
-void ManagementServer::setPropertyDescriptionProvider(PropertyDescriptionProvider provider)
-{
-    // One description for both families, so A_PropertyDescription_Read and
-    // A_PropertyExtDescription_Read report the same PID at the same index, and
-    // both value services check the same access and levels.
-#if KNX_FEATURE_PROPERTY_EXT
-    if (_propertyExtServices) {
-        _propertyExtServices->setDescriptionProvider(provider);
-    }
-#endif
-    if (_propertyServices) {
-        _propertyServices->setDescriptionProvider(std::move(provider));
-    }
 }
 
 void ManagementServer::wireServiceCallbacks() {
@@ -540,39 +460,17 @@ void ManagementServer::wireAccessPolicy() {
     // the request arrived. Neither can decide alone, so the check is installed
     // from here and evaluated inside them, next to the negative responses the
     // spec prescribes for a refusal.
-    _propertyServices->setAccessCheck(
-        [this](InterfaceObjectIndex objectIndex, PropertyID propertyId, bool write) {
-            const auto objectType = objectTypeForIndex(objectIndex);
-            if (!objectType.has_value()) {
-                // Unknown object: leave the "does not exist" answer to the
-                // service rather than turning it into an access refusal.
-                return true;
-            }
-            return isPropertyAccessPermitted(*objectType,
-                                             static_cast<uint8_t>(propertyId),
-                                             write,
-                                             requestSecurity());
-        });
-
-#if KNX_FEATURE_PROPERTY_EXT
-    _propertyExtServices->setAccessCheck(
-        [this](uint16_t objectType, uint16_t propertyId, bool write) {
-            return isPropertyAccessPermitted(objectType, propertyId, write, requestSecurity());
-        });
-#endif
+    _propertyGateway.setPolicy([this](uint16_t objectType, uint16_t propertyId, bool write) {
+        return isPropertyAccessPermitted(objectType, propertyId, write, requestSecurity());
+    });
 
     // A_Authorize levels (03/03/07 §3.5.7). The authorisation service holds
     // the current level of each partner; the services compare it with what
     // the addressed Resource requires. With no key on any level every partner
     // is at level 0, so a device nobody has keyed is not gated at all.
-    _propertyServices->setAccessLevelQuery([this](const IndividualAddress& source) {
+    _propertyGateway.setAccessLevelQuery([this](const IndividualAddress& source) {
         return _authorizationService->currentAccessLevel(source);
     });
-#if KNX_FEATURE_PROPERTY_EXT
-    _propertyExtServices->setAccessLevelQuery([this](const IndividualAddress& source) {
-        return _authorizationService->currentAccessLevel(source);
-    });
-#endif
     _memoryService->setWritePermission([this](const IndividualAddress& source) {
         return _authorizationService->currentAccessLevel(source) <= _memoryWriteAccessLevel;
     });
@@ -1218,15 +1116,6 @@ void ManagementServer::handleIndividualAddressWrite(const ADataFrame& frame) {
              "IndividualAddressWrite from 0x%04X -> own address set to 0x%04X",
              frame.source.raw,
              newAddressValue);
-}
-
-std::optional<uint16_t> ManagementServer::objectTypeForIndex(InterfaceObjectIndex objectIndex) const {
-    for (const auto& object : _registeredObjects) {
-        if (object.index == objectIndex) {
-            return object.type.value();
-        }
-    }
-    return std::nullopt;
 }
 
 bool ManagementServer::permitsAnonymousPropertyAccess(uint16_t objectType, uint16_t propertyId, bool write,

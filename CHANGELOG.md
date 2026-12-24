@@ -35,6 +35,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - **A product can define its own datapoint types**, without a change to the
   stack: a codec and a number make one, `DptType<Codec, 60001, 1>`, and it
   works in ports, transmit policies and the ETS product like the standard's.
+- **A product can add interface objects of its own**, with
+  `addInterfaceObject()` on the bindings: properties and function properties that ETS plug-ins and
+  other tools reach by the usual services, several instances of a type, access
+  levels, and values stored with the device's configuration
+  (`KNX_PRODUCT_INTERFACE_OBJECTS`, 0 in the `tp1-*` profiles).
 - The datapoint catalogue has every sub-type of 03/07/02 whose layout the
   stack knows, over 300, and new codecs: DPT 23, 25, 26, 27, 29 (64-bit
   energy), 30, 206, 217, 219, 221, 222, 225, 235, 238, 249 to 254 (tunable
@@ -77,6 +82,13 @@ change the API, and **Changed** and **Removed** say what to do about it.
   saves about 4.5 KiB of flash. A TP1 product on one of those that calls
   `setReferenceInterfaceObjectTypes()` no longer compiles until its
   configuration sets `CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y`; the error says so.
+- **One path for a property access.** `application::PropertyGateway` checks and
+  routes for the classic and the extended services, over the interface
+  `PropertyBackend`; the read, write, description and function property
+  providers of the services and of `BusAccessStackPort` are gone, as are
+  `registerPropertyObject()` and `DeviceObject::setInterfaceObjectList()`.
+  `PropertyHandler` has two new members, so a table with positional initialisers
+  has to be adapted.
 - Configuration made before `init()` is the factory default.
 - Group objects transmit on their first association only.
 - Property reads are refused below the access level the profile requires.
@@ -110,6 +122,8 @@ change the API, and **Changed** and **Removed** say what to do about it.
   follows the log is not blank.
 - Closing a tunnel could hang for a keepalive interval.
 - Several DPT codecs encoded or decoded values wrongly.
+- An extended function property request with a property identifier above 255
+  reached the property with the identifier modulo 256.
 - The ETS product gave text and colour objects (DPT 16, 19, 232 and others)
   the size of one byte. The size is now that of the datapoint type.
 - With a change threshold, a DPT 9 value that became "invalid data" was not sent.

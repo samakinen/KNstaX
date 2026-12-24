@@ -13,6 +13,7 @@
 
 #include "unity.h"
 #include "knx/application/function_property_services.hpp"
+#include "knx/application/property_gateway.hpp"
 #include "knx/protocol/tpdu_codec.hpp"
 
 #include <vector>
@@ -94,9 +95,10 @@ void test_function_property_does_not_shadow_neighbouring_apcis(void) {
 // --- Dispatch behaviour ----------------------------------------------------
 
 void test_handler_result_is_forwarded(void) {
-    FunctionPropertyServices services;
+    PropertyGateway gateway;
+    FunctionPropertyServices services{gateway};
     installCapture(services);
-    services.setHandler([](const IndividualAddress&, const FunctionPropertyRequest& request)
+    gateway.setFunctionPropertyHandler([](const IndividualAddress&, const FunctionPropertyRequest& request)
                             -> util::Result<FunctionPropertyResult> {
         FunctionPropertyResult result{};
         result.returnCode = FunctionPropertyReturnCode::Success;
@@ -116,9 +118,10 @@ void test_handler_result_is_forwarded(void) {
 }
 
 void test_handler_error_produces_degenerate_response(void) {
-    FunctionPropertyServices services;
+    PropertyGateway gateway;
+    FunctionPropertyServices services{gateway};
     installCapture(services);
-    services.setHandler([](const IndividualAddress&, const FunctionPropertyRequest&)
+    gateway.setFunctionPropertyHandler([](const IndividualAddress&, const FunctionPropertyRequest&)
                             -> util::Result<FunctionPropertyResult> {
         return util::ErrorCode::OperationNotSupported;
     });
@@ -134,7 +137,8 @@ void test_handler_error_produces_degenerate_response(void) {
 void test_missing_handler_still_answers(void) {
     // Silence would leave the management client waiting for a timeout; the spec
     // wants the degenerate response instead.
-    FunctionPropertyServices services;
+    PropertyGateway gateway;
+    FunctionPropertyServices services{gateway};
     installCapture(services);
 
     const auto res = services.handleRequest(IndividualAddress(1, 1, 1),
@@ -145,9 +149,10 @@ void test_missing_handler_still_answers(void) {
 }
 
 void test_nonzero_return_code_is_a_successful_call(void) {
-    FunctionPropertyServices services;
+    PropertyGateway gateway;
+    FunctionPropertyServices services{gateway};
     installCapture(services);
-    services.setHandler([](const IndividualAddress&, const FunctionPropertyRequest&)
+    gateway.setFunctionPropertyHandler([](const IndividualAddress&, const FunctionPropertyRequest&)
                             -> util::Result<FunctionPropertyResult> {
         FunctionPropertyResult result{};
         result.returnCode = FunctionPropertyReturnCode::InvalidCommand;

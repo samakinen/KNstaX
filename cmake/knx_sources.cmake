@@ -29,6 +29,7 @@ set(KNX_SOURCES_CORE
     "src/application/dpt.cpp"
     "src/application/group_object.cpp"
     "src/application/device_descriptor_service.cpp"
+    "src/application/property_gateway.cpp"
     "src/application/property_services.cpp"
     "src/application/address_space.cpp"
     "src/application/memory_service.cpp"

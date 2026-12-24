@@ -20,11 +20,13 @@
 #include "knx/objects/security_interface_object.hpp"
 #endif
 #include "knx/objects/generic_interface_object.hpp"
+#include "knx/objects/product_interface_object.hpp"
 #include "knx/objects/object_persistence.hpp"
 #include "knx/objects/table_segments.hpp"
 #include "knx/objects/reference_object_registry.hpp"
 #include "knx/application/apci_services.hpp"
 #include "knx/application/property.hpp"
+#include "knx/application/property_gateway.hpp"
 #include "knx/types.hpp"
 #include "knx/util/fixed_vector.hpp"
 #include "knx/util/inplace_function.hpp"
@@ -56,7 +58,7 @@ namespace objects {
  * - Persistence integration
  * - Object discovery
  */
-class InterfaceObjectManager {
+class InterfaceObjectManager final : public application::PropertyBackend {
 public:
     InterfaceObjectManager();
     InterfaceObjectManager(
@@ -69,7 +71,7 @@ public:
         , SecurityInterfaceObject& security
 #endif
         );
-    ~InterfaceObjectManager() = default;
+    ~InterfaceObjectManager();
     
     // Neither copyable nor movable: the object pointers and the object list
     // point at this manager's own members, and the BAU hands out references
@@ -83,11 +85,12 @@ public:
     /// Security Interface Object is not part of a build that has it off).
     static constexpr size_t kCoreObjectCount = KNX_SECURE_ENABLED ? 6 : 5;
 
-    /// Upper bound on the objects the manager routes to: the core objects
-    /// plus one of each reference object type. registerReferenceObject()
-    /// replaces an object of a type already present, so this is never
-    /// exceeded by a well-formed configuration.
-    static constexpr size_t kMaxInterfaceObjects = kCoreObjectCount + kReferenceObjectTypeCount;
+    /// Upper bound on the objects the manager routes to: the core objects,
+    /// one of each reference object type (registerReferenceObject() replaces an
+    /// object of a type already present), and the product's own.
+    static constexpr size_t kMaxInterfaceObjects = objects::kMaxInterfaceObjects;
+    static_assert(kMaxInterfaceObjects
+                  == kCoreObjectCount + kReferenceObjectTypeCount + config::PRODUCT_INTERFACE_OBJECTS);
     
     /**
      * @brief Initialize object manager
@@ -355,6 +358,59 @@ public:
     util::Result<void> registerReferenceObject(GenericInterfaceObject& object);
 #endif
     
+    // === Object index ===
+
+    /// Every object in object-index order, which is the order ETS addresses
+    /// them in. The core objects have the layout ETS assumes for mask 07B0h:
+    /// 0 Device, 1 Group Address Table, 2 Association Table, 3 Group Object
+    /// Table, 4 Application Program; then the Security Interface Object. The
+    /// others follow in the order they were registered.
+    std::span<InterfaceObject* const> objects() const { return {_kernelObjects.data(), _kernelObjects.size()}; }
+
+    // PropertyBackend: what the property services answer from.
+    std::optional<InterfaceObjectType> objectTypeAt(InterfaceObjectIndex index) const override;
+    std::optional<InterfaceObjectIndex> findObject(InterfaceObjectType type, uint16_t instance) const override;
+    std::optional<application::PropertyDescriptionInfo> describe(InterfaceObjectIndex index,
+                                                                 application::PropertyID propertyId,
+                                                                 PropertyIndex propertyIndex) const override;
+    util::Result<size_t> read(InterfaceObjectIndex index, application::PropertyID propertyId, uint16_t startIndex,
+                              uint8_t elementCount, std::span<uint8_t> out) override;
+    util::Result<void> write(InterfaceObjectIndex index, application::PropertyID propertyId, uint16_t startIndex,
+                             std::span<const uint8_t> data) override;
+
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    // === Objects of the product ===
+
+    /**
+     * @brief May @p object join the product's objects @p present?
+     * @return InvalidParameter when it is there already, its type is not
+     *         manufacturer specific, its property table is not valid, or a
+     *         persisted property has no persistence slot or one that is taken;
+     *         ResourceUnavailable when KNX_PRODUCT_INTERFACE_OBJECTS are there.
+     */
+    static util::Result<void> checkProductObject(const ProductInterfaceObject& object,
+                                                 std::span<ProductInterfaceObject* const> present);
+
+    /**
+     * @brief Add an object of the product's own
+     *
+     * Its index is the next free one, and its instance the next of its type.
+     * Persisted properties are restored by the next loadFromPersistence().
+     * @p changed is called with @p context when the object reports a persisted
+     * value that changed by itself.
+     * @return as checkProductObject().
+     */
+    util::Result<void> registerProductObject(ProductInterfaceObject& object, void (*changed)(void* context) = nullptr,
+                                             void* context = nullptr);
+
+    std::span<ProductInterfaceObject* const> productObjects() const
+    {
+        return {_productObjects.data(), _productObjects.size()};
+    }
+    /// The product's object at @p index, nullptr for any other.
+    ProductInterfaceObject* productObjectAt(InterfaceObjectIndex index) const;
+#endif
+
     // === Property Services ===
 
     
@@ -420,7 +476,7 @@ public:
         InterfaceObjectInstance objectInstance,
         application::PropertyID propertyId,
         uint16_t propertyIndex,
-        PropertyDescription& description);
+        PropertyDescription& description) const;
 
     /**
      * @brief The (object type, PID) pairs that make up the commissioned state.
@@ -437,6 +493,10 @@ public:
 
     /// Whether (objectType, propertyId) is one of persistedProperties().
     static bool isPersistedProperty(InterfaceObjectType objectType, application::PropertyID propertyId);
+
+    /// The same for the property of the object at @p index, the product's
+    /// objects included.
+    bool isPersistedProperty(InterfaceObjectIndex index, application::PropertyID propertyId) const;
     
     /**
      * @brief Get number of objects of a specific type
@@ -482,10 +542,27 @@ private:
     SecurityInterfaceObject* _securityObjectPtr;
 #endif
 
-    // Kernel-backed objects (built-ins + registered reference objects), at
-    // most one per type, searched linearly.
+    /// See objects().
     util::FixedVector<InterfaceObject*, kMaxInterfaceObjects> _kernelObjects;
-    
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    /// Those of them that are the product's.
+    util::FixedVector<ProductInterfaceObject*, config::PRODUCT_INTERFACE_OBJECTS> _productObjects;
+    const ProductInterfaceObject* asProductObject(const InterfaceObject& object) const;
+#endif
+
+    /// Add to the object list, and to what PID_IO_LIST reports.
+    bool appendObject(InterfaceObject& object);
+
+    /// The object-level halves of readProperty(), writeProperty() and
+    /// describeProperty(), once the object is found.
+    static util::Result<void> readObject(const InterfaceObject& object, application::PropertyID propertyId,
+                                         uint16_t startIndex, uint8_t elementCount,
+                                         application::PropertyServiceDataBuffer& value);
+    util::Result<void> writeObject(const InterfaceObject& object, application::PropertyID propertyId,
+                                   uint16_t startIndex, std::span<const uint8_t> value);
+    util::Result<void> describeObject(const InterfaceObject& object, application::PropertyID propertyId,
+                                      uint16_t propertyIndex, PropertyDescription& description) const;
+
     // Persistence
     std::unique_ptr<ObjectPersistence> _persistence;
     std::unique_ptr<PersistenceManager> _persistenceManager;
@@ -504,12 +581,14 @@ private:
     /// Indexed like bankedRecordKeys().
     std::array<BankedRecordSource, kBankedRecordCount> _bankedRecordSources{};
 
-    InterfaceObject* findKernelObject(InterfaceObjectType objectType);
-    const InterfaceObject* findKernelObject(InterfaceObjectType objectType) const;
-
-    /// The kernel object addressed by (@p objectType, @p objectInstance), or
-    /// nullptr. Every object is a singleton: instance 1, or 0 ("unspecified").
+    /// The object addressed by (@p objectType, @p objectInstance), or nullptr.
+    /// Instances count from 1; 0 is "unspecified" and names the first.
     const InterfaceObject* resolveObject(InterfaceObjectType objectType, InterfaceObjectInstance objectInstance) const;
+
+    /// Visits (key, object type, property) of every persisted property: the
+    /// stack's own (persistedProperties()), then those of the product's objects.
+    template <typename Visitor>
+    void forEachPersistedProperty(Visitor&& visit) const;
 
     void registerCoreObjects();
 

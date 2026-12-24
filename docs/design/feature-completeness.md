@@ -272,7 +272,8 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 | W13 (G22, G23) | `KNXnet/IP Secure: the server side of a secure session` … `Secured Device Management: TCP and KNXnet/IP Secure sessions in IP routing products` | Session server, TCP endpoint (Linux and ESP32), Device Management over TCP and in sessions, PIDs 92/93 and the 008/008 key policy (PID_BACKBONE_KEY was readable in plain), IP Secure crypto through PSA on mbedTLS 4 |
 | W14 (G7) | — | Set aside: no product composes the tunnelling server and interface bridge, so there is no device to carry a live cEMI Server object yet. When one does, its Device Management goes through the same server (shared channel numbers with the tunnelling connections) |
 | O10 | `Generic interface objects: storage set aside at construction` | No allocation on reference-object reads and writes; the H8i8o images 972 B smaller |
-| O7, O12 | — | Not done, on purpose. O7: FlashLog serves only bare-metal boards, whose flash is memory-mapped; no slow boot or save has been seen, and an index costs the H8i8o flash and RAM. O12: the property services are inlined into the management server, so the saving cannot be measured in advance, and the refactor would rewrite the ETS download path without a bus to retest it on. Both wait for a measurement that asks for them |
+| O3 (part), O12 | [Open extension points](open-extension-points.md) (24 December 2026) | The wrapper frames and the unused transport queue are gone, and both property service families use one `PropertyGateway` |
+| O7 | — | Not done, on purpose. FlashLog serves only bare-metal boards, whose flash is memory-mapped; no slow boot or save has been seen, and an index costs the H8i8o flash and RAM. It waits for a measurement that asks for it |
 | O5 | — | Measured and dropped: a length and 32-bit hash in place of the TPDU copy cost 40 B of flash on the H8i8o standard image, where flash is the scarce resource, to save heap nobody is short of |
 | O8 | `Save only what changed` (24 December 2026) | Smaller than planned here, and without a commit record or a schema bump. A save compares the state with the active bank: unchanged, it writes nothing; one changed record is written in place, which is atomic in every backend; two or more go into the other bank as before. So a `setParameter`, or a second save at the end of a download, no longer rewrites everything. A download that changes several records still does. +394 B of flash on `tp1-small` (Cortex-M3) |
 | §8 | `Optional interface objects as a feature...` (24 December 2026) | `KNX_ENABLE_REFERENCE_OBJECTS`, selected by KNXnet/IP and the coupler, off in the `tp1-*` profiles; `ObjectPersistence::isEmpty()` in place of `listKeys()`. KNstaX flash on `tp1-small`: 85,149 to 80,183 B (Cortex-M3), 88,330 to 83,059 B (Cortex-M0+). The new `host-tp1` profile runs the host suite in that shape |
@@ -280,10 +281,10 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 Not done: W10's LTE services, W11
 (kept: profile-foreign services still reach the product, which the standard
 allows), W12's cEMI Transport Layer (Device Management v2), W14 (cEMI Server
-object, see above), the secure tunnelling server, O3, O4, O7, O12. O3 and O4
-save RAM and copies that no product is short of, at the price of reworking the
-frame path of every medium; they wait, like O7 and O12, for a measurement that
-asks for them.
+object, see above), the secure tunnelling server, the rest of O3, O4, O7. O3
+and O4 (frames passed up and down without a copy) rework the frame path of
+every medium and come after the current state has been tested on a bus; O7
+waits for a measurement that asks for it.
 
 ## 8. The H8i8o flash budget
 

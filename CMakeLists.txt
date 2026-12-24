@@ -986,6 +986,17 @@ else()
             set_tests_properties(test_reference_objects_off_is_a_clear_build_error PROPERTIES
                 PASS_REGULAR_EXPRESSION "needs CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y")
         endif()
+        knx_add_test(test_product_interface_objects NEEDS PRODUCT_INTERFACE_OBJECTS PROPERTY_EXT
+            SOURCES test/integration/test_product_interface_objects.cpp LABELS integration)
+        if(NOT CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS)
+            add_library(knx_compile_fail_product_objects OBJECT EXCLUDE_FROM_ALL
+                test/compile_fail/product_interface_objects_off.cpp)
+            target_link_libraries(knx_compile_fail_product_objects PRIVATE knx_core)
+            knx_add_test(test_product_interface_objects_off_is_a_clear_build_error LABELS unit RUN_SERIAL
+                COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target knx_compile_fail_product_objects)
+            set_tests_properties(test_product_interface_objects_off_is_a_clear_build_error PROPERTIES
+                PASS_REGULAR_EXPRESSION "needs CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS, the number")
+        endif()
         if(NOT CONFIG_KNX_DPT_FLOAT)
             add_library(knx_compile_fail_dpt_family OBJECT EXCLUDE_FROM_ALL test/compile_fail/dpt_family_off.cpp)
             target_link_libraries(knx_compile_fail_dpt_family PRIVATE knx_core)

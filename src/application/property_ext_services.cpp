@@ -10,7 +10,6 @@
 
 #include "knx/application/property_ext_services.hpp"
 #include "knx/config.hpp"
-#include "knx/objects/property_datapoint_types.hpp"
 #include "knx/util/log.hpp"
 
 #include <array>
@@ -21,37 +20,50 @@ namespace application {
 namespace {
 constexpr const char* TAG = "KNX.App.PropExt";
 
-/// The classic PropertyID is one octet; the extended services carry 12 bits.
-/// No interface object here has a PID or a property index above 255, so
-/// anything larger does not exist.
-constexpr uint16_t kMaxPropertyId = 0xFFu;
-constexpr uint16_t kMaxPropertyIndex = 0xFFu;
+/// PropertyGateway::authorize()'s refusal in the shared Error Code Set
+/// (§3.4.5.5). A write to a read-only property is E_ACCESS_READ_ONLY, not the
+/// authorisation-flavoured E_ACCESS_DENIED: the two mean different things to
+/// the tool.
+KnxReturnCode refusalCode(util::ErrorCode error)
+{
+    switch (error) {
+        case util::ErrorCode::AccessDenied: return KnxReturnCode::AccessDenied;
+        case util::ErrorCode::ReadOnly: return KnxReturnCode::AccessReadOnly;
+        case util::ErrorCode::WriteOnly: return KnxReturnCode::AccessWriteOnly;
+        default: return KnxReturnCode::AddressVoid;
+    }
+}
+
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+/// Map the classic function-property return codes onto the unified schema the
+/// extended services answer in (03/03/07 §3.4.8.3 table).  The two sets are
+/// different code spaces, not the same numbers at different widths.
+KnxReturnCode translateFunctionPropertyReturnCode(FunctionPropertyReturnCode code)
+{
+    switch (code) {
+        case FunctionPropertyReturnCode::Success:
+            return KnxReturnCode::Success;
+        case FunctionPropertyReturnCode::InvalidProperty:
+            // Property absent or not PDT_FUNCTION/PDT_CONTROL.
+            return KnxReturnCode::DataTypeConflict;
+        case FunctionPropertyReturnCode::InvalidCommand:
+            // E_DATA_VOID: "the service or the function is supported, but the
+            // request data is not valid for this receiver" — which is exactly
+            // what the classic InvalidCommand means.
+            return KnxReturnCode::DataVoid;
+        case FunctionPropertyReturnCode::AccessDenied:
+            return KnxReturnCode::AccessDenied;
+        default:
+            break;
+    }
+    // PID_GO_DIAGNOSTICS answers in the unified code space already (§4.8.1
+    // names E_GD_CONFIG, E_GD_GO_VOID, E_COMMAND_INVALID … as the return codes
+    // of the function itself), so those values travel unchanged.
+    return static_cast<KnxReturnCode>(static_cast<uint8_t>(code));
+}
+#endif
+
 } // namespace
-
-std::optional<InterfaceObjectIndex> PropertyExtServices::resolveObject(uint16_t objectType,
-                                                                      uint16_t objectInstance) const
-{
-    // Object instance is 1-based (03/05/01 §4.18.5.2.5); 0 does not exist.
-    if (objectInstance == 0 || !_objectResolver) {
-        return std::nullopt;
-    }
-    return _objectResolver(objectType, objectInstance);
-}
-
-std::optional<PropertyDescriptionInfo> PropertyExtServices::describe(const IndividualAddress& source,
-                                                                     InterfaceObjectIndex objectIndex,
-                                                                     uint16_t propertyId,
-                                                                     uint16_t propertyIndex) const
-{
-    if (!_descriptionProvider || propertyId > kMaxPropertyId
-            || (propertyId == 0 && propertyIndex > kMaxPropertyIndex)) {
-        return std::nullopt;
-    }
-    return _descriptionProvider(source,
-                                objectIndex,
-                                static_cast<PropertyID>(propertyId),
-                                PropertyIndex(static_cast<uint8_t>(propertyId == 0 ? propertyIndex : 0)));
-}
 
 void PropertyExtServices::sendValueFailure(const IndividualAddress& destination,
                                            APCIService service,
@@ -85,42 +97,16 @@ util::Result<void> PropertyExtServices::handleValueRead(const IndividualAddress&
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
 
-    const auto objectIndex = resolveObject(request.header.objectType, request.header.objectInstance);
+    const auto objectIndex = _access.findObject(request.header.objectType, request.header.objectInstance);
     if (!objectIndex.has_value()) {
         sendValueFailure(source, kService, request, KnxReturnCode::AddressVoid);
         return util::Result<void>::err(util::ErrorCode::InvalidAddress);
     }
 
-    if (_accessCheck && !_accessCheck(request.header.objectType, request.header.propertyId, false)) {
-        KNX_LOGW(TAG, "Ext property read denied by access policy: src=0x%04X ot=%u pid=%u",
-                 source.raw, request.header.objectType, request.header.propertyId);
-        sendValueFailure(source, kService, request, KnxReturnCode::AccessDenied);
-        return util::Result<void>::err(util::ErrorCode::AccessDenied);
-    }
-
-    // PID 0 is not a property; it only selects "by index" in a description.
-    const auto description = request.header.propertyId != 0
-                                 ? describe(source, *objectIndex, request.header.propertyId, 0)
-                                 : std::nullopt;
-    if (!description.has_value()) {
-        sendValueFailure(source, kService, request, KnxReturnCode::AddressVoid);
-        return util::Result<void>::err(util::ErrorCode::InvalidAddress);
-    }
-
-    // §3.4.5.5: E_ACCESS_WRITE_ONLY for a read of a write-only property.
-    if (!description->readable) {
-        sendValueFailure(source, kService, request, KnxReturnCode::AccessWriteOnly);
-        return util::Result<void>::err(util::ErrorCode::WriteOnly);
-    }
-
-    // 03/03/07 §3.5.7: refused when the current access level is below the
-    // description's read level.
-    if (_accessLevel && _accessLevel(source) > description->readLevel) {
-        KNX_LOGW(TAG, "Ext property read refused: src=0x%04X ot=%u pid=%u needs level %u",
-                 source.raw, request.header.objectType, request.header.propertyId,
-                 static_cast<unsigned>(description->readLevel));
-        sendValueFailure(source, kService, request, KnxReturnCode::AccessDenied);
-        return util::Result<void>::err(util::ErrorCode::AccessDenied);
+    const auto property = _access.authorize(source, *objectIndex, request.header.propertyId, false);
+    if (property.isError()) {
+        sendValueFailure(source, kService, request, refusalCode(property.error()));
+        return property.error();
     }
 
     // §3.4.5.1: start_index 0 asks for the *current* element count, answered
@@ -131,44 +117,29 @@ util::Result<void> PropertyExtServices::handleValueRead(const IndividualAddress&
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
 
-    PropertyValueReadRequest classicRequest;
-    classicRequest.objectIndex = *objectIndex;
-    classicRequest.propertyId = description->propertyId;
-    classicRequest.startIndex = request.startIndex;
-    classicRequest.elementCount = request.startIndex == 0 ? uint8_t{1} : request.elementCount;
-
+    PropertyExtValueResponse response;
     std::array<uint8_t, config::MAX_APDU_LENGTH> buffer{};
-    const auto provided = _readProvider ? _readProvider(source, classicRequest, buffer)
-                                        : std::optional<util::Result<size_t>>{};
-    if (!provided.has_value()) {
+    const auto read = _access.read(property.value(), request.startIndex, request.elementCount, buffer);
+    if (read.isError()) {
         // The property exists, so what is missing is the addressed element
         // range: E_ADDRESS_VOID covers "index out of range".
         sendValueFailure(source, kService, request, KnxReturnCode::AddressVoid);
-        return util::Result<void>::err(util::ErrorCode::InvalidAddress);
+        return read.error();
     }
-    if (provided->isError()) {
-        sendValueFailure(source, kService, request, KnxReturnCode::DataVoid);
-        return provided->error();
-    }
-    if (provided->value() > PropertyExtValueResponse::DataBuffer::capacity()) {
+    if (!response.data.assign(std::span<const uint8_t>(buffer).first(read.value()))) {
         sendValueFailure(source, kService, request, KnxReturnCode::ExceedsMaxApduLength);
         return util::Result<void>::err(util::ErrorCode::BufferTooSmall);
     }
-
-    PropertyExtValueResponse response;
     response.header = request.header;
     response.startIndex = request.startIndex;
-    response.elementCount = classicRequest.elementCount;
-    for (size_t i = 0; i < provided->value(); ++i) {
-        (void)response.data.push_back(buffer[i]);
-    }
+    response.elementCount = request.startIndex == 0 ? uint8_t{1} : request.elementCount;
     if (_valueResponseCallback) {
         _valueResponseCallback(source, kService, response);
     }
 
     KNX_LOGD(TAG, "Ext read OT=%u OI=%u PID=%u -> %zu bytes",
              request.header.objectType, request.header.objectInstance,
-             request.header.propertyId, provided->value());
+             request.header.propertyId, read.value());
     return util::Result<void>::ok();
 }
 
@@ -192,38 +163,14 @@ util::Result<void> PropertyExtServices::handleValueWrite(const IndividualAddress
         return fail(KnxReturnCode::AddressVoid, util::ErrorCode::InvalidParameter);
     }
 
-    const auto objectIndex = resolveObject(request.header.objectType, request.header.objectInstance);
+    const auto objectIndex = _access.findObject(request.header.objectType, request.header.objectInstance);
     if (!objectIndex.has_value()) {
         return fail(KnxReturnCode::AddressVoid, util::ErrorCode::InvalidAddress);
     }
 
-    if (_accessCheck && !_accessCheck(request.header.objectType, request.header.propertyId, true)) {
-        KNX_LOGW(TAG, "Ext property write denied by access policy: src=0x%04X ot=%u pid=%u",
-                 source.raw, request.header.objectType, request.header.propertyId);
-        return fail(KnxReturnCode::AccessDenied, util::ErrorCode::AccessDenied);
-    }
-
-    const auto description = request.header.propertyId != 0
-                                 ? describe(source, *objectIndex, request.header.propertyId, 0)
-                                 : std::nullopt;
-    if (!description.has_value()) {
-        return fail(KnxReturnCode::AddressVoid, util::ErrorCode::InvalidAddress);
-    }
-
-    // §3.4.5.5 maps refusals onto the shared Error Code Set. A write to a
-    // read-only property is E_ACCESS_READ_ONLY, not the authorisation-flavoured
-    // E_ACCESS_DENIED — the two mean different things to the tool.
-    if (description->writeAccess != PropertyWriteAccess::Allowed) {
-        return fail(KnxReturnCode::AccessReadOnly, util::ErrorCode::ReadOnly);
-    }
-
-    // 03/03/07 §3.5.7: refused when the current access level is below the
-    // description's write level. E_ACCESS_DENIED is the A_Authorize refusal.
-    if (_accessLevel && _accessLevel(source) > description->writeLevel) {
-        KNX_LOGW(TAG, "Ext property write refused: src=0x%04X ot=%u pid=%u needs level %u",
-                 source.raw, request.header.objectType, request.header.propertyId,
-                 static_cast<unsigned>(description->writeLevel));
-        return fail(KnxReturnCode::AccessDenied, util::ErrorCode::AccessDenied);
+    const auto property = _access.authorize(source, *objectIndex, request.header.propertyId, true);
+    if (property.isError()) {
+        return fail(refusalCode(property.error()), property.error());
     }
 
     if (request.elementCount == 0) {
@@ -242,26 +189,13 @@ util::Result<void> PropertyExtServices::handleValueWrite(const IndividualAddress
     } else {
         // A declared element count that outruns the octets actually sent is a
         // truncated APDU, not a data-content problem.
-        const size_t elementSize = propertyDataTypeSize(description->type);
+        const size_t elementSize = propertyDataTypeSize(property.value().type);
         if (elementSize != 0 && request.data.size() < elementSize * request.elementCount) {
             return fail(KnxReturnCode::ExceedsMaxApduLength, util::ErrorCode::InvalidParameter);
         }
     }
 
-    if (!_writeProvider) {
-        return fail(KnxReturnCode::TemporarilyNotAvailable, util::ErrorCode::OperationNotReady);
-    }
-
-    PropertyValueWriteRequest classicRequest;
-    classicRequest.objectIndex = *objectIndex;
-    classicRequest.propertyId = description->propertyId;
-    classicRequest.elementCount = request.elementCount;
-    classicRequest.startIndex = request.startIndex;
-    if (!classicRequest.data.assign(request.data.span())) {
-        return fail(KnxReturnCode::ExceedsMaxApduLength, util::ErrorCode::BufferTooSmall);
-    }
-
-    const auto written = _writeProvider(source, classicRequest);
+    const auto written = _access.write(property.value(), request.startIndex, request.data.span());
     if (written.isError()) {
         return fail(KnxReturnCode::DataVoid, written.error());
     }
@@ -308,48 +242,36 @@ util::Result<void> PropertyExtServices::handleDescriptionRead(
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
 
-    const auto objectIndex = resolveObject(request.header.objectType, request.header.objectInstance);
+    const auto objectIndex = _access.findObject(request.header.objectType, request.header.objectInstance);
     if (!objectIndex.has_value()) {
         respond();
         return util::Result<void>::err(util::ErrorCode::InvalidAddress);
     }
 
-    // Same reading as the classic service: a description is metadata, so only
-    // the form that names a PID outright is gated (03/4/1 §6.2.6.3.4).
-    if (request.header.propertyId != 0 && _accessCheck
-            && !_accessCheck(request.header.objectType, request.header.propertyId, false)) {
-        KNX_LOGW(TAG, "Ext property description denied by access policy: src=0x%04X ot=%u pid=%u",
-                 source.raw, request.header.objectType, request.header.propertyId);
-        respond();
-        return util::Result<void>::err(util::ErrorCode::AccessDenied);
-    }
-
     // §3.4.3.2: a zero Property Identifier selects by Property Index ("Property
-    // Index = 0 shall mean the first Property"), otherwise the index "shall be
-    // ignored". The index order is the interface objects' own, which is also
-    // what the classic A_PropertyDescription_Read reports.
-    const auto description = describe(source, *objectIndex, request.header.propertyId,
-                                       request.propertyIndex);
-    if (!description.has_value()) {
+    // Index = 0 shall mean the first Property"). The index order is the
+    // interface objects' own, which is also what the classic
+    // A_PropertyDescription_Read reports.
+    const auto described = _access.describe(*objectIndex, request.header.propertyId, request.propertyIndex);
+    if (described.isError()) {
         respond();
-        return util::Result<void>::err(util::ErrorCode::InvalidAddress);
+        return described.error();
     }
+    const auto& property = described.value();
 
     // "The Property Index in the A_PropertyExtDescription_Response-PDU shall
     // be the correct value of the Property Index of the addressed Property."
-    response.header.propertyId = static_cast<uint16_t>(description->propertyId);
-    response.propertyIndex = description->propertyIndex.value();
-    response.writeEnabled = description->writeAccess == PropertyWriteAccess::Allowed;
-    response.propertyDataType = static_cast<uint8_t>(description->type) & 0x3Fu;
-    response.maxElements = description->maxElements;
-    response.readLevel = description->readLevel & 0x0Fu;
-    response.writeLevel = description->writeLevel & 0x0Fu;
+    response.header.propertyId = static_cast<uint16_t>(property.propertyId);
+    response.propertyIndex = property.propertyIndex.value();
+    response.writeEnabled = property.writeAccess == PropertyWriteAccess::Allowed;
+    response.propertyDataType = static_cast<uint8_t>(property.type) & 0x3Fu;
+    response.maxElements = property.maxElements;
+    response.readLevel = property.readLevel & 0x0Fu;
+    response.writeLevel = property.writeLevel & 0x0Fu;
     // 03/05/01's Datapoint Type of the property; "If no DPT is available,
     // both DPT fields shall be set to zero."
-    const auto dpt = objects::propertyDatapointType(InterfaceObjectType(request.header.objectType),
-                                                    description->propertyId);
-    response.dptMain = dpt.main;
-    response.dptSub = dpt.sub;
+    response.dptMain = property.dptMain;
+    response.dptSub = property.dptSub;
 
     respond();
     return util::Result<void>::ok();
@@ -375,28 +297,60 @@ util::Result<void> PropertyExtServices::handleFunctionProperty(
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
 
-    if (!resolveObject(request.header.objectType, request.header.objectInstance).has_value()) {
+    const auto objectIndex = _access.findObject(request.header.objectType, request.header.objectInstance);
+    if (!objectIndex.has_value()) {
         respond(KnxReturnCode::AddressVoid);
         return util::Result<void>::err(util::ErrorCode::InvalidAddress);
     }
 
-    if (!_functionProvider) {
-        respond(KnxReturnCode::DataTypeConflict);
-        return util::Result<void>::err(util::ErrorCode::OperationNotReady);
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+    FunctionPropertyRequest call{};
+    call.objectIndex = *objectIndex;
+    call.propertyId = static_cast<PropertyID>(request.header.propertyId);
+    call.invocation = invocation;
+    // This encoding is the one ETS uses for Data Secure, so the Access Policy
+    // has to reach this path too.
+    call.security = request.security;
+    if (!call.data.assign(request.data.span())) {
+        respond(KnxReturnCode::ExceedsMaxApduLength);
+        return util::Result<void>::err(util::ErrorCode::BufferTooSmall);
     }
 
-    const auto result = _functionProvider(source, request.header, invocation, request.security,
-                                          request.data.span(), response.data);
-    if (!result.has_value()) {
-        // No such function property: §3.4.8 uses E_DATA_TYPE_CONFLICT for a
-        // property that is not PDT_FUNCTION / PDT_CONTROL.
-        response.data.clear();
-        respond(KnxReturnCode::DataTypeConflict);
-        return util::Result<void>::err(util::ErrorCode::InvalidAddress);
+    // No Property here has an identifier above 255 (PropertyGateway).
+    const auto result = request.header.propertyId <= 0xFFu
+                            ? _access.invoke(source, call)
+                            : util::Result<FunctionPropertyResult>(util::ErrorCode::InvalidAddress);
+    if (result.isError()) {
+        // §3.4.8 uses E_DATA_TYPE_CONFLICT for a property that is not
+        // PDT_FUNCTION / PDT_CONTROL. Said out loud, because the alternative
+        // is decoding a bare "ResultCode=FE" out of an ETS trace and then
+        // working out from the object type which capability ETS asked for.
+        KNX_LOGW(TAG, "No function property at object type %u PID %u (from 0x%04X)",
+                 static_cast<unsigned>(request.header.objectType),
+                 static_cast<unsigned>(request.header.propertyId), source.raw);
+        const bool denied = result.error() == util::ErrorCode::AccessDenied;
+        respond(denied ? KnxReturnCode::AccessDenied : KnxReturnCode::DataTypeConflict);
+        return result.error();
     }
 
-    respond(*result);
+    // The data field is whatever the function produced, for every return code.
+    // §3.4.8.3's "a negative return code carries no data" is the generic rule,
+    // and the function properties this device implements override it:
+    // PID_ROUTETABLE_CONTROL (03/05/01 §4.4.6.6) echoes the ServiceID back with
+    // an error code, and every PID_GO_DIAGNOSTICS answer of §4.8.1 repeats it.
+    // Without it the client could not tell which of several outstanding
+    // commands the refusal belongs to.
+    if (!response.data.assign(result.value().data.span())) {
+        respond(KnxReturnCode::ExceedsMaxApduLength);
+        return util::Result<void>::err(util::ErrorCode::BufferTooSmall);
+    }
+    respond(translateFunctionPropertyReturnCode(result.value().returnCode));
     return util::Result<void>::ok();
+#else
+    (void)invocation;
+    respond(KnxReturnCode::DataTypeConflict);
+    return util::Result<void>::err(util::ErrorCode::OperationNotSupported);
+#endif
 }
 
 } // namespace application

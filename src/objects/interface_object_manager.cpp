@@ -50,13 +50,26 @@ constexpr uint16_t bankedKeyId(uint16_t keyId, uint8_t bank)
                       : static_cast<uint16_t>(keyId | knx::objects::InterfaceObjectManager::kPersistenceBank1KeyBit);
 }
 
-template <typename Visitor>
-void forEachPersistedProperty(Visitor&& visit)
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+/// The persisted properties of a product's object take the place of an object
+/// type that is not assigned: a key has eight bits for the object, and a
+/// manufacturer-specific type has sixteen.
+constexpr uint8_t kProductKeyBase = 0x60;
+
+constexpr uint16_t makeProductKeyId(uint8_t slot, knx::application::PropertyID propertyId)
 {
-    for (const auto& property : knx::objects::InterfaceObjectManager::persistedProperties()) {
-        visit(property.objectType, property.propertyId);
-    }
+    return static_cast<uint16_t>(((kProductKeyBase + slot) << 8) | static_cast<uint8_t>(propertyId));
 }
+
+/// A persisted property as saving and restoring see it: both directions,
+/// whatever a management client may do.
+knx::objects::PropertyHandler forStorage(const knx::objects::PropertyHandler& handler)
+{
+    auto stored = handler;
+    stored.capability = knx::objects::PropertyCapability::ReadWrite;
+    return stored;
+}
+#endif
 
 /// The kernel's error, in the terms the property paths report: a refused
 /// direction becomes ReadOnly / WriteOnly, a missing property NotFound, and
@@ -186,44 +199,282 @@ bool InterfaceObjectManager::isPersistedProperty(InterfaceObjectType objectType,
     return false;
 }
 
-InterfaceObject* InterfaceObjectManager::findKernelObject(InterfaceObjectType objectType) {
-    for (auto* object : _kernelObjects) {
-        if (object->objectType() == objectType) {
-            return object;
-        }
+template <typename Visitor>
+void InterfaceObjectManager::forEachPersistedProperty(Visitor&& visit) const
+{
+    for (const auto& property : persistedProperties()) {
+        visit(makePersistenceKeyId(property.objectType, property.propertyId), property.objectType,
+              property.propertyId);
     }
-    return nullptr;
 }
 
-const InterfaceObject* InterfaceObjectManager::findKernelObject(InterfaceObjectType objectType) const {
-    for (const auto* object : _kernelObjects) {
-        if (object->objectType() == objectType) {
-            return object;
+bool InterfaceObjectManager::isPersistedProperty(InterfaceObjectIndex index,
+                                                 application::PropertyID propertyId) const
+{
+    const auto type = objectTypeAt(index);
+    if (!type.has_value()) {
+        return false;
+    }
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    if (const auto* object = productObjectAt(index)) {
+        const auto binding = object->kernelBinding();
+        const auto* handler = findHandler(binding.handlers, binding.handlerCount, propertyId);
+        return handler != nullptr && handler->persisted;
+    }
+#endif
+    return isPersistedProperty(*type, propertyId);
+}
+
+std::optional<InterfaceObjectType> InterfaceObjectManager::objectTypeAt(InterfaceObjectIndex index) const
+{
+    if (index.value() >= _kernelObjects.size()) {
+        return std::nullopt;
+    }
+    return _kernelObjects[index.value()]->objectType();
+}
+
+std::optional<InterfaceObjectIndex> InterfaceObjectManager::findObject(InterfaceObjectType type,
+                                                                       uint16_t instance) const
+{
+    uint16_t seen = 0;
+    for (size_t i = 0; i < _kernelObjects.size(); ++i) {
+        if (_kernelObjects[i]->objectType() == type && ++seen == instance) {
+            return InterfaceObjectIndex(static_cast<uint8_t>(i));
         }
     }
-    return nullptr;
+    return std::nullopt;
 }
 
 const InterfaceObject* InterfaceObjectManager::resolveObject(InterfaceObjectType objectType,
                                                              InterfaceObjectInstance objectInstance) const {
-    // KNX objectInstance=0 means unspecified; with one instance per type it
-    // names the same object as instance 1.
-    if (objectInstance.value() > 1) {
-        return nullptr;
-    }
-    return findKernelObject(objectType);
+    const auto index = findObject(objectType, objectInstance.value() == 0 ? uint16_t{1} : objectInstance.value());
+    return index.has_value() ? _kernelObjects[index->value()] : nullptr;
 }
+
+std::optional<application::PropertyDescriptionInfo> InterfaceObjectManager::describe(
+    InterfaceObjectIndex index, application::PropertyID propertyId, PropertyIndex propertyIndex) const
+{
+    if (index.value() >= _kernelObjects.size()) {
+        return std::nullopt;
+    }
+    const auto& object = *_kernelObjects[index.value()];
+    PropertyDescription description;
+    if (describeObject(object, propertyId, propertyIndex.value(), description).isError()) {
+        return std::nullopt;
+    }
+    application::PropertyDescriptionInfo info;
+    info.objectIndex = index;
+    info.propertyId = description.id;
+    // 03/03/07 §3.4.3.1: "For new implementations the property_index shall
+    // contain the correct value of the addressed Property", also when it was
+    // addressed by PID.
+    info.propertyIndex = PropertyIndex(static_cast<uint8_t>(description.index));
+    info.type = description.type;
+    info.maxElements = description.maxElements;
+    info.writeAccess = canWrite(description.capability) ? PropertyWriteAccess::Allowed : PropertyWriteAccess::Denied;
+    info.readable = canRead(description.capability);
+    info.readLevel = description.readLevel;
+    info.writeLevel = description.writeLevel;
+#if KNX_FEATURE_PROPERTY_EXT
+    auto dpt = propertyDatapointType(object.objectType(), description.id);
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    if (const auto* own = asProductObject(object); own != nullptr) {
+        if (const auto stated = own->datapointType(description.id); stated.main != 0) {
+            dpt = stated;
+        }
+    }
+#endif
+    info.dptMain = dpt.main;
+    info.dptSub = dpt.sub;
+#endif
+    return info;
+}
+
+util::Result<size_t> InterfaceObjectManager::read(InterfaceObjectIndex index, application::PropertyID propertyId,
+                                                  uint16_t startIndex, uint8_t elementCount, std::span<uint8_t> out)
+{
+    if (index.value() >= _kernelObjects.size()) {
+        return util::ErrorCode::InvalidAddress;
+    }
+    application::PropertyServiceDataBuffer data;
+    const auto res = readObject(*_kernelObjects[index.value()], propertyId, startIndex, elementCount, data);
+    if (res.isError()) {
+        return res.error();
+    }
+    if (data.size() > out.size()) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    std::copy(data.begin(), data.end(), out.begin());
+    return data.size();
+}
+
+util::Result<void> InterfaceObjectManager::write(InterfaceObjectIndex index, application::PropertyID propertyId,
+                                                 uint16_t startIndex, std::span<const uint8_t> data)
+{
+    if (index.value() >= _kernelObjects.size()) {
+        return util::ErrorCode::InvalidAddress;
+    }
+    return writeObject(*_kernelObjects[index.value()], propertyId, startIndex, data);
+}
+
+bool InterfaceObjectManager::appendObject(InterfaceObject& object)
+{
+    if (!_kernelObjects.push_back(&object)) {
+        return false;
+    }
+    _deviceObjectPtr->setInterfaceObjects(objects());
+    return true;
+}
+
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+const ProductInterfaceObject* InterfaceObjectManager::asProductObject(const InterfaceObject& object) const
+{
+    for (const auto* candidate : _productObjects) {
+        if (candidate == &object) {
+            return candidate;
+        }
+    }
+    return nullptr;
+}
+
+ProductInterfaceObject* InterfaceObjectManager::productObjectAt(InterfaceObjectIndex index) const
+{
+    if (index.value() < _kernelObjects.size()) {
+        for (auto* candidate : _productObjects) {
+            if (candidate == _kernelObjects[index.value()]) {
+                return candidate;
+            }
+        }
+    }
+    return nullptr;
+}
+
+util::Result<void> InterfaceObjectManager::checkProductObject(const ProductInterfaceObject& object,
+                                                              std::span<ProductInterfaceObject* const> present)
+{
+    [[maybe_unused]] const auto type = static_cast<unsigned>(object.objectType().value());
+    const auto binding = object.kernelBinding();
+    if (!object.objectType().isManufacturerSpecific()
+            || validatePropertyTable(binding.handlers, binding.handlerCount).isError()) {
+        KNX_LOGE(TAG, "Interface object type %u: not from 50001 up, or its property table is not valid", type);
+        return util::ErrorCode::InvalidParameter;
+    }
+    const bool persists = std::any_of(binding.handlers, binding.handlers + binding.handlerCount,
+                                      [](const PropertyHandler& handler) { return handler.persisted; });
+    const uint8_t slot = object.persistenceSlot();
+    if (persists && slot >= ProductInterfaceObject::kPersistenceSlots) {
+        KNX_LOGE(TAG, "Interface object type %u has persisted properties and no persistenceSlot()", type);
+        return util::ErrorCode::InvalidParameter;
+    }
+    for (const auto* other : present) {
+        if (other == &object || (persists && other->persistenceSlot() == slot)) {
+            KNX_LOGE(TAG, "Interface object type %u: added twice, or its persistenceSlot() %u is taken", type,
+                     static_cast<unsigned>(slot));
+            return util::ErrorCode::InvalidParameter;
+        }
+    }
+    if (present.size() >= config::PRODUCT_INTERFACE_OBJECTS) {
+        KNX_LOGE(TAG, "No room for interface object type %u: raise KNX_PRODUCT_INTERFACE_OBJECTS", type);
+        return util::ErrorCode::ResourceUnavailable;
+    }
+    return util::Result<void>::ok();
+}
+
+util::Result<void> InterfaceObjectManager::registerProductObject(ProductInterfaceObject& object,
+                                                                 void (*changed)(void* context), void* context)
+{
+    if (const auto fits = checkProductObject(object, productObjects()); fits.isError()) {
+        return fits;
+    }
+    const auto binding = object.kernelBinding();
+    (void)_productObjects.push_back(&object);
+    (void)appendObject(object);  // kMaxInterfaceObjects counts them
+    // Saving builds each record of theirs, after the heap is locked.
+    size_t largest = _recordScratch.capacity();
+    for (size_t i = 0; i < binding.handlerCount; ++i) {
+        const auto& handler = binding.handlers[i];
+        const size_t element = std::max(propertyElementSize(handler.type), handler.elementSizeOverride);
+        largest = std::max(largest, handler.persisted ? element * handler.maxElements : 0u);
+    }
+    _recordScratch.reserve(largest);
+    object._changed = changed;
+    object._changedContext = context;
+    return util::Result<void>::ok();
+}
+
+namespace {
+
+/// The octets of a whole persisted property: every element in use.
+util::Result<void> readForStorage(const KernelBinding& binding, const PropertyHandler& handler,
+                                  std::vector<uint8_t>& out)
+{
+    out.clear();
+    const auto stored = forStorage(handler);
+    const auto count = propertyElementCount(&stored, 1, binding.context, stored.id);
+    if (count.isError()) {
+        return count.error();
+    }
+    if (count.value() == 0) {
+        return util::Result<void>::ok();
+    }
+    return readProperty(&stored, 1, binding.context, stored.id, 1, count.value(), out);
+}
+
+util::Result<void> writeFromStorage(const KernelBinding& binding, const PropertyHandler& handler,
+                                    std::span<const uint8_t> data)
+{
+    const auto stored = forStorage(handler);
+    if (stored.resize != nullptr) {
+        const uint8_t size = propertyElementSize(stored.type) != 0 ? propertyElementSize(stored.type)
+                                                                   : stored.elementSizeOverride;
+        const auto resized = resizeProperty(&stored, 1, binding.context, stored.id,
+                                            static_cast<uint16_t>(data.size() / size));
+        if (resized.isError()) {
+            return resized;
+        }
+    }
+    return writeProperty(&stored, 1, binding.context, stored.id, 1, data);
+}
+
+/// Visits (key, binding, handler) of the persisted properties of @p objects.
+template <typename Visitor>
+void forEachProductProperty(std::span<ProductInterfaceObject* const> objects, Visitor&& visit)
+{
+    for (const auto* object : objects) {
+        const auto binding = object->kernelBinding();
+        for (size_t i = 0; i < binding.handlerCount; ++i) {
+            if (binding.handlers[i].persisted) {
+                visit(makeProductKeyId(object->persistenceSlot(), binding.handlers[i].id), binding,
+                      binding.handlers[i]);
+            }
+        }
+    }
+}
+
+} // namespace
+#endif
 
 void InterfaceObjectManager::registerCoreObjects() {
     static_assert(kCoreObjectCount <= kMaxInterfaceObjects);
     _kernelObjects.clear();
-    (void)_kernelObjects.push_back(_deviceObjectPtr);
-    (void)_kernelObjects.push_back(_addressTablePtr);
-    (void)_kernelObjects.push_back(_associationTablePtr);
-    (void)_kernelObjects.push_back(_applicationProgramPtr);
-    (void)_kernelObjects.push_back(_groupObjectTablePtr);
+    (void)appendObject(*_deviceObjectPtr);
+    (void)appendObject(*_addressTablePtr);
+    (void)appendObject(*_associationTablePtr);
+    (void)appendObject(*_groupObjectTablePtr);
+    (void)appendObject(*_applicationProgramPtr);
 #if KNX_SECURE_ENABLED
-    (void)_kernelObjects.push_back(_securityObjectPtr);
+    (void)appendObject(*_securityObjectPtr);
+#endif
+}
+
+InterfaceObjectManager::~InterfaceObjectManager()
+{
+    // The objects may outlive the manager.
+    _deviceObjectPtr->setInterfaceObjects({});
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    for (auto* object : _productObjects) {
+        object->_changed = nullptr;
+    }
 #endif
 }
 
@@ -275,7 +526,7 @@ util::Result<void> InterfaceObjectManager::registerReferenceObject(GenericInterf
             return util::Result<void>::ok();
         }
     }
-    if (!_kernelObjects.push_back(&object)) {
+    if (!appendObject(object)) {
         KNX_LOGE(TAG, "No room for interface object type %u (%u registered)",
                  static_cast<unsigned>(object.objectType().value()),
                  static_cast<unsigned>(_kernelObjects.size()));
@@ -416,11 +667,11 @@ size_t InterfaceObjectManager::loadPersistedProperties(std::optional<InterfaceOb
     size_t loaded = 0;
     const InterfaceObjectInstance instance(1);
 
-    auto loadProp = [&](InterfaceObjectType objectType, application::PropertyID propertyId) {
+    auto loadProp = [&](uint16_t baseKeyId, InterfaceObjectType objectType, application::PropertyID propertyId) {
         if (only.has_value() && objectType != *only) {
             return;
         }
-        uint16_t keyId = bankedKeyId(makePersistenceKeyId(objectType, propertyId), _activeBank);
+        uint16_t keyId = bankedKeyId(baseKeyId, _activeBank);
         std::vector<uint8_t> data;
         auto res = _persistence->loadById(keyId, data);
         if (res.error() == util::ErrorCode::NotFound) {
@@ -465,6 +716,25 @@ size_t InterfaceObjectManager::loadPersistedProperties(std::optional<InterfaceOb
     };
 
     forEachPersistedProperty(loadProp);
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    if (!only.has_value()) {
+        forEachProductProperty(productObjects(), [&](uint16_t baseKeyId, const KernelBinding& binding,
+                                                     const PropertyHandler& handler) {
+            const uint16_t keyId = bankedKeyId(baseKeyId, _activeBank);
+            std::vector<uint8_t> data;
+            auto res = _persistence->loadById(keyId, data);
+            if (res.isOk()) {
+                res = writeFromStorage(binding, handler, data);
+            }
+            if (res.isOk()) {
+                ++loaded;
+            } else if (res.error() != util::ErrorCode::NotFound) {
+                KNX_LOGW(TAG, "Property of a product's object not restored, keyId=0x%04x: %s", keyId,
+                         util::errorCodeToString(res.error()));
+            }
+        });
+    }
+#endif
     return loaded;
 }
 
@@ -517,26 +787,26 @@ uint8_t InterfaceObjectManager::readActivePersistenceBank() {
 
 void InterfaceObjectManager::erasePersistenceBank(uint8_t bank) {
     size_t failed = 0;
-    forEachPersistedProperty([&](InterfaceObjectType objectType, application::PropertyID propertyId) {
-        const auto erased = _persistence->eraseById(bankedKeyId(makePersistenceKeyId(objectType, propertyId), bank));
+    const auto erase = [&](uint16_t baseKeyId) {
+        const auto erased = _persistence->eraseById(bankedKeyId(baseKeyId, bank));
         if (erased.isError() && erased.error() != util::ErrorCode::NotFound) {
             ++failed;
         }
+    };
+    forEachPersistedProperty([&](uint16_t baseKeyId, InterfaceObjectType, application::PropertyID) {
+        erase(baseKeyId);
     });
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    forEachProductProperty(productObjects(),
+                           [&](uint16_t baseKeyId, const KernelBinding&, const PropertyHandler&) { erase(baseKeyId); });
+#endif
     for (const uint16_t keyId : bankedRecordKeys()) {
-        const auto erased = _persistence->eraseById(bankedKeyId(keyId, bank));
-        if (erased.isError() && erased.error() != util::ErrorCode::NotFound) {
-            ++failed;
-        }
+        erase(keyId);
     }
     if (_legacyPersistenceKeys) {
         for (uint8_t pid = kAppProgramLegacyPidFirst; pid <= kAppProgramLegacyPidLast; ++pid) {
-            const auto erased = _persistence->eraseById(bankedKeyId(
-                makePersistenceKeyId(InterfaceObjectType::applicationProgram(), static_cast<application::PropertyID>(pid)),
-                bank));
-            if (erased.isError() && erased.error() != util::ErrorCode::NotFound) {
-                ++failed;
-            }
+            erase(makePersistenceKeyId(InterfaceObjectType::applicationProgram(),
+                                       static_cast<application::PropertyID>(pid)));
         }
     }
     if (failed != 0u) {
@@ -719,7 +989,7 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
                    std::span<const uint8_t>(value.data(), value.size()));
     };
 
-    const auto saveProperty = [&](InterfaceObjectType objectType, application::PropertyID propertyId) {
+    const auto saveProperty = [&](uint16_t, InterfaceObjectType objectType, application::PropertyID propertyId) {
         {
 
 #if KNX_SECURE_ENABLED
@@ -777,6 +1047,13 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
     const auto walk = [&](Pass which) {
         pass = which;
         forEachPersistedProperty(saveProperty);
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+        forEachProductProperty(productObjects(), [&](uint16_t baseKeyId, const KernelBinding& binding,
+                                                     const PropertyHandler& handler) {
+            const bool readable = readForStorage(binding, handler, _recordScratch).isOk();
+            saveRecord(baseKeyId, readable, _recordScratch);
+        });
+#endif
         const auto recordKeys = bankedRecordKeys();
         for (size_t i = 0; i < recordKeys.size(); ++i) {
             // Without an owner yet the stored record is carried over.
@@ -993,21 +1270,25 @@ util::Result<void> InterfaceObjectManager::readProperty(
     if (!object) {
         return util::ErrorCode::InvalidAddress;
     }
+    return readObject(*object, propertyId, startIndex, elementCount, value);
+}
 
+util::Result<void> InterfaceObjectManager::readObject(const InterfaceObject& object,
+                                                      application::PropertyID propertyId, uint16_t startIndex,
+                                                      uint8_t elementCount,
+                                                      application::PropertyServiceDataBuffer& value)
+{
     // KNX uses 1-based indexing for property elements; index 0 is the array's
     // current element count, handled below once the property is known to exist.
     if (elementCount == 0) {
         return util::ErrorCode::InvalidParameter;
     }
 
-    const auto binding = object->kernelBinding();
+    const auto binding = object.kernelBinding();
     if (!binding.handlers || binding.handlerCount == 0) {
         return util::ErrorCode::OperationNotSupported;
     }
 
-    // 03/03/07 §3.4.4.1: start_index 0 reads "the current number of elements of
-    // the Property Value array", answered as one 2-octet element. ETS asks this
-    // before downloading a table, to find out how much of it is in use.
     // 03/03/07 §3.4.4.1: start_index 0 reads "the current number of elements of
     // the Property Value array", answered as one 2-octet element. ETS asks this
     // before downloading a table, to find out how much of it is in use.
@@ -1046,10 +1327,16 @@ util::Result<void> InterfaceObjectManager::writeProperty(
     if (!object) {
         return util::ErrorCode::InvalidAddress;
     }
+    return writeObject(*object, propertyId, startIndex, value);
+}
 
+util::Result<void> InterfaceObjectManager::writeObject(const InterfaceObject& object,
+                                                       application::PropertyID propertyId, uint16_t startIndex,
+                                                       std::span<const uint8_t> value)
+{
     // Device Object policy: SubnetAddress/DeviceAddress writes must go through
     // the explicit programming-mode gated API.
-    if (objectType.value() == InterfaceObjectType::device().value() &&
+    if (object.objectType() == InterfaceObjectType::device() &&
         (propertyId == static_cast<application::PropertyID>(DeviceProperty::SubnetAddress) ||
          propertyId == static_cast<application::PropertyID>(DeviceProperty::DeviceAddress))) {
         // Scalar properties: only allow writing the first element.
@@ -1076,7 +1363,7 @@ util::Result<void> InterfaceObjectManager::writeProperty(
         return util::Result<void>::ok();
     }
 
-    const auto binding = object->kernelBinding();
+    const auto binding = object.kernelBinding();
     if (!binding.handlers || binding.handlerCount == 0) {
         return util::ErrorCode::OperationNotSupported;
     }
@@ -1112,17 +1399,24 @@ util::Result<void> InterfaceObjectManager::describeProperty(
     InterfaceObjectInstance objectInstance,
     application::PropertyID propertyId,
     uint16_t propertyIndex,
-    PropertyDescription& description)
+    PropertyDescription& description) const
 {
     const auto* object = resolveObject(objectType, objectInstance);
     if (!object) {
         return util::ErrorCode::InvalidAddress;
     }
+    return describeObject(*object, propertyId, propertyIndex, description);
+}
 
+util::Result<void> InterfaceObjectManager::describeObject(const InterfaceObject& object,
+                                                          application::PropertyID propertyId,
+                                                          uint16_t propertyIndex,
+                                                          PropertyDescription& description) const
+{
     // The handler table is the declaration: a property exists, and has the
     // type, size and access it has, because its handler says so. There is no
     // second list to consult.
-    const auto binding = object->kernelBinding();
+    const auto binding = object.kernelBinding();
     if (!binding.handlers || binding.handlerCount == 0) {
         return util::ErrorCode::OperationNotSupported;
     }
@@ -1135,18 +1429,28 @@ util::Result<void> InterfaceObjectManager::describeProperty(
     if (res.isError()) {
         return util::ErrorCode::NotFound;
     }
-    const auto levels = propertyAccessLevels(objectType, description.id, canWrite(description.capability));
+    auto levels = propertyAccessLevels(object.objectType(), description.id, canWrite(description.capability));
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    if (asProductObject(object) != nullptr) {
+        const auto* handler = findHandler(binding.handlers, binding.handlerCount, description.id);
+        levels.read = handler->levels.read;
+        // Like the stack's own: what cannot be written reports level 0.
+        levels.write = canWrite(description.capability) ? handler->levels.write : uint8_t{0};
+    }
+#endif
     description.readLevel = levels.read;
     description.writeLevel = levels.write;
     return util::Result<void>::ok();
 }
 
 uint8_t InterfaceObjectManager::getObjectCount(InterfaceObjectType objectType) const {
-    return findKernelObject(objectType) != nullptr ? 1u : 0u;
+    return static_cast<uint8_t>(std::count_if(_kernelObjects.begin(), _kernelObjects.end(), [&](const auto* object) {
+        return object->objectType() == objectType;
+    }));
 }
 
 bool InterfaceObjectManager::hasObjectType(InterfaceObjectType objectType) const {
-    return findKernelObject(objectType) != nullptr;
+    return findObject(objectType, 1).has_value();
 }
 
 } // namespace objects

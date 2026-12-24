@@ -1477,7 +1477,7 @@ void test_SerialNumberWriteWithoutReservedOctetsIsApplied() {
 // object_index, property_id, the return code and the function's output.
 void test_FunctionPropertyCommandIsAnsweredWithReturnCodeAndData() {
     knx::application::FunctionPropertyInvocation invocation{};
-    appLayer->functionPropertyServices().setHandler(
+    appLayer->setFunctionPropertyHandler(
         [&](const IndividualAddress&, const knx::application::FunctionPropertyRequest& request)
             -> knx::util::Result<knx::application::FunctionPropertyResult> {
             invocation = request.invocation;

@@ -11,6 +11,7 @@
 #pragma once
 
 #include "knx/types.hpp"
+#include "knx/objects/product_interface_object.hpp"
 #include "knx/objects/device_object.hpp"
 #include "knx/objects/address_table_object.hpp"
 #include "knx/objects/association_table_object.hpp"
@@ -790,6 +791,31 @@ public:
     /// authenticated as the management user (User ID 1).
     util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response,
                                                bool managementUser = false);
+#endif
+
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    /**
+     * @brief Add an interface object of the product's own, before init()
+     *
+     * @p object is kept by reference and must outlive the device. Objects of
+     * one type are its instances 1, 2, ... in the order they are added.
+     * @return InvalidParameter when the type is below 50 001, the property
+     *         table is not valid, or a persisted property has no
+     *         persistenceSlot() or one another object has;
+     *         ResourceUnavailable when KNX_PRODUCT_INTERFACE_OBJECTS objects
+     *         are added; AlreadyInitialized after init().
+     */
+    util::Result<void> addInterfaceObject(objects::ProductInterfaceObject& object);
+#else
+    /// Declared only to say why it is missing: calling it does not compile.
+    template <bool kAvailable = false>
+    util::Result<void> addInterfaceObject(objects::ProductInterfaceObject&)
+    {
+        static_assert(kAvailable,
+                      "addInterfaceObject() needs CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS, the number of objects the "
+                      "product adds, in this product's KNX configuration");
+        return util::ErrorCode::OperationNotSupported;
+    }
 #endif
 
 #if KNX_FEATURE_REFERENCE_OBJECTS

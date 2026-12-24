@@ -151,10 +151,8 @@ private:
     void setDomainAddress(std::span<const uint8_t> domainAddress);
 
 #if KNX_FEATURE_FUNCTION_PROPERTIES
-    util::Result<application::FunctionPropertyResult> invokeFunctionPropertyOfType(
-        const IndividualAddress& source,
-        InterfaceObjectType objectType,
-        const application::FunctionPropertyRequest& request);
+    util::Result<application::FunctionPropertyResult> invokeFunctionProperty(
+        const IndividualAddress& source, const application::FunctionPropertyRequest& request);
 #endif
 
 #if KNX_FEATURE_NETIP

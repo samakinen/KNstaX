@@ -1157,9 +1157,88 @@ void test_product_commissioned_support_tier_values(void)
                           static_cast<int>(supportTierForTransportPath(TP::NotStarted)));
 }
 
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+namespace {
+
+/// One property besides its type; which persistence slot it says is up to the test.
+class Counter final : public objects::ProductInterfaceObject {
+public:
+    explicit Counter(uint8_t slot) : _slot(slot) {}
+    uint16_t value{7};
+
+    InterfaceObjectType objectType() const override { return InterfaceObjectType(50'002); }
+    objects::KernelBinding kernelBinding() const override
+    {
+        return {kProperties.data(), kProperties.size(), {const_cast<Counter*>(this)}};
+    }
+    uint8_t persistenceSlot() const override { return _slot; }
+
+private:
+    static const std::array<objects::PropertyHandler, 2> kProperties;
+    uint8_t _slot;
+};
+
+constexpr objects::ScalarPropertyData<Counter, uint16_t> kCounterValue{
+    [](const Counter& c) { return util::Result<uint16_t>(c.value); },
+    [](Counter& c, const uint16_t& v) { c.value = v; return util::Result<void>::ok(); }};
+
+constexpr std::array<objects::PropertyHandler, 2> Counter::kProperties{
+    objects::objectTypeProperty<50'002>(),
+    objects::persistedProperty(objects::ScalarProperty<Counter, uint16_t>::make(
+        static_cast<application::PropertyID>(201), application::PropertyDataType::UnsignedInt,
+        objects::PropertyCapability::ReadWrite, &kCounterValue))};
+
+}  // namespace
+
+void test_product_commissioned_starts_with_its_own_interface_objects(void)
+{
+    platform::LinuxPlatform platform;
+    Counter first(0);
+    Counter second(1);
+    second.value = 9;
+    auto started = startCommissionedProduct(
+        platform, kCommissionedSurfaceProduct,
+        makeCommissionedBindings(kCommissionedSurfaceProduct).addInterfaceObject(first).addInterfaceObject(second),
+        std::unique_ptr<physical::Tp1MediumBackend>(new physical::NullTp1MediumBackend()));
+    TEST_ASSERT_TRUE(started.isOk());
+}
+
+void test_product_commissioned_start_fails_with_a_wrong_interface_object(void)
+{
+    platform::LinuxPlatform platform;
+    const auto start = [&platform](auto&&... objects) {
+        auto bindings = makeCommissionedBindings(kCommissionedSurfaceProduct);
+        (bindings.addInterfaceObject(objects), ...);
+        return startCommissionedProduct(
+                   platform, kCommissionedSurfaceProduct, std::move(bindings),
+                   std::unique_ptr<physical::Tp1MediumBackend>(new physical::NullTp1MediumBackend()))
+            .error();
+    };
+    Counter first(3);
+    Counter sameSlot(3);
+    TEST_ASSERT_TRUE(start(first, sameSlot) == util::ErrorCode::InvalidParameter);
+
+    // One more than there is room for, and more than that.
+    std::vector<std::unique_ptr<Counter>> many;
+    auto bindings = makeCommissionedBindings(kCommissionedSurfaceProduct);
+    for (int i = 0; i < config::PRODUCT_INTERFACE_OBJECTS + 3; ++i) {
+        many.push_back(std::make_unique<Counter>(static_cast<uint8_t>(i)));
+        bindings.addInterfaceObject(*many.back());
+    }
+    const auto result = startCommissionedProduct(
+        platform, kCommissionedSurfaceProduct, std::move(bindings),
+        std::unique_ptr<physical::Tp1MediumBackend>(new physical::NullTp1MediumBackend()));
+    TEST_ASSERT_TRUE(result.error() == util::ErrorCode::ResourceUnavailable);
+}
+#endif
+
 int main(void)
 {
     UNITY_BEGIN();
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    RUN_TEST(test_product_commissioned_starts_with_its_own_interface_objects);
+    RUN_TEST(test_product_commissioned_start_fails_with_a_wrong_interface_object);
+#endif
     RUN_TEST(test_product_commissioned_surface_uses_public_commissioning_apis_by_default);
     RUN_TEST(test_product_commissioned_surface_honors_storage_namespace_override);
     RUN_TEST(test_product_commissioned_surface_starts_via_tp1_mac_physical);

@@ -119,6 +119,7 @@ gate decides the final `tp1-small` values.
 | `KNX_ENABLE_PROPERTY_EXT` | `A_PropertyExt*` services (needed with Secure) | n | y | y |
 | `KNX_ENABLE_NETWORK_PARAMETER` | `A_NetworkParameter_*` | n | y | y |
 | `KNX_ENABLE_REFERENCE_OBJECTS` | The interface objects beyond the core ones (`GenericInterfaceObject` and its property tables). Selected by KNXnet/IP and the coupler. | n | n | y |
+| `KNX_PRODUCT_INTERFACE_OBJECTS` | How many interface objects of its own the product adds ([open extension points](open-extension-points.md)). | 0 | 0 | 4 |
 | `KNX_ENABLE_FUNCTION_PROPERTIES` | Function property services; GO diagnostics and the router need them | y | y | y |
 | `KNX_DPT_FLOAT`, `KNX_DPT_TIME`, `KNX_DPT_STRING`, `KNX_DPT_COLOUR`, `KNX_DPT_ACCESS` | DPT codec families: float (9, 14, 222, 255), time and date (10, 11, 19), character and string (4, 16), colour (232, 242-244, 249-254), access (15). Integer, boolean, scene, dimming and HVAC mode types are always in. A port that uses a family that is off fails to compile and names the symbol. | n (or from the product, §5) | y | y |
 | `KNX_ENABLE_DPT_CATALOGUE` | The runtime catalogue of every known DPT. The exporter has its own copy. | n | n | y |

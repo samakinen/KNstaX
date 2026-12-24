@@ -34,6 +34,8 @@
 namespace knx {
 namespace application {
 
+class PropertyGateway;
+
 /// Maximum function input/output payload carried in one APDU.
 inline constexpr size_t kMaxFunctionPropertyDataBytes = 32u;
 
@@ -144,7 +146,9 @@ public:
     /// Octets before the function payload: object_index + property_id.
     static constexpr size_t kRequestHeaderBytes = 2u;
 
-    void setHandler(FunctionPropertyHandler handler) { _handler = std::move(handler); }
+    /// The function is invoked through @p access (PropertyGateway::invoke()).
+    explicit FunctionPropertyServices(const PropertyGateway& access) : _access(access) {}
+
     void setResponseCallback(FunctionPropertyResponseCallback callback) {
         _responseCallback = std::move(callback);
     }
@@ -156,7 +160,7 @@ public:
                                      const FunctionPropertyRequest& request);
 
 private:
-    FunctionPropertyHandler _handler{};
+    const PropertyGateway& _access;
     FunctionPropertyResponseCallback _responseCallback{};
 };
 

@@ -367,63 +367,12 @@ namespace {
 /// way the BAU wires them to its InterfaceObjectManager.
 struct DeviceObjectBackend {
     InterfaceObjectManager manager;
-    PropertyServices services;
+    PropertyGateway gateway;
+    PropertyServices services{gateway};
 
     DeviceObjectBackend() {
         TEST_ASSERT_TRUE(manager.init(false).isOk());
-
-        services.setReadProvider(
-            [this](const IndividualAddress&, const PropertyValueReadRequest& request, std::span<uint8_t> out)
-                -> std::optional<knx::util::Result<size_t>> {
-                if (request.objectIndex.value() != 0) {
-                    return std::nullopt;
-                }
-                PropertyServiceDataBuffer data;
-                if (manager.readProperty(InterfaceObjectType::device(), InterfaceObjectInstance(1),
-                                         request.propertyId, request.startIndex, request.elementCount,
-                                         data).isError()) {
-                    return std::nullopt;
-                }
-                std::copy(data.begin(), data.end(), out.begin());
-                return knx::util::Result<size_t>(data.size());
-            });
-
-        services.setWriteProvider(
-            [this](const IndividualAddress&, const PropertyValueWriteRequest& request) {
-                if (request.objectIndex.value() != 0
-                        || manager.writeProperty(InterfaceObjectType::device(), InterfaceObjectInstance(1),
-                                                 request.propertyId, request.startIndex,
-                                                 request.data.span()).isError()) {
-                    return knx::util::Result<void>::err(knx::util::ErrorCode::OperationNotSupported);
-                }
-                return knx::util::Result<void>::ok();
-            });
-
-        services.setDescriptionProvider(
-            [this](const IndividualAddress&, InterfaceObjectIndex objectIndex, PropertyID propertyId,
-                   PropertyIndex propertyIndex) -> std::optional<PropertyDescriptionInfo> {
-                if (objectIndex.value() != 0) {
-                    return std::nullopt;
-                }
-                knx::objects::PropertyDescription description;
-                if (manager.describeProperty(InterfaceObjectType::device(), InterfaceObjectInstance(1),
-                                             propertyId, propertyIndex.value(),
-                                             description).isError()) {
-                    return std::nullopt;
-                }
-                PropertyDescriptionInfo info;
-                info.objectIndex = objectIndex;
-                info.propertyId = description.id;
-                info.propertyIndex = PropertyIndex(static_cast<uint8_t>(description.index));
-                info.type = description.type;
-                info.maxElements = description.maxElements;
-                info.readLevel = description.readLevel;
-                info.writeLevel = description.writeLevel;
-                info.readable = knx::objects::canRead(description.capability);
-                info.writeAccess = knx::objects::canWrite(description.capability) ? PropertyWriteAccess::Allowed
-                                                                                 : PropertyWriteAccess::Denied;
-                return info;
-            });
+        gateway.setBackend(&manager);
     }
 };
 

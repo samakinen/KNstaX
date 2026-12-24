@@ -160,6 +160,13 @@ constexpr size_t PENDING_ACTION_CAPACITY = CONFIG_KNX_PENDING_ACTION_CAPACITY;
  * for larger blobs; oversized payloads are rejected with BufferTooSmall, never
  * truncated.
  */
+/// Interface objects a product can add (addInterfaceObject()).
+#ifdef CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS
+constexpr size_t PRODUCT_INTERFACE_OBJECTS = CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS;
+#else
+#   error "CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS is not defined: build with the KNstaX configuration (ESP-IDF Kconfig, or knx_configure() in CMake)"
+#endif
+
 #ifdef CONFIG_KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES
 constexpr size_t MAX_GROUP_OBJECT_PAYLOAD_BYTES = CONFIG_KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES;
 #else
@@ -369,6 +376,11 @@ constexpr uint16_t RESTART_PROCESS_TIME_S = CONFIG_KNX_RESTART_PROCESS_TIME_S;
 #  define KNX_FEATURE_REFERENCE_OBJECTS 1
 #else
 #  define KNX_FEATURE_REFERENCE_OBJECTS 0
+#endif
+#if CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS > 0
+#  define KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS 1
+#else
+#  define KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS 0
 #endif
 #if (KNX_FEATURE_NETIP || KNX_FEATURE_COUPLER) && !KNX_FEATURE_REFERENCE_OBJECTS
 #  error "KNXnet/IP and the coupler role publish optional interface objects: they need CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y"

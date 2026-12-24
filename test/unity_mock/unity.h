@@ -266,7 +266,30 @@ extern "C" {
 // Test Summary
 // ============================================================================
 
+/// True between UNITY_BEGIN and UNITY_END. A test program that leaves in
+/// between with exit(0), as the host platform's restart() does, would pass
+/// with failed tests, and tests that never ran, behind it.
+inline bool _unity_running = false;
+
+inline void _unity_fail_early_exit() {
+    if (_unity_running) {
+        printf("[FAIL] the program ended during %s\n", _unity_current_test_name);
+        fflush(stdout);
+        std::_Exit(1);
+    }
+}
+
+inline void _unity_begin() {
+    _unity_tests_run = 0;
+    _unity_tests_failed = 0;
+    if (!_unity_running) {
+        _unity_running = true;
+        (void)std::atexit(_unity_fail_early_exit);
+    }
+}
+
 inline int print_unity_summary() {
+    _unity_running = false;
     printf("\n");
     printf("=============================================\n");
     printf("Unity Test Results\n");
@@ -286,6 +309,6 @@ inline int print_unity_summary() {
 }
 
 // Unity-style convenience macros
-#define UNITY_BEGIN() do { _unity_tests_run = 0; _unity_tests_failed = 0; } while(0)
+#define UNITY_BEGIN() _unity_begin()
 #define RUN_TEST(test_func) REGISTER_AND_RUN_TEST(test_func)
 #define UNITY_END() print_unity_summary()

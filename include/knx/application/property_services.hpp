@@ -14,6 +14,7 @@
 #include "knx/config.hpp"
 #include "knx/application/property.hpp"
 #include "knx/application/apci_services.hpp"
+#include "knx/application/property_gateway.hpp"
 #include "knx/types.hpp"
 #include "knx/util/result.hpp"
 #include <cstddef>
@@ -50,99 +51,15 @@ using PropertyDescriptionResponseCallback = util::InplaceFunction<void(
 ), ::knx::config::callbackBytes(32)>;
 
 /**
- * @brief Backend provider for property reads
- *
- * The interface objects own the property values; the BAU answers from them.
- * Returning nullopt means the provider cannot answer (no such property, or
- * the element range does not exist): both service families then send their
- * negative response.
- */
-using PropertyReadProvider = util::InplaceFunction<std::optional<util::Result<size_t>>(
-    const IndividualAddress& source,
-    const PropertyValueReadRequest& request,
-    std::span<uint8_t> out
-), ::knx::config::callbackBytes(32)>;
-
-/**
- * @brief Backend provider for property writes
- *
- * Performs the write on the interface objects. Without one the classic
- * services refuse every write.
- */
-using PropertyWriteProvider = util::InplaceFunction<util::Result<void>(
-    const IndividualAddress& source,
-    const PropertyValueWriteRequest& request
-), ::knx::config::callbackBytes(32)>;
-
-/**
- * @brief Access Policy gate for property access (03/4/1 §6.2)
- *
- * Installed by the application layer, which is the only place that knows how
- * the request was secured. Returning false denies the access; the service then
- * answers with the same "NumberOfElements = 0" response it uses for a property
- * that does not exist — a client without permission must not be able to tell
- * the two apart, and ETS must not be left waiting for a reply that never comes.
- *
- * Left unset, every access is allowed.
- */
-using PropertyAccessCheck = util::InplaceFunction<bool(
-    InterfaceObjectIndex objectIndex,
-    PropertyID propertyId,
-    bool write
-), ::knx::config::callbackBytes(32)>;
-
-/**
- * @brief The current access level of a requester, in wire numbering
- *
- * 0 is maximum access. A property write is refused when the requester's level
- * is numerically above the write level in the property's description
- * (03/03/07 §3.5.7: the current access level decides which writes a partner
- * may make). Left unset, no level is enforced.
- */
-using AccessLevelQuery = util::InplaceFunction<uint8_t(const IndividualAddress& source), ::knx::config::callbackBytes(32)>;
-
-/**
- * @brief Property description info
- */
-struct PropertyDescriptionInfo {
-    InterfaceObjectIndex objectIndex{};
-    PropertyID propertyId{};
-    PropertyIndex propertyIndex{};
-    PropertyWriteAccess writeAccess{PropertyWriteAccess::Denied};
-    /// False for a write-only property. Not part of the classic description
-    /// PDU, but the extended value services answer E_ACCESS_WRITE_ONLY with it.
-    bool readable{true};
-    PropertyDataType type{PropertyDataType::GenericData};
-    uint16_t maxElements{1};
-    uint8_t readLevel{0};
-    uint8_t writeLevel{0};
-};
-
-/**
- * @brief Backend provider for property descriptions
- *
- * The descriptions of the interface objects, addressed as 03/03/07 §3.4.3
- * addresses them: by @p propertyId when it is not zero, otherwise by the
- * 0-based @p propertyIndex. The returned info carries the property's PID and
- * its index either way. Besides answering A_PropertyDescription_Read and
- * A_PropertyExtDescription_Read, it supplies the existence, access and write
- * level both value services check against. Returning nullopt means "no such
- * object or property".
- */
-using PropertyDescriptionProvider = util::InplaceFunction<std::optional<PropertyDescriptionInfo>(
-    const IndividualAddress& source,
-    InterfaceObjectIndex objectIndex,
-    PropertyID propertyId,
-    PropertyIndex propertyIndex
-), ::knx::config::callbackBytes(32)>;
-
-/**
  * @brief Property Services
  * 
  * Handles A_PropertyValue_Read/Write and A_PropertyDescription_Read.
  */
 class PropertyServices {
 public:
+    /// The interface objects are reached through @p access.
+    explicit PropertyServices(const PropertyGateway& access) : _access(access) {}
+
     /**
      * @brief Set property value response callback
      */
@@ -153,30 +70,6 @@ public:
      */
     void setDescriptionResponseCallback(PropertyDescriptionResponseCallback callback);
 
-    /**
-     * @brief Set the backend read provider
-     */
-    void setReadProvider(PropertyReadProvider provider);
-
-    /**
-     * @brief Set the backend write provider
-     */
-    void setWriteProvider(PropertyWriteProvider provider);
-
-    /**
-     * @brief Set the backend description provider
-     */
-    void setDescriptionProvider(PropertyDescriptionProvider provider);
-
-    /**
-     * @brief Set the Access Policy gate applied before every property access
-     */
-    void setAccessCheck(PropertyAccessCheck check);
-
-    /**
-     * @brief Set the source of the requester's access level for writes
-     */
-    void setAccessLevelQuery(AccessLevelQuery query) { _accessLevel = std::move(query); }
 
     /**
      * @brief Handle property value read request
@@ -222,11 +115,7 @@ private:
     PropertyValueResponseCallback _valueResponseCallback;
     PropertyDescriptionResponseCallback _descriptionResponseCallback;
 
-    PropertyReadProvider _readProvider;
-    PropertyWriteProvider _writeProvider;
-    PropertyDescriptionProvider _descriptionProvider;
-    PropertyAccessCheck _accessCheck;
-    AccessLevelQuery _accessLevel;
+    const PropertyGateway& _access;
 };
 
 } // namespace application

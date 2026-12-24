@@ -28,17 +28,13 @@
 
 #include "knx/application/property.hpp"
 #include "knx/config.hpp"
+#include "knx/objects/property_kernel.hpp"
 #include "knx/types.hpp"
 
 #include <cstdint>
 
 namespace knx {
 namespace objects {
-
-struct PropertyAccessLevels {
-    uint8_t read{3};
-    uint8_t write{3};
-};
 
 namespace detail {
 

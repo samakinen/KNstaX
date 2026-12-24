@@ -806,6 +806,16 @@ public:
             return util::ErrorCode::InvalidParameter;
         }
         applyIdentity(platform);
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+        for (auto* object : _bindings.interfaceObjects()) {
+            const auto added = _bau->management().addInterfaceObject(*object);
+            if (added.isError()) {
+                reportFault({FaultCode::StartFailed, "EndpointRuntime interface object refused"});
+                dropBau();
+                return added;
+            }
+        }
+#endif
         applyPreStartConfiguration();
 
         // Apply any transmit-shaping configured before start() (the BAU only

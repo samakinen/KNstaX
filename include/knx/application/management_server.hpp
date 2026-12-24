@@ -116,19 +116,6 @@ public:
         AuthorizationService::KeyTableChangedCallback authorizationKeysChanged;
     };
 
-    /**
-     * @brief Interface objects registerPropertyObject() can record.
-     *
-     * The most a device can have: the core objects (five, six with KNX Secure)
-     * and one of each reference object type (twelve, thirteen with the coupler
-     * role, none without KNX_ENABLE_REFERENCE_OBJECTS). That is
-     * objects::InterfaceObjectManager::kMaxInterfaceObjects, which this layer
-     * cannot include; bau_stack_port.cpp holds the two equal.
-     */
-    static constexpr size_t kMaxInterfaceObjects =
-        (KNX_SECURE_ENABLED ? 6u : 5u) +
-        (KNX_FEATURE_REFERENCE_OBJECTS ? (KNX_FEATURE_COUPLER ? 13u : 12u) : 0u);
-
     explicit ManagementServer(ASendPipeline& send);
 
     // The service objects hold callbacks capturing `this`.
@@ -197,10 +184,17 @@ public:
     bool permitsAnonymousPropertyAccess(uint16_t objectType, uint16_t propertyId, bool write,
                                         uint8_t requiredLevel) const;
 
-    void registerPropertyObject(InterfaceObjectType objectType, InterfaceObjectIndex objectIndex);
-    void setPropertyReadProvider(PropertyReadProvider provider);
-    void setPropertyWriteProvider(PropertyWriteProvider provider);
-    void setPropertyDescriptionProvider(PropertyDescriptionProvider provider);
+    /// Where the property services find the interface objects. @p backend
+    /// outlives this, or is replaced by nullptr.
+    void setPropertyBackend(PropertyBackend* backend) { _propertyGateway.setBackend(backend); }
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+    /// Answers A_FunctionProperty* and A_FunctionPropertyExt*: ETS uses them to
+    /// switch KNX Data Secure on.
+    void setFunctionPropertyHandler(FunctionPropertyHandler handler)
+    {
+        _propertyGateway.setFunctionPropertyHandler(std::move(handler));
+    }
+#endif
     /**
      * @brief Map @p storage at @p region for A_Memory_* and A_MemoryExtended_*
      * @return ok; NotInitialized before init(); InvalidParameter when @p storage
@@ -220,9 +214,6 @@ public:
     MemoryService& memoryService() { return *_memoryService; }
     AuthorizationService& authorizationService() { return *_authorizationService; }
     RestartService& restartService() { return *_restartService; }
-#if KNX_FEATURE_FUNCTION_PROPERTIES
-    FunctionPropertyServices& functionPropertyServices() { return *_functionPropertyServices; }
-#endif
     NetworkParameterService& networkParameterService() { return *_networkParameterService; }
     AddressSpace& addressSpace() { return *_addressSpace; }
 
@@ -251,10 +242,6 @@ private:
     /// the four property services once they have resolved what is addressed.
     static bool isPropertyAccessPermitted(uint16_t objectType, uint16_t propertyId, bool write,
                                           const RequestSecurity& security);
-
-    /// Object type behind an object *index*, for the classic services that
-    /// address by index. nullopt when no such object is registered.
-    std::optional<uint16_t> objectTypeForIndex(InterfaceObjectIndex objectIndex) const;
 
     void changeOwnAddress(const IndividualAddress& newAddress);
 
@@ -302,12 +289,8 @@ private:
     /// The memory-mapped regions and the RAM behind each (registerMemoryRegion()).
     std::unique_ptr<AddressSpace> _addressSpace;
 
-    /// Index -> type of every object announced through registerPropertyObject().
-    struct RegisteredObject {
-        InterfaceObjectIndex index;
-        InterfaceObjectType type;
-    };
-    util::FixedVector<RegisteredObject, kMaxInterfaceObjects> _registeredObjects;
+    /// Shared by the property services below, which hold a reference to it.
+    PropertyGateway _propertyGateway;
 
     // Service handlers (created in init())
     std::unique_ptr<DeviceDescriptorService> _deviceDescriptorService;

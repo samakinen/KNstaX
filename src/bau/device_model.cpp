@@ -59,6 +59,13 @@ DeviceModel::DeviceModel(objects::DeviceObject& deviceObject,
 {
 }
 
+DeviceModel::~DeviceModel()
+{
+    if (_stackPort != nullptr) {
+        _stackPort->setPropertyBackend(nullptr);
+    }
+}
+
 // ─── Start-up ────────────────────────────────────────────────────────────────
 
 util::Result<void> DeviceModel::init(std::string_view persistenceNamespace, uint16_t schemaVersion)
@@ -110,8 +117,34 @@ util::Result<void> DeviceModel::init(std::string_view persistenceNamespace, uint
 #if KNX_FEATURE_REFERENCE_OBJECTS
     instantiateReferenceObjects();
 #endif
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    if (_interfaceObjectManager->productObjects().empty()) {
+        for (auto* object : _productObjects) {
+            const auto added = _interfaceObjectManager->registerProductObject(
+                *object, [](void* context) { static_cast<DeviceModel*>(context)->markPersistenceDirty(); }, this);
+            if (added.isError()) {
+                return added;
+            }
+        }
+    }
+#endif
     return util::Result<void>::ok();
 }
+
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+util::Result<void> DeviceModel::addProductObject(objects::ProductInterfaceObject& object)
+{
+    if (_interfaceObjectManager) {
+        return util::ErrorCode::AlreadyInitialized;
+    }
+    const auto fits = objects::InterfaceObjectManager::checkProductObject(
+        object, std::span<objects::ProductInterfaceObject* const>(_productObjects.data(), _productObjects.size()));
+    if (fits.isOk()) {
+        (void)_productObjects.push_back(&object);
+    }
+    return fits;
+}
+#endif
 
 size_t DeviceModel::restore()
 {
@@ -144,75 +177,7 @@ void DeviceModel::bind()
     }
     BusAccessStackPort& stackPort = *_stackPort;
 
-    // Object INDEX order must match the canonical SystemB (mask 07B0)
-    // interface object layout that ETS assumes when it synthesizes the
-    // DefaultProcedure download: 0 = Device, 1 = Group Address Table,
-    // 2 = Association Table, 3 = Group Object Table, 4 = Application
-    // Program. ETS addresses load-state writes by these indices.
-    std::vector<objects::InterfaceObject*> interfaceObjects = {
-        &_deviceObject,
-        &_addressTable,
-        &_associationTable,
-        &_groupObjectTable,
-        &_applicationProgram
-#if KNX_SECURE_ENABLED
-        , &_securityObject
-#endif
-    };
-#if KNX_FEATURE_REFERENCE_OBJECTS
-    interfaceObjects.reserve(interfaceObjects.size() + _referenceObjects.size());
-    for (const auto& ref : _referenceObjects) {
-        interfaceObjects.push_back(ref.get());
-    }
-#endif
-
-    _indexToTypeMap.clear();
-    _indexToTypeMap.reserve(interfaceObjects.size());
-
-    for (size_t i = 0; i < interfaceObjects.size(); ++i) {
-        objects::InterfaceObject* object = interfaceObjects[i];
-        const InterfaceObjectIndex objectIndex(static_cast<uint8_t>(i));
-
-        // Both property service families and the Access Policy answer
-        // from the interface objects through the providers below; the
-        // application layer only needs to know which type sits at which
-        // index.
-        stackPort.registerPropertyObject(object->objectType(), objectIndex);
-        _indexToTypeMap.push_back(object->objectType());
-    }
-    // PID_IO_LIST answers from the same list, so it cannot disagree with the
-    // indices the property services resolve.
-    _deviceObject.setInterfaceObjectList(&_indexToTypeMap);
-
-    stackPort.setPropertyReadProvider(
-        [this](const IndividualAddress& /*source*/, const application::PropertyValueReadRequest& request, std::span<uint8_t> out)
-            -> std::optional<util::Result<size_t>> {
-            application::PropertyServiceDataBuffer data;
-            if (out.size() > data.capacity()) {
-                return util::ErrorCode::BufferTooSmall;
-            }
-            const auto objectType = objectTypeForIndex(request.objectIndex);
-            if (!objectType.has_value()) {
-                return std::nullopt;
-            }
-            const auto res = _interfaceObjectManager->readProperty(
-                *objectType,
-                InterfaceObjectInstance(1),
-                request.propertyId,
-                request.startIndex,
-                request.elementCount,
-                data);
-            if (res.isError()) {
-                return std::nullopt;
-            }
-            std::copy(data.begin(), data.end(), out.begin());
-            return util::Result<size_t>(data.size());
-        });
-
-    stackPort.setPropertyWriteProvider(
-        [this](const IndividualAddress& /*source*/, const application::PropertyValueWriteRequest& request) {
-            return writeProperty(request);
-        });
+    stackPort.setPropertyBackend(this);
 
     // Memory-mapped table load segments (ETS SystemB DefaultProcedure):
     // ETS allocates a segment via PID_LOAD_STATE_CONTROL additional load
@@ -257,42 +222,6 @@ void DeviceModel::bind()
                                       application::MemoryAccessMode::ReadWrite, "AppCode"},
             image);
     }
-
-    stackPort.setPropertyDescriptionProvider(
-        [this](const IndividualAddress& /*source*/, InterfaceObjectIndex objectIndex, application::PropertyID propertyId, PropertyIndex propertyIndex)
-            -> std::optional<application::PropertyDescriptionInfo> {
-            const auto objectType = objectTypeForIndex(objectIndex);
-            if (!objectType.has_value()) {
-                return std::nullopt;
-            }
-
-            objects::PropertyDescription description;
-            const auto res = _interfaceObjectManager->describeProperty(
-                *objectType,
-                InterfaceObjectInstance(1),
-                propertyId,
-                propertyIndex.value(),
-                description);
-            if (res.isError()) {
-                return std::nullopt;
-            }
-
-            application::PropertyDescriptionInfo info;
-            info.objectIndex = objectIndex;
-            info.propertyId = description.id;
-            // 03/03/07 §3.4.3.1: "For new implementations the
-            // property_index shall contain the correct value of the
-            // addressed Property", also when it was addressed by PID.
-            info.propertyIndex = PropertyIndex(static_cast<uint8_t>(description.index));
-            info.type = description.type;
-            info.maxElements = description.maxElements;
-            info.writeAccess = objects::canWrite(description.capability) ? PropertyWriteAccess::Allowed
-                                                                         : PropertyWriteAccess::Denied;
-            info.readable = objects::canRead(description.capability);
-            info.readLevel = description.readLevel;
-            info.writeLevel = description.writeLevel;
-            return info;
-        });
 }
 
 // ─── Reference interface objects ─────────────────────────────────────────────
@@ -473,26 +402,66 @@ util::Result<void> DeviceModel::writeProperty(InterfaceObjectType objectType,
         applySecurityKeyTables();
     }
 #endif
-    markDirtyIfPersisted(objectType, propertyId);
+    const auto index = findObject(objectType, objectInstance.value() == 0 ? uint16_t{1} : objectInstance.value());
+    if (index.has_value() && _interfaceObjectManager->isPersistedProperty(*index, propertyId)) {
+        markPersistenceDirty();
+    }
     return util::Result<void>::ok();
 }
 
-std::optional<InterfaceObjectType> DeviceModel::objectTypeForIndex(InterfaceObjectIndex objectIndex) const
+std::optional<InterfaceObjectType> DeviceModel::objectTypeAt(InterfaceObjectIndex index) const
 {
-    if (objectIndex.value() >= _indexToTypeMap.size()) {
-        return std::nullopt;
-    }
-    return _indexToTypeMap[objectIndex.value()];
+    return _interfaceObjectManager ? _interfaceObjectManager->objectTypeAt(index) : std::nullopt;
 }
 
-util::Result<void> DeviceModel::writeProperty(const application::PropertyValueWriteRequest& request)
+std::optional<InterfaceObjectIndex> DeviceModel::findObject(InterfaceObjectType type, uint16_t instance) const
 {
-    const auto objectType = objectTypeForIndex(request.objectIndex);
-    if (!objectType.has_value()) {
-        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
+    return _interfaceObjectManager ? _interfaceObjectManager->findObject(type, instance) : std::nullopt;
+}
+
+std::optional<application::PropertyDescriptionInfo> DeviceModel::describe(InterfaceObjectIndex index,
+                                                                          application::PropertyID propertyId,
+                                                                          PropertyIndex propertyIndex) const
+{
+    return _interfaceObjectManager ? _interfaceObjectManager->describe(index, propertyId, propertyIndex)
+                                   : std::nullopt;
+}
+
+util::Result<size_t> DeviceModel::read(InterfaceObjectIndex index, application::PropertyID propertyId,
+                                       uint16_t startIndex, uint8_t elementCount, std::span<uint8_t> out)
+{
+    if (!_interfaceObjectManager) {
+        return util::ErrorCode::NotInitialized;
     }
-    return writePropertyAsManagement(*objectType, InterfaceObjectInstance(1), request.propertyId,
-                                     request.startIndex, request.data.span());
+    return _interfaceObjectManager->read(index, propertyId, startIndex, elementCount, out);
+}
+
+util::Result<void> DeviceModel::write(InterfaceObjectIndex index, application::PropertyID propertyId,
+                                      uint16_t startIndex, std::span<const uint8_t> data)
+{
+    const auto objectType = objectTypeAt(index);
+    if (!objectType.has_value()) {
+        return util::ErrorCode::InvalidAddress;
+    }
+    const auto res = _interfaceObjectManager->write(index, propertyId, startIndex, data);
+    if (res.isError()) {
+        return res;
+    }
+#if KNX_SECURE_ENABLED
+    if (*objectType == InterfaceObjectType::security()) {
+        afterSecurityObjectWrite();
+    }
+#endif
+    if (isTableObject(*objectType)) {
+        afterTableObjectWrite(*objectType, propertyId, data);
+    }
+    // A persisted property is as useless as an unstored one if the restart that
+    // ends the download loses it, so its own write marks the state dirty instead
+    // of relying on some other write in the same download.
+    if (_interfaceObjectManager->isPersistedProperty(index, propertyId)) {
+        markPersistenceDirty();
+    }
+    return util::Result<void>::ok();
 }
 
 util::Result<void> DeviceModel::writePropertyAsManagement(InterfaceObjectType objectType,
@@ -501,33 +470,10 @@ util::Result<void> DeviceModel::writePropertyAsManagement(InterfaceObjectType ob
                                                           uint16_t startIndex,
                                                           std::span<const uint8_t> data)
 {
-    if (!_interfaceObjectManager) {
-        return util::ErrorCode::NotInitialized;
-    }
-    const auto res = _interfaceObjectManager->writeProperty(objectType, objectInstance, propertyId, startIndex, data);
-    if (res.isError()) {
-        return res;
-    }
-#if KNX_SECURE_ENABLED
-    if (objectType == InterfaceObjectType::security()) {
-        afterSecurityObjectWrite();
-    }
-#endif
-    if (isTableObject(objectType)) {
-        afterTableObjectWrite(objectType, propertyId, data);
-    }
-    markDirtyIfPersisted(objectType, propertyId);
-    return util::Result<void>::ok();
-}
-
-// A persisted property is as useless as an unstored one if the restart that
-// ends the download loses it, so its own write marks the state dirty instead
-// of relying on some other write in the same download.
-void DeviceModel::markDirtyIfPersisted(InterfaceObjectType objectType, application::PropertyID propertyId)
-{
-    if (objects::InterfaceObjectManager::isPersistedProperty(objectType, propertyId)) {
-        markPersistenceDirty();
-    }
+    // Instance 0 is "unspecified" and means the first.
+    const auto index = findObject(objectType, objectInstance.value() == 0 ? uint16_t{1} : objectInstance.value());
+    return index.has_value() ? write(*index, propertyId, startIndex, data)
+                             : util::Result<void>::err(util::ErrorCode::InvalidAddress);
 }
 
 #if KNX_SECURE_ENABLED

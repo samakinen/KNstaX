@@ -213,8 +213,10 @@ static constexpr PropertyHandler kAppProgramHandlers[] = {
         static_cast<application::PropertyID>(AppProgramProperty::ProgramVersion),
         application::PropertyDataType::Generic05,
         PropertyCapability::ReadWrite,
+        false,
         1,
         0,
+        {},
         &readProgramVersion,
         &writeProgramVersion,
         nullptr
@@ -224,8 +226,10 @@ static constexpr PropertyHandler kAppProgramHandlers[] = {
         static_cast<application::PropertyID>(AppProgramProperty::ProgramData),
         application::PropertyDataType::GenericData,
         PropertyCapability::ReadWrite,
+        false,
         kMaxProgramDataBytes,
         1,
+        {},
         &readProgramData,
         &writeProgramData,
         nullptr

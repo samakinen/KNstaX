@@ -110,7 +110,8 @@ void test_InterfaceObjectManager_ReferenceObjectsOnePerTypeAndAllFit(void) {
     }
     TEST_ASSERT_EQUAL_UINT32(kReferenceObjectTypeCount - 1u, objects.size());
     TEST_ASSERT_EQUAL_UINT32(InterfaceObjectManager::kMaxInterfaceObjects,
-                             InterfaceObjectManager::kCoreObjectCount + kReferenceObjectTypeCount);
+                             InterfaceObjectManager::kCoreObjectCount + kReferenceObjectTypeCount
+                                 + knx::config::PRODUCT_INTERFACE_OBJECTS);
     TEST_ASSERT_TRUE(mgr.hasObjectType(InterfaceObjectType::device()));
 #if KNX_SECURE_ENABLED
     TEST_ASSERT_TRUE(mgr.hasObjectType(InterfaceObjectType::security()));

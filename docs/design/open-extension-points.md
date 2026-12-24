@@ -114,15 +114,15 @@ be added in the same way when a product needs one.
 
 ### 4.1 Declaring one
 
-A product derives from `objects::InterfaceObject` and returns its property
-table, the same `PropertyHandler` table the stack's own objects have:
+A product derives from `objects::ProductInterfaceObject` and returns its
+property table, the same `PropertyHandler` table the stack's own objects have:
 
 ```cpp
-class BoilerObject final : public objects::InterfaceObject {
+class BoilerObject final : public objects::ProductInterfaceObject {
     InterfaceObjectType objectType() const override { return InterfaceObjectType(50001); }
     objects::KernelBinding kernelBinding() const override;
 };
-product.addInterfaceObject(boiler);   // before start()
+bindings.addInterfaceObject(boiler);   // with the handlers, before the start
 ```
 
 - Object types 50 001 to 65 535 are the manufacturer's, and property
@@ -130,45 +130,67 @@ product.addInterfaceObject(boiler);   // before start()
 - Several objects of one type are instances 1, 2, … in the order added, so a
   device can have one per channel.
 - `KNX_PRODUCT_INTERFACE_OBJECTS` is the capacity. 0 leaves the feature out;
-  `addInterfaceObject()` is then a compile error that names the symbol.
+  `addInterfaceObject()` is then a compile error that names the symbol. The
+  `tp1-*` profiles have 0, like the other optional features.
 - Property identifiers are 1 to 255. 256 and up exist only for the extended
   services, and nothing in the stack uses them.
 
-### 4.2 What the table says
+The base class is not `InterfaceObject` itself, so that the hooks below cost
+the stack's own objects nothing.
+
+### 4.2 What the table and the object say
 
 `PropertyHandler` gains what used to live in tables keyed by standard object
-types, in octets that were padding:
+types:
 
 - the read and write access level (3/3 unless stated);
 - whether the value is part of the persistent state.
 
-The Datapoint Type reported by the extended description, and function
-properties, are virtual functions of `InterfaceObject` with a default answer
-("none", "not a function property").
+The standard's objects keep their tables by type: those are checked against the
+standard's text as tables, and an object type has one meaning there.
+
+The rest are virtual functions of `ProductInterfaceObject` with a default
+answer: the Datapoint Type the extended description reports, function
+properties, the persistence slot, and what a Master Reset sets back. An object
+that changes a persisted value by itself calls `persistedValueChanged()`.
 
 ### 4.3 Persistence
 
 A persisted property is saved in the same two banks as the stack's own, so it
 changes together with the download it belongs to. A key has 8 bits for the
 object, and manufacturer types have 16, so the object states a
-`persistenceSlot()` from 0 to 15 that is unique in the product. It is explicit,
-not the order of adding, because reordering two lines must not swap two
-objects' stored values. A duplicate slot, or a persisted property without one,
-is refused by `addInterfaceObject()`.
+`persistenceSlot()` from 0 to 15 that is unique in the product (keys 0x6000 to
+0x6FFF, object types the standard does not assign). It is explicit, not the
+order of adding, because reordering two lines must not swap two objects' stored
+values. A duplicate slot, or a persisted property without one, fails the start.
+
+A property is stored whole, with the number of elements in use. Restoring sets
+that number first. Both directions are needed for that, also of a property that
+a management client may only read. An empty array has no record, so what the
+object starts with stays.
 
 ### 4.4 One path for a property access
 
 The classic and the extended property services each had their own sequence of
 checks, and routed by object type, which cannot tell instances apart. Both now
-resolve to an object index and call one function that does, in this order:
-access policy, existence, direction, access level, then the access itself. Each
-service only translates the outcome into its own answer. Objects are found by
-index in one list, which is also what `PID_IO_LIST` reports.
+resolve to an object index and ask one `PropertyGateway`, which checks in this
+order: access policy, existence, direction, access level. Each service only
+translates the outcome into its own answer. Behind the gateway is one
+interface, `PropertyBackend`, and one list of objects in index order, which is
+also what `PID_IO_LIST` reports. Function properties take the same route.
 
 ### 4.5 Security
 
 A product's object is subject to the same access levels and, on a device with
-Data Secure, the same Access Policy as any object the policy does not name.
+Data Secure, the same Access Policy as any object the policy does not name:
+written only with the Tool Key once Security Mode is on, and readable. A value
+that must not be read in plain therefore has no read direction.
+
+### 4.6 Not included
+
+ETS load procedures that write a product's object during the download. The
+exporter does not generate them; an ETS plug-in, a DCA or another management
+client can use the object.
 
 ## 5. The sample product
 
@@ -190,5 +212,5 @@ and firmware checks pass.
 |---|---|---|
 | 1 | Section 2 | done |
 | 2 | Section 3 | done |
-| 3 | Section 4 | planned |
+| 3 | Section 4 | done |
 | 4 | Section 5 | planned |

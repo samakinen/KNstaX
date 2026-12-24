@@ -424,8 +424,10 @@ static constexpr PropertyHandler kSerialNumberHandler{
     static_cast<application::PropertyID>(DeviceProperty::SerialNumber),
     application::PropertyDataType::Generic06,
     PropertyCapability::ReadOnly,
+    false,
     1,
     0,
+    {},
     &readSerialNumber,
     nullptr,
     nullptr,
@@ -473,8 +475,10 @@ static constexpr PropertyHandler kHardwareTypeHandler{
     static_cast<application::PropertyID>(DeviceProperty::HardwareType),
     application::PropertyDataType::Generic06,
     PropertyCapability::ReadOnly,
+    false,
     1,
     0,
+    {},
     &readHardwareType,
     nullptr,
     nullptr,
@@ -519,8 +523,10 @@ static constexpr PropertyHandler kOrderInfoHandler{
     static_cast<application::PropertyID>(DeviceProperty::OrderInfo),
     application::PropertyDataType::Generic10,
     PropertyCapability::ReadOnly,
+    false,
     1,
     0,
+    {},
     &readOrderInfo,
     nullptr,
     nullptr,
@@ -551,12 +557,12 @@ static util::Result<void> readIoList(
     if (!domain) {
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
-    for (uint16_t i = 0; i < elementCount; ++i) {
-        const auto type = domain->interfaceObjectTypeAt(static_cast<uint16_t>(startIndex.value + i));
-        if (type.isError()) {
-            return util::Result<void>::err(type.error());
-        }
-        auto res = out.u16be(type.value().value());
+    const auto objects = domain->interfaceObjects();
+    if (static_cast<size_t>(startIndex.value) + elementCount > objects.size()) {
+        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
+    }
+    for (const auto* object : objects.subspan(startIndex.value, elementCount)) {
+        auto res = out.u16be(object->objectType().value());
         if (res.isError()) {
             return res;
         }
@@ -570,15 +576,17 @@ static util::Result<uint16_t> countIoList(const PropertyContext& context, const 
     if (!domain) {
         return util::Result<uint16_t>(util::ErrorCode::InvalidParameter);
     }
-    return domain->interfaceObjectCount();
+    return static_cast<uint16_t>(domain->interfaceObjects().size());
 }
 
 static constexpr PropertyHandler kIoListHandler{
     static_cast<application::PropertyID>(DeviceProperty::IoList),
     application::PropertyDataType::UnsignedInt,
     PropertyCapability::ReadOnly,
-    kMaxIoListEntries,
+    false,
+    kMaxInterfaceObjects,
     0,
+    {},
     &readIoList,
     nullptr,
     nullptr,

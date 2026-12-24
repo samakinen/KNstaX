@@ -45,6 +45,7 @@ using application::FunctionPropertyRequest;
 using application::FunctionPropertyResult;
 using application::FunctionPropertyReturnCode;
 
+#if KNX_SECURE_ENABLED
 /**
  * @brief Handle the Function Properties of the Security Interface Object.
  *
@@ -56,34 +57,6 @@ using application::FunctionPropertyReturnCode;
  * ServiceInfo is the mode for a Command (0 = off, 1 = on); a State_Read returns
  * the current mode without changing it.
  */
-/// Map the classic function-property return codes onto the unified schema the
-/// extended services answer in (03/03/07 §3.4.8.3 table).  The two sets are
-/// different code spaces, not the same numbers at different widths.
-[[maybe_unused]] application::KnxReturnCode translateFunctionPropertyReturnCode(FunctionPropertyReturnCode code)
-{
-    switch (code) {
-        case FunctionPropertyReturnCode::Success:
-            return application::KnxReturnCode::Success;
-        case FunctionPropertyReturnCode::InvalidProperty:
-            // Property absent or not PDT_FUNCTION/PDT_CONTROL.
-            return application::KnxReturnCode::DataTypeConflict;
-        case FunctionPropertyReturnCode::InvalidCommand:
-            // E_DATA_VOID: "the service or the function is supported, but the
-            // request data is not valid for this receiver" — which is exactly
-            // what the classic InvalidCommand means.
-            return application::KnxReturnCode::DataVoid;
-        case FunctionPropertyReturnCode::AccessDenied:
-            return application::KnxReturnCode::AccessDenied;
-        default:
-            break;
-    }
-    // PID_GO_DIAGNOSTICS answers in the unified code space already (§4.8.1
-    // names E_GD_CONFIG, E_GD_GO_VOID, E_COMMAND_INVALID … as the return codes
-    // of the function itself), so those values travel unchanged.
-    return static_cast<application::KnxReturnCode>(static_cast<uint8_t>(code));
-}
-
-#if KNX_SECURE_ENABLED
 util::Result<FunctionPropertyResult> handleSecurityFunctionProperty(
     objects::SecurityInterfaceObject& securityObject,
     const IndividualAddress& source,
@@ -496,6 +469,14 @@ util::Result<void> DeviceManagement::applyMasterReset(application::EraseCode era
     // nothing of the coupler's that 07h keeps: both erase codes return it.
     if (factoryReset) {
         restoreRouterFactoryConfig();
+    }
+#endif
+
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    if (const auto* objects = _model.interfaceObjectManager(); objects != nullptr) {
+        for (auto* object : objects->productObjects()) {
+            object->onMasterReset(eraseCode);
+        }
     }
 #endif
 
@@ -1111,13 +1092,23 @@ util::Result<application::FunctionPropertyResult> DeviceManagement::handleRouter
 #endif  // KNX_FEATURE_COUPLER
 
 #if KNX_FEATURE_FUNCTION_PROPERTIES
-// Each object type answers its own function properties; a build without the
-// feature has no branch for the type, which then falls through to "not a
-// function property of this object". Shared by the extended services and
-// cEMI local management, which both address the object by type.
-util::Result<FunctionPropertyResult> DeviceManagement::invokeFunctionPropertyOfType(
-    const IndividualAddress& source, InterfaceObjectType objectType, const FunctionPropertyRequest& request)
+// Each object answers its own function properties; a build without the feature
+// has no branch for the type, which then falls through to "not a function
+// property of this object". Shared by the classic and extended services and
+// cEMI local management.
+util::Result<FunctionPropertyResult> DeviceManagement::invokeFunctionProperty(const IndividualAddress& source,
+                                                                              const FunctionPropertyRequest& request)
 {
+    const auto type = _model.objectTypeAt(request.objectIndex);
+    if (!type.has_value()) {
+        return util::ErrorCode::InvalidAddress;
+    }
+    const InterfaceObjectType objectType = *type;
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    if (auto* object = _model.interfaceObjectManager()->productObjectAt(request.objectIndex)) {
+        return object->invokeFunctionProperty(source, request);
+    }
+#endif
     (void)source;
     (void)request;
     util::Result<FunctionPropertyResult> result = util::ErrorCode::OperationNotSupported;
@@ -1163,114 +1154,8 @@ void DeviceManagement::wireManagementServices()
 #if KNX_FEATURE_FUNCTION_PROPERTIES
     // --- Function Properties ----------------------------------------------
     _stackPort->setFunctionPropertyHandler(
-        [this](const IndividualAddress& source,
-               const FunctionPropertyRequest& request) -> util::Result<FunctionPropertyResult> {
-            const auto objectType = _model.objectTypeForIndex(request.objectIndex);
-            if (!objectType.has_value()) {
-                return util::ErrorCode::InvalidAddress;
-            }
-
-#if KNX_FEATURE_NETIP
-            if (*objectType == InterfaceObjectType::knxNetIpParameter()) {
-                return handleKnxNetIpFunctionProperty(source, request);
-            }
-#endif
-#if KNX_SECURE_ENABLED
-            if (*objectType == InterfaceObjectType::security()) {
-                return handleSecurityFunctionProperty(_model.securityObject(), source, request);
-            }
-#endif
-
-#if KNX_FEATURE_COUPLER
-            if (*objectType == InterfaceObjectType::router()) {
-                return handleRouterFunctionProperty(request);
-            }
-#endif
-
-#if KNX_FEATURE_GO_DIAGNOSTICS
-            if (*objectType == InterfaceObjectType::groupObjectTable()) {
-                return handleGroupObjectDiagnostics(request);
-            }
-#endif
-
-            // Any other object: return an error so the caller produces the
-            // §3.4.5.3 response telling the management client the property is
-            // not a function property.  That is the correct answer, not a
-            // placeholder.
-            return util::ErrorCode::OperationNotSupported;
-        });
-#endif
-
-#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
-    // Same functions reached through the *extended* services, which is how ETS
-    // drives Data Secure: Profiles §9.1.2.3 makes A_FunctionPropertyExt* part
-    // of the KNX Data Security profile, and ETS reads PID_SECURITY_MODE of the
-    // Security Interface Object with A_FunctionPropertyExtState_Read before a
-    // secure download.  Without this the provider stayed null and every such
-    // request answered E_DATA_TYPE_CONFLICT, which ETS reports as "ETS tried to
-    // read a protected or a non-existing memory block".
-    //
-    // The extended header addresses the object by type + instance, so no index
-    // lookup is needed; the return code is translated into the unified schema
-    // of 03/03/07 §3.4.8.3.
-    _stackPort->setExtendedFunctionPropertyProvider(
-        [this](const IndividualAddress& source,
-               const application::PropertyExtHeader& header,
-               application::FunctionPropertyInvocation invocation,
-               const RequestSecurity& security,
-               std::span<const uint8_t> input,
-               application::FunctionPropertyExtResponse::DataBuffer& output)
-            -> std::optional<application::KnxReturnCode> {
-            FunctionPropertyRequest request{};
-            request.propertyId = static_cast<application::PropertyID>(header.propertyId);
-            request.invocation = invocation;
-            // The extended encoding is the one ETS actually uses for Data
-            // Secure, so the Access Policy has to reach this path too.
-            request.security = security;
-            if (!request.data.assign(input)) {
-                return application::KnxReturnCode::ExceedsMaxApduLength;
-            }
-
-            const InterfaceObjectType objectType{static_cast<uint16_t>(header.objectType)};
-            const auto result = invokeFunctionPropertyOfType(source, objectType, request);
-
-            if (result.isError()) {
-                // "Not a function property of this object" — nullopt lets the
-                // service answer E_DATA_TYPE_CONFLICT with no data field.
-                //
-                // Said out loud, because the alternative is decoding a bare
-                // "ResultCode=FE" out of an ETS trace and then working out from
-                // the object type which capability the client was asking for.
-                // ETS drives KNXnet/IP Secure commissioning through function
-                // properties of the KNXnet/IP Parameter Object (type 11), and
-                // this device answers Secure Routing through PID_BACKBONE_KEY
-                // writes instead — so a client that expects the other route
-                // gets refused here and had, until this line, no way to know it
-                // from the device.
-                KNX_LOGW(TAG,
-                         "No function property handler for object type %u PID %u "
-                         "(from 0x%04X) - answering E_DATA_TYPE_CONFLICT",
-                         static_cast<unsigned>(objectType.value()),
-                         static_cast<unsigned>(request.propertyId),
-                         source.raw);
-                return std::nullopt;
-            }
-
-            // The data field is whatever the handler produced, for every return
-            // code. §3.4.8.3's "a negative return code carries no data" is the
-            // generic rule, and the function properties this device implements
-            // override it: PID_ROUTETABLE_CONTROL §4.4.6.6 echoes the ServiceID
-            // back with an error code, and every PID_GO_DIAGNOSTICS answer of
-            // §4.8.1 — positive E_GD_CONFIG / E_GD_GO_STATUS_VALUE as much as
-            // negative E_GD_GO_VOID / E_COMMAND_INVALID — repeats it too.
-            // Clearing the buffer here left the client unable to tell which of
-            // several outstanding commands the refusal belonged to.
-            const auto code = translateFunctionPropertyReturnCode(result.value().returnCode);
-            if (!output.assign(std::span<const uint8_t>(result.value().data.data(),
-                                                        result.value().data.size()))) {
-                return application::KnxReturnCode::ExceedsMaxApduLength;
-            }
-            return code;
+        [this](const IndividualAddress& source, const FunctionPropertyRequest& request) {
+            return invokeFunctionProperty(source, request);
         });
 #endif
 
@@ -1533,6 +1418,13 @@ void ManagementControl::setDeviceMedium(MediumType medium) { _management.setDevi
 util::Result<void> ManagementControl::setCommissioningMode(bool enabled) { return _management.setCommissioningMode(enabled); }
 bool ManagementControl::commissioningModeEnabled() const { return _management.commissioningModeEnabled(); }
 util::Result<void> ManagementControl::factoryReset() { return _management.factoryReset(); }
+
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+util::Result<void> ManagementControl::addInterfaceObject(objects::ProductInterfaceObject& object)
+{
+    return _management.model().addProductObject(object);
+}
+#endif
 void ManagementControl::setFactoryResetCallback(FactoryResetCallback callback)
 {
     _management.setFactoryResetCallback(std::move(callback));

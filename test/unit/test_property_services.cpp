@@ -37,32 +37,51 @@ void test_PropertyDataTypeSize(void) {
 
 namespace {
 
-PropertyDescriptionInfo describe(PropertyID pid, PropertyDataType type, PropertyWriteAccess writeAccess,
-                                 uint8_t writeLevel = 0)
-{
-    PropertyDescriptionInfo info;
-    info.objectIndex = InterfaceObjectIndex(0);
-    info.propertyId = pid;
-    info.writeAccess = writeAccess;
-    info.type = type;
-    info.maxElements = 1;
-    info.writeLevel = writeLevel;
-    return info;
-}
+/// One object at index 0 with one property, held in `value`.
+struct OneProperty final : PropertyBackend {
+    PropertyDescriptionInfo info{};
+    std::vector<uint8_t> value;
+
+    OneProperty(PropertyID pid, PropertyDataType type, PropertyWriteAccess writeAccess)
+    {
+        info.propertyId = pid;
+        info.type = type;
+        info.writeAccess = writeAccess;
+    }
+
+    std::optional<InterfaceObjectType> objectTypeAt(InterfaceObjectIndex index) const override
+    {
+        return index.value() == 0 ? std::optional(InterfaceObjectType::device()) : std::nullopt;
+    }
+    std::optional<InterfaceObjectIndex> findObject(InterfaceObjectType, uint16_t) const override
+    {
+        return InterfaceObjectIndex(0);
+    }
+    std::optional<PropertyDescriptionInfo> describe(InterfaceObjectIndex, PropertyID pid,
+                                                    PropertyIndex) const override
+    {
+        return pid == info.propertyId ? std::optional(info) : std::nullopt;
+    }
+    util::Result<size_t> read(InterfaceObjectIndex, PropertyID, uint16_t, uint8_t, std::span<uint8_t> out) override
+    {
+        std::copy(value.begin(), value.end(), out.begin());
+        return value.size();
+    }
+    util::Result<void> write(InterfaceObjectIndex, PropertyID, uint16_t, std::span<const uint8_t> data) override
+    {
+        value.assign(data.begin(), data.end());
+        return util::Result<void>::ok();
+    }
+};
 
 } // namespace
 
 void test_PropertyServices_ValueRead(void) {
-    PropertyServices service;
-    service.setReadProvider([](const IndividualAddress&, const PropertyValueReadRequest& request,
-                               std::span<uint8_t> out) -> std::optional<util::Result<size_t>> {
-        if (request.propertyId != PropertyID::ManufacturerId) {
-            return std::nullopt;
-        }
-        out[0] = 0x12;
-        out[1] = 0x34;
-        return util::Result<size_t>(size_t{2});
-    });
+    OneProperty object(PropertyID::ManufacturerId, PropertyDataType::UnsignedInt, PropertyWriteAccess::Denied);
+    object.value = {0x12, 0x34};
+    PropertyGateway gateway;
+    gateway.setBackend(&object);
+    PropertyServices service{gateway};
 
     bool responseSent = false;
     PropertyValueResponse receivedResponse;
@@ -87,9 +106,9 @@ void test_PropertyServices_ValueRead(void) {
 }
 
 void test_PropertyServices_UnansweredReadIsNegative(void) {
-    // Nothing behind the services knows the property: the answer is the
-    // negative response, never silence.
-    PropertyServices service;
+    // Nothing behind the services: the answer is the negative response, never silence.
+    PropertyGateway gateway;
+    PropertyServices service{gateway};
     bool responseSent = false;
     PropertyValueResponse receivedResponse;
     service.setValueResponseCallback([&](const IndividualAddress&, const PropertyValueResponse& response) {
@@ -110,17 +129,10 @@ void test_PropertyServices_UnansweredReadIsNegative(void) {
 }
 
 void test_PropertyServices_ValueWrite(void) {
-    uint8_t progMode = 0;
-    PropertyServices service;
-    service.setWriteProvider([&](const IndividualAddress&, const PropertyValueWriteRequest& request) {
-        progMode = request.data[0];
-        return util::Result<void>::ok();
-    });
-    service.setReadProvider([&](const IndividualAddress&, const PropertyValueReadRequest&,
-                                std::span<uint8_t> out) -> std::optional<util::Result<size_t>> {
-        out[0] = progMode;
-        return util::Result<size_t>(size_t{1});
-    });
+    OneProperty object(PropertyID::ProgMode, PropertyDataType::Bitset8, PropertyWriteAccess::Allowed);
+    PropertyGateway gateway;
+    gateway.setBackend(&object);
+    PropertyServices service{gateway};
 
     PropertyValueResponse receivedResponse;
     service.setValueResponseCallback([&](const IndividualAddress&, const PropertyValueResponse& response) {
@@ -135,7 +147,7 @@ void test_PropertyServices_ValueWrite(void) {
     request.data = {1};
 
     TEST_ASSERT_TRUE(service.handleValueWrite(IndividualAddress(1, 2, 3), request).isOk());
-    TEST_ASSERT_EQUAL(1, progMode);
+    TEST_ASSERT_EQUAL(1, object.value.at(0));
     // The confirmation carries the value read back, not an echo.
     TEST_ASSERT_EQUAL(1, receivedResponse.elementCount);
     TEST_ASSERT_EQUAL(1, receivedResponse.data.size());
@@ -143,18 +155,11 @@ void test_PropertyServices_ValueWrite(void) {
 }
 
 void test_PropertyServices_WriteLevelComesFromDescription(void) {
-    uint8_t writeLevel = 0;
-    bool written = false;
-    PropertyServices service;
-    service.setWriteProvider([&](const IndividualAddress&, const PropertyValueWriteRequest&) {
-        written = true;
-        return util::Result<void>::ok();
-    });
-    service.setDescriptionProvider([&](const IndividualAddress&, InterfaceObjectIndex, PropertyID pid,
-                                       PropertyIndex) -> std::optional<PropertyDescriptionInfo> {
-        return describe(pid, PropertyDataType::UnsignedChar, PropertyWriteAccess::Allowed, writeLevel);
-    });
-    service.setAccessLevelQuery([](const IndividualAddress&) { return uint8_t{2}; });
+    OneProperty object(PropertyID::ProgMode, PropertyDataType::Bitset8, PropertyWriteAccess::Allowed);
+    PropertyGateway gateway;
+    gateway.setBackend(&object);
+    PropertyServices service{gateway};
+    gateway.setAccessLevelQuery([](const IndividualAddress&) { return uint8_t{2}; });
 
     PropertyValueResponse receivedResponse;
     service.setValueResponseCallback([&](const IndividualAddress&, const PropertyValueResponse& response) {
@@ -170,21 +175,20 @@ void test_PropertyServices_WriteLevelComesFromDescription(void) {
 
     // Level 2 is numerically above the described write level 0: refused.
     TEST_ASSERT_TRUE(service.handleValueWrite(IndividualAddress(1, 2, 3), request).isError());
-    TEST_ASSERT_FALSE(written);
+    TEST_ASSERT_TRUE(object.value.empty());
     TEST_ASSERT_EQUAL(0, receivedResponse.elementCount);
 
     // Described write level 2: the same partner may write.
-    writeLevel = 2;
+    object.info.writeLevel = 2;
     TEST_ASSERT_TRUE(service.handleValueWrite(IndividualAddress(1, 2, 3), request).isOk());
-    TEST_ASSERT_TRUE(written);
+    TEST_ASSERT_FALSE(object.value.empty());
 }
 
 void test_PropertyServices_DescriptionNotFoundIsAnswered(void) {
-    PropertyServices service;
-    service.setDescriptionProvider([](const IndividualAddress&, InterfaceObjectIndex, PropertyID,
-                                      PropertyIndex) -> std::optional<PropertyDescriptionInfo> {
-        return std::nullopt;
-    });
+    OneProperty object(PropertyID::ProgMode, PropertyDataType::Bitset8, PropertyWriteAccess::Allowed);
+    PropertyGateway gateway;
+    gateway.setBackend(&object);
+    PropertyServices service{gateway};
 
     bool answered = false;
     PropertyID answeredPid{};

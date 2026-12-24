@@ -201,35 +201,18 @@ public:
     MemoryService& memoryService() { return _management.memoryService(); }
     AuthorizationService& authorizationService() { return _management.authorizationService(); }
     RestartService& restartService() { return _management.restartService(); }
-    /// PDT_FUNCTION properties install their handler here; it is the path ETS
-    /// uses to switch KNX Data Secure on.
-#if KNX_FEATURE_FUNCTION_PROPERTIES
-    FunctionPropertyServices& functionPropertyServices() { return _management.functionPropertyServices(); }
-#endif
     NetworkParameterService& networkParameterService() { return _management.networkParameterService(); }
     /// Exposed so higher layers and integration tests can configure memory
     /// regions for Memory Services.
     AddressSpace& addressSpace() { return _management.addressSpace(); }
 
-    /**
-     * @brief Announce the interface object at @p objectIndex
-     *
-     * Records the object's type. The classic property services address objects
-     * by index and the extended ones by (type, instance); this mapping is what
-     * lets both, and the Access Policy, name the same object.
-     */
-    void registerPropertyObject(InterfaceObjectType objectType, InterfaceObjectIndex objectIndex) {
-        _management.registerPropertyObject(objectType, objectIndex);
+    /// See ManagementServer::setPropertyBackend().
+    void setPropertyBackend(PropertyBackend* backend) { _management.setPropertyBackend(backend); }
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+    void setFunctionPropertyHandler(FunctionPropertyHandler handler) {
+        _management.setFunctionPropertyHandler(std::move(handler));
     }
-    void setPropertyReadProvider(PropertyReadProvider provider) {
-        _management.setPropertyReadProvider(std::move(provider));
-    }
-    void setPropertyWriteProvider(PropertyWriteProvider provider) {
-        _management.setPropertyWriteProvider(std::move(provider));
-    }
-    void setPropertyDescriptionProvider(PropertyDescriptionProvider provider) {
-        _management.setPropertyDescriptionProvider(std::move(provider));
-    }
+#endif
 
     /**
      * @brief Register a memory-mapped region backed by caller-owned storage.

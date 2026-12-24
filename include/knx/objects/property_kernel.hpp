@@ -46,12 +46,27 @@ struct PropertyContext {
     ValidationPolicy policy{ValidationPolicy::OnWrite};
 };
 
+/// Access levels of a property (03/03/07 §3.5.7): 0 is the most privileged,
+/// 3 the runtime level everybody has.
+struct PropertyAccessLevels {
+    uint8_t read : 4 {3};
+    uint8_t write : 4 {3};
+};
+static_assert(sizeof(PropertyAccessLevels) == 1);
+
 struct PropertyHandler {
     application::PropertyID id{};
     application::PropertyDataType type{};
     PropertyCapability capability{PropertyCapability::ReadOnly};
+    /// Part of the device's persistent state. Only read for the objects of a
+    /// product (ProductInterfaceObject); which of the stack's own properties
+    /// are stored is in InterfaceObjectManager::persistedProperties().
+    bool persisted{false};
     uint16_t maxElements{0};
     uint8_t elementSizeOverride{0};
+    /// Only read for the objects of a product; those of the standard's objects
+    /// are in property_access_levels.hpp.
+    PropertyAccessLevels levels{};
 
     util::Result<void> (*read)(const PropertyContext&, DomainIndex startIndex, uint16_t elementCount, util::ByteWriter& out, const void* userData) = nullptr;
     util::Result<void> (*write)(const PropertyContext&, DomainIndex startIndex, uint16_t elementCount, util::ByteReader& in, const void* userData) = nullptr;
@@ -222,7 +237,8 @@ constexpr util::Result<void> validatePropertyTableLayout(const PropertyHandler* 
 
 /// Check a handler table against all of the kernel's rules: its layout, and
 /// that a property has a read function exactly when it is readable and a
-/// write function exactly when it is writable. Run time: tables assembled by
+/// write function exactly when it is writable. A persisted property has both
+/// whatever its capability: saving reads it and restoring writes it. Run time: tables assembled by
 /// GenericInterfaceObject, and the unit test that checks every built-in table.
 inline util::Result<void> validatePropertyTable(const PropertyHandler* handlers, size_t count) {
     if (const auto layout = validatePropertyTableLayout(handlers, count); layout.isError()) {
@@ -230,10 +246,10 @@ inline util::Result<void> validatePropertyTable(const PropertyHandler* handlers,
     }
     for (size_t i = 0; i < count; ++i) {
         const auto& handler = handlers[i];
-        if (canRead(handler.capability) != (handler.read != nullptr)) {
+        if ((canRead(handler.capability) || handler.persisted) != (handler.read != nullptr)) {
             return util::Result<void>::err(util::ErrorCode::InvalidParameter);
         }
-        if (canWrite(handler.capability) != (handler.write != nullptr)) {
+        if ((canWrite(handler.capability) || handler.persisted) != (handler.write != nullptr)) {
             return util::Result<void>::err(util::ErrorCode::InvalidParameter);
         }
     }

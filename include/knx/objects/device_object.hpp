@@ -13,6 +13,7 @@
 
 #include "knx/config.hpp"
 #include "knx/objects/interface_object.hpp"
+#include "knx/objects/reference_object_registry.hpp"
 #include "knx/types.hpp"
 #include "knx/util/fixed_vector.hpp"
 #include "knx/util/inplace_function.hpp"
@@ -106,9 +107,11 @@ enum class DeviceProperty : uint8_t {
     HardwareType = 78         // PID_HARDWARE_TYPE
 };
 
-/// PID_IO_LIST capacity: the most interface objects the management server
-/// records (ManagementServer::kMaxInterfaceObjects).
-inline constexpr uint16_t kMaxIoListEntries = 32;
+/// The most interface objects a device can have, and so the size of
+/// PID_IO_LIST: the core objects (five, six with KNX Secure), one of each
+/// reference object type, and the product's own.
+inline constexpr uint16_t kMaxInterfaceObjects =
+    (KNX_SECURE_ENABLED ? 6u : 5u) + kReferenceObjectTypeCount + config::PRODUCT_INTERFACE_OBJECTS;
 
 // The Device Object's observers are installed once, by the stack (capturing
 // `this`) or by firmware (capturing a reference or two), so they are
@@ -192,22 +195,10 @@ public:
     void registerSerialNumberCallback(SerialNumberCallback callback);
 
     // PID_IO_LIST (71), 03/05/01 §4.3.22: the type of every interface object
-    // in object-index order. The device model owns the list and hands it over
-    // once it has given the objects their indices; until then, and if it is
-    // cleared again, the list is empty.
-    void setInterfaceObjectList(const std::vector<InterfaceObjectType>* types) { _interfaceObjectTypes = types; }
-    uint16_t interfaceObjectCount() const {
-        return _interfaceObjectTypes
-            ? static_cast<uint16_t>(std::min<size_t>(_interfaceObjectTypes->size(), kMaxIoListEntries))
-            : 0u;
-    }
-    /// Type of the object at @p objectIndex (0 = this device object).
-    util::Result<InterfaceObjectType> interfaceObjectTypeAt(uint16_t objectIndex) const {
-        if (objectIndex >= interfaceObjectCount()) {
-            return util::Result<InterfaceObjectType>(util::ErrorCode::InvalidParameter);
-        }
-        return (*_interfaceObjectTypes)[objectIndex];
-    }
+    // in object-index order. The InterfaceObjectManager owns the list; without
+    // one it is empty.
+    void setInterfaceObjects(std::span<InterfaceObject* const> objects) { _interfaceObjects = objects; }
+    std::span<InterfaceObject* const> interfaceObjects() const { return _interfaceObjects; }
 
     // PID_ORDER_INFO (15)
     void setOrderInfo(const std::string& order) { _orderInfo = order; }
@@ -333,7 +324,7 @@ private:
     std::string _orderInfo;
     std::string _description;
     uint16_t _version{0};
-    const std::vector<InterfaceObjectType>* _interfaceObjectTypes{nullptr};  // PID_IO_LIST, owned by the device model
+    std::span<InterfaceObject* const> _interfaceObjects{};  // PID_IO_LIST
 
     // Addressing
     IndividualAddress _individualAddress;

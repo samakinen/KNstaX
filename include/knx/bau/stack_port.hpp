@@ -59,9 +59,6 @@ public:
                                                        MessageKind,
                                                        std::span<const uint8_t>,
                                                        AddressType), ::knx::config::callbackBytes(32)>;
-    using PropertyReadProvider = application::PropertyReadProvider;
-    using PropertyWriteProvider = application::PropertyWriteProvider;
-    using PropertyDescriptionProvider = application::PropertyDescriptionProvider;
 
     /// One medium: a physical layer and the data link layer over it. Defined
     /// in bau_stack_port.cpp; only the create*StackPort factories make one.
@@ -130,16 +127,9 @@ public:
     void configureDataSecure(objects::SecurityInterfaceObject& securityObject);
 #endif
 #if KNX_FEATURE_FUNCTION_PROPERTIES
-    /// Install the handler for A_FunctionPropertyCommand / State_Read.
+    /// Install the handler for the function property services, classic and
+    /// extended.
     void setFunctionPropertyHandler(application::FunctionPropertyHandler handler);
-#endif
-#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
-    /// Install the handler for A_FunctionPropertyExtCommand / ExtState_Read.
-    /// Separate from the classic hook because the extended services address the
-    /// object by type + instance rather than by index, and answer in the
-    /// unified return-code space of 03/03/07 §3.4.8.3 rather than the small
-    /// FunctionPropertyReturnCode set.  ETS drives Data Secure through these.
-    void setExtendedFunctionPropertyProvider(application::PropertyExtServices::FunctionProvider provider);
 #endif
     /// Publish this device's 6-octet KNX serial number so it can be addressed
     /// by A_IndividualAddressSerialNumber_Read/_Write without programming mode.
@@ -163,10 +153,8 @@ public:
      */
     void setDeviceMedium(MediumType medium);
     void setInboundCallback(InboundCallback callback);
-    void registerPropertyObject(InterfaceObjectType objectType, InterfaceObjectIndex objectIndex);
-    void setPropertyReadProvider(PropertyReadProvider provider);
-    void setPropertyWriteProvider(PropertyWriteProvider provider);
-    void setPropertyDescriptionProvider(PropertyDescriptionProvider provider);
+    /// Where the property services find the interface objects; nullptr to detach.
+    void setPropertyBackend(application::PropertyBackend* backend);
     /// Register a memory-mapped region backed by caller-owned storage (used by
     /// the ETS SystemB download: table segments transferred via A_Memory_Write).
     util::Result<void> registerMemoryRegion(const application::MemoryRegion& region,

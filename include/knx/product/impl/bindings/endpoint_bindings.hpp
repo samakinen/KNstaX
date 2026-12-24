@@ -34,9 +34,12 @@
 #pragma once
 
 #include "knx/application/dpt.hpp"
+#include "knx/config.hpp"
+#include "knx/objects/product_interface_object.hpp"
 #include "knx/product/fault_model.hpp"
 #include "knx/product/impl/model/endpoint_definition.hpp"
 #include "knx/product/impl/model/port_table.hpp"
+#include "knx/util/fixed_vector.hpp"
 #include "knx/util/inplace_function.hpp"
 
 #include <array>
@@ -193,6 +196,9 @@ public:
         , _progModeCallback(std::move(other._progModeCallback))
         , _factoryResetCallback(std::move(other._factoryResetCallback))
         , _faultCallback(std::move(other._faultCallback))
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+        , _interfaceObjects(other._interfaceObjects)
+#endif
     {
         other.disown();
     }
@@ -207,12 +213,24 @@ public:
             _progModeCallback = std::move(other._progModeCallback);
             _factoryResetCallback = std::move(other._factoryResetCallback);
             _faultCallback = std::move(other._faultCallback);
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+            _interfaceObjects = other._interfaceObjects;
+#endif
             other.disown();
         }
         return *this;
     }
 
     ~EndpointBindings() { releaseAll(); }
+
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    /// Checked, and added to the device, at the start.
+    void addInterfaceObject(objects::ProductInterfaceObject& object) { (void)_interfaceObjects.push_back(&object); }
+    std::span<objects::ProductInterfaceObject* const> interfaceObjects() const
+    {
+        return {_interfaceObjects.data(), _interfaceObjects.size()};
+    }
+#endif
 
     template <auto LogicalId, typename Fn>
         requires std::invocable<Fn&, port_value_t<definition_type, LogicalId>>
@@ -514,6 +532,10 @@ private:
     ProgModeCallback _progModeCallback;
     FactoryResetCallback _factoryResetCallback;
     FaultCallback _faultCallback;
+#if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
+    /// Room for one too many, which the device then refuses with its reason.
+    util::FixedVector<objects::ProductInterfaceObject*, config::PRODUCT_INTERFACE_OBJECTS + 1> _interfaceObjects;
+#endif
 };
 
 } // namespace knx::product
