@@ -34,14 +34,6 @@ static constexpr uint16_t makePersistenceKeyId(InterfaceObjectType objectType, a
     return (static_cast<uint16_t>(objectType.value()) << 8) | static_cast<uint8_t>(propertyId);
 }
 
-/// Mirrors the makeCompactKey() encoding in object_persistence.cpp (format: "dXXXX").
-static std::string makeCompactKey(uint16_t keyId)
-{
-    char buf[6];
-    std::snprintf(buf, sizeof(buf), "d%04X", static_cast<unsigned>(keyId));
-    return std::string(buf);
-}
-
 static void clearPersistenceNamespace() {
     auto p = createPersistence();
     TEST_ASSERT_TRUE(p->init("knx_objects"));
@@ -115,25 +107,20 @@ void test_InterfaceObjectManager_Persistence_SaveLoadRoundtrip(void) {
         TEST_ASSERT_TRUE(saved > 0);
     }
 
-    // Verify key enumeration lists at least the keys we wrote.
+    // Verify that the store holds the keys we wrote.
     {
         auto p = createPersistence();
         TEST_ASSERT_TRUE(p->init("knx_objects"));
 
-        const auto keys = p->listKeys();
-        TEST_ASSERT_TRUE(keys.size() > 0);
-
-        const auto has = [&](const std::string& k) {
-            return std::find(keys.begin(), keys.end(), k) != keys.end();
-        };
-        // Verify that each expected property was persisted using the compact key
-        // format (dXXXX). A save writes the bank the marker does not name, so
+        TEST_ASSERT_FALSE(p->isEmpty().value());
+        const auto has = [&](uint16_t keyId) { return p->existsById(keyId).value(); };
+        // Verify that each expected property was persisted. A save writes the bank the marker does not name, so
         // the first save from an empty namespace lands in bank 1 (bit 15 set).
-        TEST_ASSERT_TRUE(has(makeCompactKey(InterfaceObjectManager::kPersistenceBankMarkerKeyId)));
+        TEST_ASSERT_TRUE(has(InterfaceObjectManager::kPersistenceBankMarkerKeyId));
         auto hasProperty = [&](InterfaceObjectType objType, auto pid) {
             const auto keyId = makePersistenceKeyId(objType, static_cast<application::PropertyID>(pid));
-            return has(makeCompactKey(keyId | InterfaceObjectManager::kPersistenceBank1KeyBit))
-                && !has(makeCompactKey(keyId));
+            return has(keyId | InterfaceObjectManager::kPersistenceBank1KeyBit)
+                && !has(keyId);
         };
 
         // ProgMode is deliberately NOT persisted: KNX devices must leave
@@ -370,6 +357,7 @@ void test_Persistence_InterruptedSaveKeepsPreviousDownload(void) {
     p->close();
 }
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
 /// The Secure Routing backbone key ETS downloads into the KNXnet/IP Parameter
 /// Object must survive the restart that ends the download.
 void test_Persistence_KnxNetIpBackboneKeySurvivesRestart(void) {
@@ -402,6 +390,7 @@ void test_Persistence_KnxNetIpBackboneKeySurvivesRestart(void) {
         TEST_ASSERT_EQUAL_UINT8(key[i], out[i]);
     }
 }
+#endif
 
 /// The tables are saved from where they are held, not from a copy: the stored
 /// records must be what PID_TABLE reads, and come back whole.
@@ -502,10 +491,7 @@ void test_Persistence_ParameterImageSavedUnderOldPidIsMigrated(void) {
     {
         auto p = createPersistence();
         TEST_ASSERT_TRUE(p->init("knx_objects"));
-        const auto keys = p->listKeys();
-        const auto has = [&](uint16_t keyId) {
-            return std::find(keys.begin(), keys.end(), makeCompactKey(keyId)) != keys.end();
-        };
+        const auto has = [&](uint16_t keyId) { return p->existsById(keyId).value(); };
         for (const auto pid : {oldPid, oldPrivatePid}) {
             const uint16_t oldKey = makePersistenceKeyId(appProgram, pid);
             TEST_ASSERT_FALSE(has(oldKey));
@@ -525,7 +511,9 @@ int main(int argc, char** argv) {
     RUN_TEST(test_Persistence_LegacyUnmarkedLayoutIsLoadedAndMigrated);
     RUN_TEST(test_Persistence_InterruptedSaveKeepsPreviousDownload);
     RUN_TEST(test_Persistence_ParameterImageSavedUnderOldPidIsMigrated);
+#if KNX_FEATURE_REFERENCE_OBJECTS
     RUN_TEST(test_Persistence_KnxNetIpBackboneKeySurvivesRestart);
+#endif
     RUN_TEST(test_Persistence_TablesAndNamesAreSavedFromTheirOwnStorage);
     return UNITY_END();
 }

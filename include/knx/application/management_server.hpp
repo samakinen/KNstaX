@@ -121,11 +121,13 @@ public:
      *
      * The most a device can have: the core objects (five, six with KNX Secure)
      * and one of each reference object type (twelve, thirteen with the coupler
-     * role). That is objects::InterfaceObjectManager::kMaxInterfaceObjects,
-     * which this layer cannot include; bau_stack_port.cpp holds the two equal.
+     * role, none without KNX_ENABLE_REFERENCE_OBJECTS). That is
+     * objects::InterfaceObjectManager::kMaxInterfaceObjects, which this layer
+     * cannot include; bau_stack_port.cpp holds the two equal.
      */
     static constexpr size_t kMaxInterfaceObjects =
-        (KNX_SECURE_ENABLED ? 6u : 5u) + (KNX_FEATURE_COUPLER ? 13u : 12u);
+        (KNX_SECURE_ENABLED ? 6u : 5u) +
+        (KNX_FEATURE_REFERENCE_OBJECTS ? (KNX_FEATURE_COUPLER ? 13u : 12u) : 0u);
 
     explicit ManagementServer(ASendPipeline& send);
 

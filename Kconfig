@@ -16,6 +16,7 @@ menu "KNX Stack Configuration"
         
         config KNX_MEDIUM_IP
             bool "IP (KNXnet/IP)"
+            select KNX_ENABLE_REFERENCE_OBJECTS
             help
                 KNXnet/IP over Ethernet/WiFi
     endchoice
@@ -292,6 +293,7 @@ menu "KNX Stack Configuration"
             bool "Coupler (line / backbone router role)"
             depends on KNX_ENABLE_FUNCTION_PROPERTIES
             default n
+            select KNX_ENABLE_REFERENCE_OBJECTS
             help
                 Build the router role of a TP1 line or backbone coupler
                 (03/05/01): the Filter Table and its load control, the Router
@@ -581,6 +583,19 @@ menu "KNX Stack Configuration"
                 A_NetworkParameterRead, A_NetworkParameterResponse and
                 A_NetworkParameterWrite (03/03/07 3.5). A request when off is
                 ignored, as an unknown APCI is.
+
+        config KNX_ENABLE_REFERENCE_OBJECTS
+            bool "Optional interface objects"
+            default y
+            help
+                The interface objects beyond the ones every device has, which
+                the stack builds from its table of standard properties: the
+                KNXnet/IP Parameter Object, the Router Object, the cEMI Server
+                Object, the RF Medium Object and so on. KNXnet/IP and the
+                coupler role publish theirs, so both select this. A TP1 end
+                device needs it only when the product declares such an object
+                with setReferenceInterfaceObjectTypes(); with this off that
+                call does not compile. Off saves about 4.5 KiB of flash.
 
         config KNX_ENABLE_GO_DIAGNOSTICS
             bool "Group object diagnostics"

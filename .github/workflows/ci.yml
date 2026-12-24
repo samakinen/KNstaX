@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2025-2026 Sami Mäkinen
 #
-# Host build and test suite (also under the host-small and host-minimal
+# Host build and test suite (also under the host-small, host-minimal and host-tp1
 # profiles), the same suite under ASan/UBSan, the media gates (including the
 # configuration the Habinari knxip image ships), the bare-metal size gate (one
 # reference device per profile and core), the KNXnet/IP interop harness, the
@@ -84,6 +84,8 @@ jobs:
           - profile: host-small
             ctest_args: -LE needs-full-capacity
           - profile: host-minimal
+            ctest_args: -LE needs-full-capacity
+          - profile: host-tp1
             ctest_args: -LE needs-full-capacity
     steps:
       - uses: actions/checkout@v7

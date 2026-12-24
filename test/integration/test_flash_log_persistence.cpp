@@ -263,10 +263,22 @@ void test_string_keys_are_not_supported(void)
     std::vector<uint8_t> out;
     TEST_ASSERT_EQUAL(ErrorCode::OperationNotSupported, p.save("k", out).error());
     TEST_ASSERT_EQUAL(ErrorCode::OperationNotSupported, p.load("k", out).error());
-    TEST_ASSERT_TRUE(p.saveById(0x1234, std::vector<uint8_t>{1}).isOk());
-    const auto keys = p.listKeys();
-    TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(keys.size()));
-    TEST_ASSERT_EQUAL_STRING("d1234", keys[0].c_str());
+}
+
+/// What the first start asks: a formatted region is empty, one with a record
+/// is not, and one whose records were all erased is again.
+void test_is_empty_counts_records_that_exist(void)
+{
+    FlashHalVirtual flash({0, 256u, 2u, 2u});
+    FlashLog log(flash.hal());
+    FlashLogPersistence p(log);
+    TEST_ASSERT_EQUAL(ErrorCode::NotInitialized, p.isEmpty().error());
+    TEST_ASSERT_TRUE(p.init("ignored").isOk());
+    TEST_ASSERT_TRUE(p.isEmpty().value());
+    TEST_ASSERT_TRUE(p.saveById(0x1234, std::vector<uint8_t>{}).isOk());
+    TEST_ASSERT_FALSE(p.isEmpty().value());
+    TEST_ASSERT_TRUE(p.eraseById(0x1234).isOk());
+    TEST_ASSERT_TRUE(p.isEmpty().value());
 }
 
 namespace {
@@ -356,6 +368,7 @@ int main(void)
     RUN_TEST(test_a_failed_in_place_save_is_reported_and_repeated);
     RUN_TEST(test_power_cut_during_an_in_place_save_keeps_the_old_or_the_new_state);
     RUN_TEST(test_string_keys_are_not_supported);
+    RUN_TEST(test_is_empty_counts_records_that_exist);
     RUN_TEST(test_power_cut_during_a_save_keeps_one_whole_download);
     return UNITY_END();
 }

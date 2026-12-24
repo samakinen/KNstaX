@@ -73,6 +73,7 @@ void test_InterfaceObjectManager_SingletonInstanceAddressing(void) {
                       mgr.readProperty(unknown, InterfaceObjectInstance(1), kPidObjectType, 1, 1, out).error());
 }
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
 void test_InterfaceObjectManager_ReferenceObjectsOnePerTypeAndAllFit(void) {
     InterfaceObjectManager mgr;
     TEST_ASSERT_TRUE(mgr.init(false).isOk());
@@ -115,6 +116,7 @@ void test_InterfaceObjectManager_ReferenceObjectsOnePerTypeAndAllFit(void) {
     TEST_ASSERT_TRUE(mgr.hasObjectType(InterfaceObjectType::security()));
 #endif
 }
+#endif
 
 int main(int argc, char** argv) {
     (void)argc;
@@ -123,7 +125,9 @@ int main(int argc, char** argv) {
     UNITY_BEGIN();
 
     RUN_TEST(test_InterfaceObjectManager_SingletonInstanceAddressing);
+#if KNX_FEATURE_REFERENCE_OBJECTS
     RUN_TEST(test_InterfaceObjectManager_ReferenceObjectsOnePerTypeAndAllFit);
+#endif
 
     return UNITY_END();
 }

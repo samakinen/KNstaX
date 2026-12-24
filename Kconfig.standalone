@@ -76,6 +76,7 @@ menu "Standalone build (not seen by ESP-IDF)"
     config KNX_BUILD_NETIP
         bool "Build the KNXnet/IP medium"
         default y
+        select KNX_ENABLE_REFERENCE_OBJECTS
         help
             Compile the KNXnet/IP medium. Independent of KNX_BUILD_TP1: a host
             build has both.

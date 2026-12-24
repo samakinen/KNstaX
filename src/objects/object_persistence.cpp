@@ -374,31 +374,22 @@ public:
         return util::Result<void>::ok();
     }
     
-    std::vector<std::string> listKeys() override {
-        std::vector<std::string> keys;
+    util::Result<bool> isEmpty() override {
         if (!_initialized) {
-            return keys;
+            return util::ErrorCode::NotInitialized;
         }
-
-        // Enumerate BLOB keys in this namespace.
-        // KNstaX stores object state using nvs_set_blob(), so BLOB is sufficient.
+        // All state is stored as blobs, so other entries do not count.
         nvs_iterator_t it = nullptr;
-        if (nvs_entry_find("nvs", _namespace.c_str(), NVS_TYPE_BLOB, &it) != ESP_OK) {
-            return keys;
-        }
-
-        while (it != nullptr) {
-            nvs_entry_info_t info{};
-            nvs_entry_info(it, &info);
-            keys.emplace_back(info.key);
-            if (nvs_entry_next(&it) != ESP_OK) {
-                break;
-            }
-        }
+        const esp_err_t err = nvs_entry_find("nvs", _namespace.c_str(), NVS_TYPE_BLOB, &it);
         nvs_release_iterator(it);
-
-        std::sort(keys.begin(), keys.end());
-        return keys;
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            return true;
+        }
+        if (err != ESP_OK) {
+            KNX_LOGE(TAG, "Failed to look for stored keys: %d", err);
+            return util::ErrorCode::StorageError;
+        }
+        return false;
     }
 
 private:
@@ -595,21 +586,18 @@ public:
         return util::Result<void>::ok();
     }
     
-    std::vector<std::string> listKeys() override {
-        std::vector<std::string> keys;
+    util::Result<bool> isEmpty() override {
         if (!_initialized) {
-            return keys;
+            return util::ErrorCode::NotInitialized;
         }
-        
         std::error_code ec;
-        for (const auto& entry : std::filesystem::directory_iterator(_directory, ec)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".bin") {
-                std::string filename = entry.path().stem().string();
-                keys.push_back(filename);
-            }
+        std::filesystem::directory_iterator entries(_directory, ec);
+        if (ec) {
+            return util::ErrorCode::StorageError;
         }
-        
-        return keys;
+        return std::none_of(begin(entries), end(entries), [](const std::filesystem::directory_entry& entry) {
+            return entry.path().extension() == ".bin";
+        });
     }
 
 private:

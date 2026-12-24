@@ -80,8 +80,10 @@ public:
     /// Restore every persisted property. restoring() is true for the duration,
     /// so observers can tell stored values coming back from remote writes.
     size_t restore();
+#if KNX_FEATURE_REFERENCE_OBJECTS
     /// restore() for one reference object created after it ran.
     size_t restoreReferenceObject(InterfaceObjectType objectType);
+#endif
     bool restoring() const { return _restoring; }
 
     /// Register the interface objects, property providers and memory-mapped
@@ -91,6 +93,7 @@ public:
 
     // --- Reference interface objects ----------------------------------------
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
     /// Record the optional object types and instantiate any not yet present.
     /// Before init() only records; init() instantiates.
     void setReferenceObjectTypes(std::vector<InterfaceObjectType> objectTypes);
@@ -98,9 +101,11 @@ public:
     /// Whether init() has created the reference objects. Before that a type
     /// can be declared but its object, and so its properties, do not exist.
     bool referenceObjectsInstantiated() const { return _interfaceObjectManager != nullptr; }
+#endif
     /// The interface objects; null before they are created.
     objects::InterfaceObjectManager* interfaceObjectManager() { return _interfaceObjectManager.get(); }
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
     /// Live reference object of `type`, or nullptr when it is not registered.
     objects::GenericInterfaceObject* referenceObject(InterfaceObjectType type);
     const objects::GenericInterfaceObject* referenceObject(InterfaceObjectType type) const;
@@ -115,6 +120,7 @@ public:
     util::Result<size_t> copyReferenceObjectProperty(InterfaceObjectType objectType,
                                                      application::PropertyID propertyId,
                                                      std::span<uint8_t> out) const;
+#endif
 
     // --- Property access (local API) ----------------------------------------
 
@@ -248,14 +254,18 @@ public:
 #endif
 
 private:
+#if KNX_FEATURE_REFERENCE_OBJECTS
     void instantiateReferenceObjects();
+#endif
 #if KNX_SECURE_ENABLED
     void checkpointSecuritySequenceState();
     /// SecurityInterfaceObject::SendingReserveWriter: stores the ceiling.
     static bool storeSendingCeiling(void* context, uint64_t ceiling);
 #endif
     util::Result<void> writeProperty(const application::PropertyValueWriteRequest& request);
+#if KNX_FEATURE_REFERENCE_OBJECTS
     void afterReferenceObjectWrite(InterfaceObjectType objectType, application::PropertyID propertyId);
+#endif
 #if KNX_SECURE_ENABLED
     void afterSecurityObjectWrite();
 #endif
@@ -275,8 +285,10 @@ private:
     BusAccessStackPort* const _stackPort;
 
     std::unique_ptr<objects::InterfaceObjectManager> _interfaceObjectManager;
+#if KNX_FEATURE_REFERENCE_OBJECTS
     std::vector<std::unique_ptr<objects::GenericInterfaceObject>> _referenceObjects;
     std::vector<InterfaceObjectType> _referenceObjectTypes;
+#endif
     std::vector<InterfaceObjectType> _indexToTypeMap;
     bool _restoring{false};
 

@@ -32,8 +32,9 @@ at the end is not proof that an area is complete.
 can leave out, by Kconfig symbol: the extended memory services (`KNX_ENABLE_MEMORY_EXT`), the extended property
 and extended function property services (`KNX_ENABLE_PROPERTY_EXT`), the function property services
 (`KNX_ENABLE_FUNCTION_PROPERTIES`), the network parameter services (`KNX_ENABLE_NETWORK_PARAMETER`), group
-object diagnostics (`KNX_ENABLE_GO_DIAGNOSTICS`), the Router Object and routing (`KNX_ENABLE_COUPLER`) and the
-Security Interface Object and Data Secure (`KNX_ENABLE_SECURITY`). A service that is off is ignored like an
+object diagnostics (`KNX_ENABLE_GO_DIAGNOSTICS`), the Router Object and routing (`KNX_ENABLE_COUPLER`), the
+other objects registered on demand (`KNX_ENABLE_REFERENCE_OBJECTS`, which KNXnet/IP and the coupler select) and
+the Security Interface Object and Data Secure (`KNX_ENABLE_SECURITY`). A service that is off is ignored like an
 unknown APCI; an object that is off is not present, not described and not counted. Data Secure needs the
 extended property, extended memory and function property services and group object diagnostics, so
 `KNX_ENABLE_SECURITY` selects them. Where the result of a service does not fit the APDU, the service answers
@@ -201,6 +202,9 @@ refuse to have it set, because there it follows the downloaded entries rather
 than a client's declaration.
 
 ### Registered on demand, built from the reference property declarations
+
+Present in a build with `KNX_ENABLE_REFERENCE_OBJECTS`: always with KNXnet/IP or the coupler role, by choice in
+a TP1 end device, where the `tp1-small` and `tp1-standard` profiles leave it off.
 
 | Type | # | Status |
 |---|---|---|

@@ -138,10 +138,16 @@ public:
     virtual util::Result<void> eraseAll() = 0;
     
     /**
-     * @brief Get list of all keys in namespace
-     * @return Vector of key names
+     * @brief Whether nothing is stored in the namespace
+     *
+     * Asked once, at the first start, to tell a new device from one whose
+     * state was written before the schema version existed.
+     *
+     * @return whether it is empty, or an error. After an error, such as the
+     *         default's OperationNotSupported, the namespace is erased as if
+     *         it held something.
      */
-    virtual std::vector<std::string> listKeys() = 0;
+    virtual util::Result<bool> isEmpty() { return util::ErrorCode::OperationNotSupported; }
 };
 
 /// Creates a persistence backend; see setPersistenceFactory().

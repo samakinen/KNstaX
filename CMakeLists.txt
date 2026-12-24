@@ -208,7 +208,7 @@ else()
         else()
             # -DKNX_HOST_PROFILE=host-small runs the host suite with the
             # tp1-small capacities (configs/profiles/host-small.defconfig).
-            set(KNX_HOST_PROFILE "host-test" CACHE STRING "Profile of a host build (host-test, host-small, host-minimal)")
+            set(KNX_HOST_PROFILE "host-test" CACHE STRING "Profile of a host build (host-test, host-small, host-minimal, host-tp1)")
             knx_configure(PROFILE ${KNX_HOST_PROFILE})
         endif()
     endif()
@@ -654,7 +654,7 @@ else()
 
         knx_add_test(test_frame_codec_errors SOURCES test/unit/test_frame_codec_errors.cpp LABELS unit)
         # Decoder fuzz/robustness
-        knx_add_test(test_decoder_robustness SOURCES test/unit/test_decoder_robustness.cpp LABELS unit)
+        knx_add_test(test_decoder_robustness NEEDS NETIP SOURCES test/unit/test_decoder_robustness.cpp LABELS unit)
         knx_add_test(test_tp1_integration SOURCES test/integration/test_tp1_integration.cpp LABELS tp1 integration)
 
         knx_add_test(test_result SOURCES test/unit/test_result.cpp LABELS unit)
@@ -780,32 +780,32 @@ else()
         endif()
 
         # UDP loopback, and the configuration hooks
-        knx_add_test(test_ip_physical SOURCES test/unit/test_ip_physical.cpp LABELS unit)
-        knx_add_test(test_ip_physical_config SOURCES test/unit/test_ip_physical_config.cpp LABELS unit)
-        knx_add_test(test_cemi SOURCES test/unit/test_cemi.cpp LABELS unit)
+        knx_add_test(test_ip_physical NEEDS NETIP SOURCES test/unit/test_ip_physical.cpp LABELS unit)
+        knx_add_test(test_ip_physical_config NEEDS NETIP SOURCES test/unit/test_ip_physical_config.cpp LABELS unit)
+        knx_add_test(test_cemi NEEDS NETIP SOURCES test/unit/test_cemi.cpp LABELS unit)
         knx_add_test(test_ets_config_loader SOURCES test/unit/test_ets_config_loader.cpp LABELS unit)
         knx_add_test(test_ets_format_validation SOURCES test/unit/test_ets_format_validation.cpp LABELS unit)
 
         # KNXnet/IP
-        knx_add_test(test_netip_tunneling_server_endpoint SOURCES test/unit/test_netip_tunneling_server_endpoint.cpp)
-        knx_add_test(test_netip_device_management_server SOURCES test/unit/test_netip_device_management_server.cpp LABELS unit)
-        knx_add_test(test_netip_tcp_server_endpoint SOURCES test/unit/test_netip_tcp_server_endpoint.cpp LABELS unit)
+        knx_add_test(test_netip_tunneling_server_endpoint NEEDS NETIP SOURCES test/unit/test_netip_tunneling_server_endpoint.cpp)
+        knx_add_test(test_netip_device_management_server NEEDS NETIP SOURCES test/unit/test_netip_device_management_server.cpp LABELS unit)
+        knx_add_test(test_netip_tcp_server_endpoint NEEDS NETIP SOURCES test/unit/test_netip_tcp_server_endpoint.cpp LABELS unit)
         knx_add_test(test_cemi_local_management NEEDS SECURITY SOURCES test/integration/test_cemi_local_management.cpp LABELS integration)
-        knx_add_test(test_tp1_ip_interface_bridge SOURCES test/unit/test_tp1_ip_interface_bridge.cpp)
-        knx_add_test(test_netip_header_codec SOURCES test/unit/test_netip_header_codec.cpp LABELS unit)
-        knx_add_test(test_netip_control_packet_codec SOURCES test/unit/test_netip_control_packet_codec.cpp)
-        knx_add_test(test_netip_gateway_discovery_codec SOURCES test/unit/test_netip_gateway_discovery_codec.cpp)
-        knx_add_test(test_netip_routing_flow_control SOURCES test/unit/test_netip_routing_flow_control.cpp LABELS unit)
-        knx_add_test(test_netip_backbone_key SOURCES test/unit/test_netip_backbone_key.cpp LABELS unit)
-        knx_add_test(test_generic_interface_object SOURCES test/unit/test_generic_interface_object.cpp LABELS unit)
-        knx_add_test(test_netip_core_discovery SOURCES test/unit/test_netip_core_discovery.cpp LABELS unit)
-        knx_add_test(test_netip_system_broadcast SOURCES test/unit/test_netip_system_broadcast.cpp LABELS unit)
-        knx_add_test(test_netip_udp_datagram_channel SOURCES test/unit/test_netip_udp_datagram_channel.cpp LABELS unit)
-        knx_add_test(test_netip_routing SOURCES test/unit/test_netip_routing.cpp LABELS unit)
+        knx_add_test(test_tp1_ip_interface_bridge NEEDS NETIP SOURCES test/unit/test_tp1_ip_interface_bridge.cpp)
+        knx_add_test(test_netip_header_codec NEEDS NETIP SOURCES test/unit/test_netip_header_codec.cpp LABELS unit)
+        knx_add_test(test_netip_control_packet_codec NEEDS NETIP SOURCES test/unit/test_netip_control_packet_codec.cpp)
+        knx_add_test(test_netip_gateway_discovery_codec NEEDS NETIP SOURCES test/unit/test_netip_gateway_discovery_codec.cpp)
+        knx_add_test(test_netip_routing_flow_control NEEDS NETIP SOURCES test/unit/test_netip_routing_flow_control.cpp LABELS unit)
+        knx_add_test(test_netip_backbone_key NEEDS REFERENCE_OBJECTS SOURCES test/unit/test_netip_backbone_key.cpp LABELS unit)
+        knx_add_test(test_generic_interface_object NEEDS REFERENCE_OBJECTS SOURCES test/unit/test_generic_interface_object.cpp LABELS unit)
+        knx_add_test(test_netip_core_discovery NEEDS NETIP SOURCES test/unit/test_netip_core_discovery.cpp LABELS unit)
+        knx_add_test(test_netip_system_broadcast NEEDS NETIP SOURCES test/unit/test_netip_system_broadcast.cpp LABELS unit)
+        knx_add_test(test_netip_udp_datagram_channel NEEDS NETIP SOURCES test/unit/test_netip_udp_datagram_channel.cpp LABELS unit)
+        knx_add_test(test_netip_routing NEEDS NETIP SOURCES test/unit/test_netip_routing.cpp LABELS unit)
         # Multicast join / rejoin
-        knx_add_test(test_netip_routing_membership SOURCES test/unit/test_netip_routing_membership.cpp LABELS unit)
+        knx_add_test(test_netip_routing_membership NEEDS NETIP SOURCES test/unit/test_netip_routing_membership.cpp LABELS unit)
         # Transport security wrapper wiring
-        knx_add_test(test_netip_security_plumbing SOURCES test/unit/test_netip_security_plumbing.cpp LABELS unit)
+        knx_add_test(test_netip_security_plumbing NEEDS NETIP SOURCES test/unit/test_netip_security_plumbing.cpp LABELS unit)
 
         if(KNX_SECURE_ENABLED)
             # TIMER_NOTIFY vector from Wireshark/KNXUltimate
@@ -814,9 +814,9 @@ else()
         endif()
 
         # Smoke test: TP1 <-> IP interface bridge path
-        knx_add_test(test_tp1_ip_interface SOURCES test/integration/test_tp1_ip_interface.cpp
+        knx_add_test(test_tp1_ip_interface NEEDS NETIP SOURCES test/integration/test_tp1_ip_interface.cpp
             LABELS integration tp1 virtual TIMEOUT 30)
-        knx_add_test(test_netip_routing_multicast SOURCES test/integration/test_netip_routing_multicast.cpp
+        knx_add_test(test_netip_routing_multicast NEEDS NETIP SOURCES test/integration/test_netip_routing_multicast.cpp
             LABELS integration)
 
         if(KNX_SECURE_ENABLED)
@@ -826,7 +826,7 @@ else()
         endif()
 
         # Tp1DataLinkLayer over the KNXnet/IP routing physical adapter
-        knx_add_test(test_ip_routing_physical SOURCES test/integration/test_ip_routing_physical.cpp LABELS tp1 integration)
+        knx_add_test(test_ip_routing_physical NEEDS NETIP SOURCES test/integration/test_ip_routing_physical.cpp LABELS tp1 integration)
         # TP1 -> IP routing forwarding via coupler
         knx_add_test(test_tp1_to_ip_routing_coupler NEEDS COUPLER SOURCES test/integration/test_tp1_to_ip_routing_coupler.cpp
             LABELS tp1 integration)
@@ -880,19 +880,21 @@ else()
                 knx_core
             )
         endif()
-        add_executable(knstax_routing_peer
-            interop/knstax_peer/knstax_routing_peer.cpp
-        )
-        target_link_libraries(knstax_routing_peer PRIVATE
-            knx_core
-        )
-        # KNXnet/IP interface (tunnelling server + TP1 bridge) on a scripted line
-        add_executable(knstax_interface_peer
-            interop/knstax_peer/knstax_interface_peer.cpp
-        )
-        target_link_libraries(knstax_interface_peer PRIVATE
-            knx_core
-        )
+        if(KNX_FEATURE_NETIP)
+            add_executable(knstax_routing_peer
+                interop/knstax_peer/knstax_routing_peer.cpp
+            )
+            target_link_libraries(knstax_routing_peer PRIVATE
+                knx_core
+            )
+            # KNXnet/IP interface (tunnelling server + TP1 bridge) on a scripted line
+            add_executable(knstax_interface_peer
+                interop/knstax_peer/knstax_interface_peer.cpp
+            )
+            target_link_libraries(knstax_interface_peer PRIVATE
+                knx_core
+            )
+        endif()
         # A commissionable device behind that interface, for commissioning
         # tools to download over a tunnel (knstax_device_peer_ets_knxprod
         # builds its product file from the same header). Its product has a 55
@@ -960,7 +962,7 @@ else()
             endif()
         endif()
 
-        knx_add_test(test_ip_tp1_routing SOURCES test/integration/test_ip_tp1_routing.cpp LABELS tp1 integration)
+        knx_add_test(test_ip_tp1_routing NEEDS NETIP SOURCES test/integration/test_ip_tp1_routing.cpp LABELS tp1 integration)
         # InterfaceObjectManager persistence (host FilePersistence)
         knx_add_test(test_interface_object_manager_persistence
             SOURCES test/integration/test_interface_object_manager_persistence.cpp)
@@ -970,8 +972,20 @@ else()
         knx_add_test(test_device_descriptor SOURCES test/unit/test_device_descriptor.cpp)
         knx_add_test(test_property_services SOURCES test/unit/test_property_services.cpp)
         knx_add_test(test_property_ext_services NEEDS PROPERTY_EXT SOURCES test/unit/test_property_ext_services.cpp)
-        knx_add_test(test_interface_object_manager NEEDS SECURITY SOURCES test/unit/test_interface_object_manager.cpp)
+        knx_add_test(test_interface_object_manager NEEDS SECURITY REFERENCE_OBJECTS SOURCES test/unit/test_interface_object_manager.cpp)
         knx_add_test(test_interface_object_manager_instances SOURCES test/unit/test_interface_object_manager_instances.cpp)
+        knx_add_test(test_optional_interface_objects SOURCES test/integration/test_optional_interface_objects.cpp
+            LABELS integration)
+        if(NOT CONFIG_KNX_ENABLE_REFERENCE_OBJECTS)
+            # Passes when the compiler refuses the file and says which setting it needs.
+            add_library(knx_compile_fail_reference_objects OBJECT EXCLUDE_FROM_ALL
+                test/compile_fail/reference_objects_off.cpp)
+            target_link_libraries(knx_compile_fail_reference_objects PRIVATE knx_core)
+            knx_add_test(test_reference_objects_off_is_a_clear_build_error LABELS unit RUN_SERIAL
+                COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target knx_compile_fail_reference_objects)
+            set_tests_properties(test_reference_objects_off_is_a_clear_build_error PROPERTIES
+                PASS_REGULAR_EXPRESSION "needs CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y")
+        endif()
         knx_add_test(test_memory_service SOURCES test/unit/test_memory_service.cpp)
         knx_add_test(test_authorization_service SOURCES test/unit/test_authorization_service.cpp)
         knx_add_test(test_restart_service SOURCES test/unit/test_restart_service.cpp LIBS pthread)

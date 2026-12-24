@@ -71,7 +71,6 @@ public:
         _byId.clear();
         return util::Result<void>::ok();
     }
-    std::vector<std::string> listKeys() override { return {}; }
 
 private:
     std::map<std::string, std::vector<uint8_t>> _named;
@@ -144,6 +143,24 @@ void test_a_backend_that_cannot_compare_gets_whole_saves(void) {
     TEST_ASSERT_TRUE(manager.activePersistenceBank() != bank);
 }
 
+/// A backend that does not implement isEmpty() cannot say that a first start
+/// is one, so state without a schema version is erased rather than trusted.
+void test_a_backend_that_cannot_tell_it_is_empty_is_cleared_at_the_first_start(void) {
+    auto unversioned = makeCounting();
+    TEST_ASSERT_TRUE(unversioned->isEmpty().error() == util::ErrorCode::OperationNotSupported);
+    const std::vector<uint8_t> bytes{1, 2, 3};
+    TEST_ASSERT_TRUE(unversioned->saveById(0x0102, bytes).isOk());
+    static ObjectPersistence* handedOver;
+    static std::unique_ptr<ObjectPersistence> pending;
+    handedOver = unversioned.get();
+    pending = std::move(unversioned);
+    setPersistenceFactory([]() { return std::move(pending); });
+    InterfaceObjectManager manager;
+    TEST_ASSERT_TRUE(manager.init(true, "factory_test", 1).isOk());
+    TEST_ASSERT_FALSE(handedOver->existsById(0x0102).value());
+    TEST_ASSERT_TRUE(handedOver->existsById(InterfaceObjectManager::kPersistenceSchemaVersionKeyId).value());
+}
+
 void test_missing_backend_fails_init_instead_of_crashing(void) {
     setPersistenceFactory(&makeNothing);
     InterfaceObjectManager manager;
@@ -165,6 +182,7 @@ int main(void) {
     RUN_TEST(test_clearing_the_factory_restores_the_platform_default);
     RUN_TEST(test_interface_object_manager_initialises_the_factory_backend);
     RUN_TEST(test_a_backend_that_cannot_compare_gets_whole_saves);
+    RUN_TEST(test_a_backend_that_cannot_tell_it_is_empty_is_cleared_at_the_first_start);
     RUN_TEST(test_missing_backend_fails_init_instead_of_crashing);
     RUN_TEST(test_persistence_disabled_never_asks_for_a_backend);
     return UNITY_END();

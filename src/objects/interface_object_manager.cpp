@@ -100,7 +100,9 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
     // tolerance, sync fraction): without them a device that ETS commissioned
     // for Secure Routing fell back to plain routing at the next boot. On a device without that object the reads fail and
     // nothing is stored for it.
+#if KNX_FEATURE_REFERENCE_OBJECTS
     constexpr auto knxNetIp = InterfaceObjectType::knxNetIpParameter();
+#endif
     // The Router Object (couplers only) for the coupler configuration ETS
     // downloads and the forwarding path acts on. Without it a coupler came
     // back from every restart on its ex-factory routing configuration. The
@@ -145,6 +147,7 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         // it does not survive the restart that immediately follows.
         {security, static_cast<PID>(SecurityProperty::GoSecurityFlags)},
 #endif
+#if KNX_FEATURE_REFERENCE_OBJECTS
         // PID_ROUTING_MULTICAST_ADDRESS: 03_08_03 §2.5.17 lets it be set at
         // run time and makes the new value active "after a reset", so a value
         // that did not survive that reset would never become active at all.
@@ -154,6 +157,7 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         {knxNetIp, static_cast<PID>(93)},  // PID_PASSWORD_HASHES
         {knxNetIp, static_cast<PID>(95)},  // PID_MULTICAST_LATENCY_TOLERANCE
         {knxNetIp, static_cast<PID>(96)},  // PID_SYNC_LATENCY_FRACTION
+#endif
         // 03/05/01 §4.5.5, §4.5.6, §4.5.13, and the two a tool sets with
         // DMP_InterfaceObject_Write_R (§4.5.9, §4.5.11). PID_COUPL_SERV_CONTROL
         // is not here: nothing acts on it.
@@ -262,6 +266,7 @@ InterfaceObjectManager::InterfaceObjectManager(
     registerCoreObjects();
 }
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
 util::Result<void> InterfaceObjectManager::registerReferenceObject(GenericInterfaceObject& object) {
     for (auto& registered : _kernelObjects) {
         if (registered->objectType() == object.objectType()) {
@@ -277,6 +282,7 @@ util::Result<void> InterfaceObjectManager::registerReferenceObject(GenericInterf
     }
     return util::Result<void>::ok();
 }
+#endif
 
 util::Result<void> InterfaceObjectManager::init(bool enablePersistence,
                                                std::string_view persistenceNamespace,
@@ -346,12 +352,13 @@ void InterfaceObjectManager::enforcePersistenceSchemaVersion(uint16_t schemaVers
         // First boot in this namespace, or state written before versioning
         // existed.  Either way there is nothing trustworthy to keep: an
         // unversioned blob is exactly the case this guard exists to catch.
-        const auto keys = _persistence->listKeys();
-        if (!keys.empty()) {
+        // Storage that cannot tell whether it is empty is taken not to be.
+        const auto empty = _persistence->isEmpty();
+        if (empty.isError() || !empty.value()) {
             KNX_LOGW(TAG,
-                     "Persisted state carries no schema version; discarding %zu key(s) "
+                     "Persisted state carries no schema version; discarding it "
                      "and starting at version %u",
-                     keys.size(), static_cast<unsigned>(schemaVersion));
+                     static_cast<unsigned>(schemaVersion));
             eraseAllPersistence("unversioned state");
         }
         writeCurrent();

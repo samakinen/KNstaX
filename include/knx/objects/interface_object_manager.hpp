@@ -345,6 +345,7 @@ public:
     const SecurityInterfaceObject& securityObject() const { return *_securityObjectPtr; }
 #endif
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
     /**
      * @brief Register a reference interface object for routing and descriptors.
      *
@@ -352,6 +353,7 @@ public:
      * @return OutOfRange when kMaxInterfaceObjects objects are registered.
      */
     util::Result<void> registerReferenceObject(GenericInterfaceObject& object);
+#endif
     
     // === Property Services ===
 

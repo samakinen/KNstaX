@@ -50,8 +50,7 @@ public:
     util::Result<void> eraseById(uint16_t keyId) override;
     util::Result<void> eraseAll() override;
 
-    /// The ids that have a record, named as the other backends name them ("d" and four hex digits).
-    std::vector<std::string> listKeys() override;
+    util::Result<bool> isEmpty() override;
 
     /// String keys are not stored: OperationNotSupported.
     util::Result<void> save(const std::string& key, std::span<const uint8_t> data) override;

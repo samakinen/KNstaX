@@ -47,6 +47,12 @@ change the API, and **Changed** and **Removed** say what to do about it.
   time no longer rewrites the whole configuration in flash. The storage format
   is the same. A storage backend of the product's own has to implement
   `ObjectPersistence::matchesById()` to get this, and works as before without.
+- **The optional interface objects are a feature of their own**,
+  `KNX_ENABLE_REFERENCE_OBJECTS`: on by default, selected by KNXnet/IP and the
+  coupler role, and off in the `tp1-small` and `tp1-standard` profiles, which
+  saves about 4.5 KiB of flash. A TP1 product on one of those that calls
+  `setReferenceInterfaceObjectTypes()` no longer compiles until its
+  configuration sets `CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y`; the error says so.
 - Configuration made before `init()` is the factory default.
 - Group objects transmit on their first association only.
 - Property reads are refused below the access level the profile requires.
@@ -57,6 +63,9 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 - The old ESP32 TPUART backend. The new TP-UART2 backend has no ESP-IDF UART
   HAL.
+- `ObjectPersistence::listKeys()`. A storage backend of the product's own drops
+  it and implements `isEmpty()` instead, which the first start asks; without
+  it, a store that holds no schema version is erased at that start.
 - The previous parameter model; see the
   [product authoring guide](docs/reference/product_authoring_guide.md).
 

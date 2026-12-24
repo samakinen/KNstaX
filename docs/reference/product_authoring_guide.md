@@ -623,7 +623,7 @@ Product firmware should not need to. If you do, note that the advanced
 | Facet | Covers |
 |---|---|
 | `bau.transmission()` | Retry policy, send outcomes, automatic read responses, drop counters |
-| `bau.management()` | Programming mode, coupler role, optional interface objects |
+| `bau.management()` | Programming mode, coupler role, optional interface objects (these need `CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y`, which the `tp1-*` profiles leave off) |
 | `bau.link()` | Raw frame injection and promiscuous mode — bypasses filtering and the group-object runtime entirely; for sniffers, bridges and tests |
 
 Each is a non-owning view holding one reference, so `bau.transmission().poll()`

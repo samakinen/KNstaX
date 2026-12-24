@@ -275,6 +275,7 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 | O7, O12 | — | Not done, on purpose. O7: FlashLog serves only bare-metal boards, whose flash is memory-mapped; no slow boot or save has been seen, and an index costs the H8i8o flash and RAM. O12: the property services are inlined into the management server, so the saving cannot be measured in advance, and the refactor would rewrite the ETS download path without a bus to retest it on. Both wait for a measurement that asks for them |
 | O5 | — | Measured and dropped: a length and 32-bit hash in place of the TPDU copy cost 40 B of flash on the H8i8o standard image, where flash is the scarce resource, to save heap nobody is short of |
 | O8 | `Save only what changed` (24 December 2026) | Smaller than planned here, and without a commit record or a schema bump. A save compares the state with the active bank: unchanged, it writes nothing; one changed record is written in place, which is atomic in every backend; two or more go into the other bank as before. So a `setParameter`, or a second save at the end of a download, no longer rewrites everything. A download that changes several records still does. +394 B of flash on `tp1-small` (Cortex-M3) |
+| §8 | `Optional interface objects as a feature...` (24 December 2026) | `KNX_ENABLE_REFERENCE_OBJECTS`, selected by KNXnet/IP and the coupler, off in the `tp1-*` profiles; `ObjectPersistence::isEmpty()` in place of `listKeys()`. KNstaX flash on `tp1-small`: 85,149 to 80,183 B (Cortex-M3), 88,330 to 83,059 B (Cortex-M0+). The new `host-tp1` profile runs the host suite in that shape |
 
 Not done: W10's LTE services, W11
 (kept: profile-foreign services still reach the product, which the standard
@@ -292,6 +293,9 @@ Recovered: the Application Program object's eleven unused private properties
 (handlers, persisted records, the string writer that allocated), the unused
 `ConnectionStateMachine` event handler and two other `std::function`s, and a
 packed, feature-gated access-level table. Result: 121,568 B, 1,312 B free.
+Since then a save that writes only what changed (O8) and other fixes took it to
+121,840 B; leaving out the optional interface objects and the key names brought
+it to 117,044 B, 5,836 B free (24 December 2026).
 Any further package that reaches `tp1-small` must be measured against this.
 
 ## 9. Open questions (as first written)

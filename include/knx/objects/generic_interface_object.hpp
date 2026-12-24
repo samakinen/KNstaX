@@ -20,6 +20,8 @@
 #include "knx/platform/mutex.hpp"
 #include <vector>
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
+
 namespace knx {
 namespace objects {
 
@@ -175,3 +177,5 @@ private:
 
 } // namespace objects
 } // namespace knx
+
+#endif // KNX_FEATURE_REFERENCE_OBJECTS

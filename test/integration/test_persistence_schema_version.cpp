@@ -146,6 +146,18 @@ void test_unversioned_legacy_state_is_discarded(void) {
     TEST_ASSERT_EQUAL(3u, storedSchemaVersion());
 }
 
+void test_the_host_store_knows_whether_it_is_empty(void) {
+    auto persistence = createPersistence();
+    TEST_ASSERT_EQUAL(util::ErrorCode::NotInitialized, persistence->isEmpty().error());
+    TEST_ASSERT_TRUE(persistence->init(kNamespace));
+    TEST_ASSERT_TRUE(persistence->isEmpty().value());
+    const std::array<uint8_t, 1> bytes{0x5A};
+    TEST_ASSERT_TRUE(persistence->saveById(0x0102, bytes).isOk());
+    TEST_ASSERT_FALSE(persistence->isEmpty().value());
+    TEST_ASSERT_TRUE(persistence->eraseById(0x0102).isOk());
+    TEST_ASSERT_TRUE(persistence->isEmpty().value());
+}
+
 void test_first_boot_records_the_version_without_complaining(void) {
     // An empty namespace is not a layout change; nothing should be logged as
     // discarded, and the marker should simply be laid down.
@@ -211,6 +223,7 @@ int main(void) {
     RUN_TEST(test_downgrade_also_discards);
     RUN_TEST(test_new_version_is_recorded_so_the_discard_happens_once);
     RUN_TEST(test_unversioned_legacy_state_is_discarded);
+    RUN_TEST(test_the_host_store_knows_whether_it_is_empty);
     RUN_TEST(test_first_boot_records_the_version_without_complaining);
     return UNITY_END();
 }

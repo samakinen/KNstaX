@@ -96,7 +96,8 @@ def _without_capacities(profile):
 
 
 OPTIONAL_FEATURES = ('KNX_ENABLE_FUNCTION_PROPERTIES', 'KNX_ENABLE_PROPERTY_EXT', 'KNX_ENABLE_MEMORY_EXT',
-                     'KNX_ENABLE_NETWORK_PARAMETER', 'KNX_ENABLE_GO_DIAGNOSTICS', 'KNX_DPT_FLOAT', 'KNX_DPT_TIME',
+                     'KNX_ENABLE_NETWORK_PARAMETER', 'KNX_ENABLE_REFERENCE_OBJECTS', 'KNX_ENABLE_GO_DIAGNOSTICS',
+                     'KNX_DPT_FLOAT', 'KNX_DPT_TIME',
                      'KNX_DPT_STRING', 'KNX_DPT_COLOUR', 'KNX_DPT_ACCESS', 'KNX_ENABLE_DPT_CATALOGUE')
 
 
@@ -111,7 +112,8 @@ def test_tp1_standard_differs_from_small_only_in_log_level_features_capacities_a
     diff = _without_capacities('tp1-small') ^ _without_capacities('tp1-standard')
     # Secure joins tp1-standard with the portable AES backend (K6).
     features = {f'#define CONFIG_{s} 1' for s in OPTIONAL_FEATURES
-                if s not in ('KNX_ENABLE_FUNCTION_PROPERTIES', 'KNX_ENABLE_DPT_CATALOGUE')}
+                if s not in ('KNX_ENABLE_FUNCTION_PROPERTIES', 'KNX_ENABLE_REFERENCE_OBJECTS',
+                             'KNX_ENABLE_DPT_CATALOGUE')}
     # tp1-small leaves the receive path in flash and erases with the chip in
     # busy mode; tp1-standard keeps it in RAM.
     placement = {'#define CONFIG_KNX_ISR_IN_RAM 1'}
@@ -124,10 +126,13 @@ def test_optional_features_per_profile():
         assert _features(profile) == everything, profile
     # Only the function property services stay on in a small end device.
     assert _features('tp1-small') == {'KNX_ENABLE_FUNCTION_PROPERTIES'}
-    assert _features('host-minimal') == {'KNX_ENABLE_FUNCTION_PROPERTIES'}
+    assert _features('host-tp1') == {'KNX_ENABLE_FUNCTION_PROPERTIES'}
+    # host-minimal has KNXnet/IP, which publishes one of the optional objects.
+    assert _features('host-minimal') == {'KNX_ENABLE_FUNCTION_PROPERTIES', 'KNX_ENABLE_REFERENCE_OBJECTS'}
     # The standard end device: the services, no coupler, no run-time catalogue
     # (and no Secure until K6 gives bare metal an AES backend).
-    assert _features('tp1-standard') == set(OPTIONAL_FEATURES) - {'KNX_ENABLE_DPT_CATALOGUE'}
+    assert _features('tp1-standard') == set(OPTIONAL_FEATURES) - {
+        'KNX_ENABLE_DPT_CATALOGUE', 'KNX_ENABLE_REFERENCE_OBJECTS'}
 
 
 def test_optional_features_default_to_on_when_unset():
@@ -146,6 +151,19 @@ def test_secure_needs_extended_property_services():
     assert rc != 0 or '#define CONFIG_KNX_ENABLE_PROPERTY_EXT 1' in _header(out), err
     if rc != 0:
         assert 'KNX_ENABLE_PROPERTY_EXT' in err or 'KNX_ENABLE_SECURITY' in err, err
+
+
+def test_knxnet_ip_and_the_coupler_bring_the_optional_interface_objects():
+    # tp1-small leaves them out; both of these publish one.
+    small = PROFILES / 'tp1-small.defconfig'
+    for line in ('CONFIG_KNX_BUILD_NETIP=y', 'CONFIG_KNX_ENABLE_COUPLER=y'):
+        rc, err, out = _run([small, _fragment(line + '\n')])
+        assert rc == 0, err
+        assert '#define CONFIG_KNX_ENABLE_REFERENCE_OBJECTS 1' in _header(out), line
+    # On ESP-IDF the IP medium is a choice, which selects them as well.
+    rc, err, out = _run([_fragment('CONFIG_KNX_MEDIUM_IP=y\nCONFIG_KNX_ENABLE_REFERENCE_OBJECTS=n\n')],
+                        kconfig=ROOT / 'Kconfig')
+    assert rc != 0 or '#define CONFIG_KNX_ENABLE_REFERENCE_OBJECTS 1' in _header(out), err
 
 
 def test_secure_needs_extended_memory_services_and_go_diagnostics():

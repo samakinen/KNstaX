@@ -351,7 +351,7 @@ runtime and commissioning flows. On top of it:
   from it ([fuzz/README.md](fuzz/README.md)).
 
 **CI** (`.github/workflows/ci.yml`) runs the host suite with KNX Secure on and
-off and in the `host-small` and `host-minimal` profiles, again under
+off and in the `host-small`, `host-minimal` and `host-tp1` profiles, again under
 AddressSanitizer and UndefinedBehaviorSanitizer and under ThreadSanitizer;
 builds the library alone in the TP1-only, KNXnet/IP-only and knxip shapes with
 warnings as errors; runs the interop suite, the fuzz targets and the size
@@ -385,8 +385,8 @@ knx_configure(PROFILE tp1-small
 add_subdirectory(${KNSTAX_DIR} knstax)
 ```
 
-Profiles are `host-test`, `host-small`, `host-minimal`, `full`, `tp1-small` and
-`tp1-standard`; `PROFILE` also takes the path of a fragment. A fragment is
+Profiles are `host-test`, `host-small`, `host-minimal`, `host-tp1`, `full`,
+`tp1-small` and `tp1-standard`; `PROFILE` also takes the path of a fragment. A fragment is
 `CONFIG_KNX_X=value` lines; an unknown symbol or a value Kconfig rejects stops
 the configure step. The resolved configuration is written to
 `<build>/knx-config/knx.config`, and `cmake --build <build> --target
@@ -398,12 +398,13 @@ it selects the extended property and memory services, function properties and
 group object diagnostics, which ETS needs with a secure device),
 `KNX_ENABLE_GO_DIAGNOSTICS`, `KNX_ENABLE_FUNCTION_PROPERTIES`,
 `KNX_ENABLE_PROPERTY_EXT`, `KNX_ENABLE_MEMORY_EXT`,
-`KNX_ENABLE_NETWORK_PARAMETER`, the datapoint families `KNX_DPT_FLOAT`,
+`KNX_ENABLE_NETWORK_PARAMETER`, `KNX_ENABLE_REFERENCE_OBJECTS` (the optional
+interface objects; KNXnet/IP and the coupler select it), the datapoint families `KNX_DPT_FLOAT`,
 `_TIME`, `_STRING`, `_COLOUR`, `_ACCESS`, and `KNX_ENABLE_DPT_CATALOGUE`. All
 default to on except the coupler and Security. A feature that is off is not
 compiled and not exposed to ETS, and a product that uses it fails to build.
 `-DKNX_HOST_PROFILE=host-minimal` runs the host suite with the `tp1-small`
-feature set.
+feature set, and `host-tp1` does so without KNXnet/IP.
 
 The older CMake options (`-DKNX_FEATURE_NETIP=OFF`, `-DKNX_SECURE_ENABLED=OFF`
 and the like) still work as overrides over the profile, but are deprecated.

@@ -9,6 +9,8 @@
   "forbid_strings": ["sw_in_1", "sw_state_16", "sw_io_8", "value_in_1", "dim_in_4", "scene_ctl_1", "scene_num_4"],
   "forbid": [
     "FilterTable",
+    "GenericInterfaceObject",
+    "referenceObjectProperties",
     "TwoPortCoupler",
     "RoutingTableControl",
     "CouplerRouting",

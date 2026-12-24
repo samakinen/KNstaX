@@ -485,6 +485,14 @@ util::Result<void> FlashLog::eraseAll()
     return switchToSpare(headerBytes());
 }
 
+util::Result<bool> FlashLog::empty()
+{
+    if (!_mounted) {
+        return util::ErrorCode::NotInitialized;
+    }
+    return liveBytes() == 0u;
+}
+
 util::Result<void> FlashLog::listIds(std::vector<uint16_t>& out)
 {
     if (!_mounted) {

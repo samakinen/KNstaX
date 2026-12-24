@@ -40,24 +40,7 @@ util::Result<void> FlashLogPersistence::eraseById(uint16_t keyId) { return _log.
 
 util::Result<void> FlashLogPersistence::eraseAll() { return _log.eraseAll(); }
 
-std::vector<std::string> FlashLogPersistence::listKeys()
-{
-    std::vector<uint16_t> ids;
-    std::vector<std::string> keys;
-    if (_log.listIds(ids).isError()) {
-        return keys;
-    }
-    static constexpr char HEX[] = "0123456789ABCDEF";
-    keys.reserve(ids.size());
-    for (const uint16_t id : ids) {
-        std::string key = "d0000";
-        for (int digit = 0; digit < 4; ++digit) {
-            key[static_cast<size_t>(4 - digit)] = HEX[(id >> (4 * digit)) & 0xFu];
-        }
-        keys.push_back(std::move(key));
-    }
-    return keys;
-}
+util::Result<bool> FlashLogPersistence::isEmpty() { return _log.empty(); }
 
 util::Result<void> FlashLogPersistence::save(const std::string&, std::span<const uint8_t>)
 {

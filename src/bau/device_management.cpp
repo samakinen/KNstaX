@@ -538,32 +538,19 @@ void DeviceManagement::publishMediumInterfaceObjects()
     // configured and a coupler's filter table has nowhere to live — so the
     // objects are registered from the transport in use rather than left to
     // every firmware to remember.
-    std::vector<InterfaceObjectType> required = _model.referenceObjectTypes();
-
-    [[maybe_unused]] const auto require = [&required](InterfaceObjectType type) {
-        if (std::find(required.begin(), required.end(), type) == required.end()) {
-            required.push_back(type);
-        }
-    };
-
 #if KNX_FEATURE_NETIP
     // A device reachable over KNXnet/IP must expose the KNXnet/IP Parameter
     // Object (type 11); it is where ETS reads the device's IP identity from.
-    require(InterfaceObjectType::knxNetIpParameter());
-#endif
-
-    if (required.size() != _model.referenceObjectTypes().size()) {
+    std::vector<InterfaceObjectType> required = _model.referenceObjectTypes();
+    if (std::find(required.begin(), required.end(), InterfaceObjectType::knxNetIpParameter()) == required.end()) {
+        required.push_back(InterfaceObjectType::knxNetIpParameter());
         _model.setReferenceObjectTypes(std::move(required));
     }
 
     // --- Seed the values the device actually knows -------------------------
     // A registered-but-empty object answers every read with zeros, which reads
     // to ETS as "device with no address and no name" — worse than useful.
-    // Only consumed by the KNXnet/IP seeding below; a TP1-only build has no
-    // medium-specific object that carries the address.
-    [[maybe_unused]] const auto address = _model.deviceObject().getIndividualAddress();
-
-#if KNX_FEATURE_NETIP
+    const auto address = _model.deviceObject().getIndividualAddress();
     {
         const auto addressBytes = beU16(address.raw);
         (void)_model.setReferenceObjectProperty(InterfaceObjectType::knxNetIpParameter(),
@@ -1560,6 +1547,7 @@ network::FilterTableLoadControl* ManagementControl::filterTableLoadControl()
 }
 #endif
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
 util::Result<void> ManagementControl::setReferenceObjectProperty(InterfaceObjectType objectType,
                                                                  application::PropertyID propertyId,
                                                                  std::span<const uint8_t> value)
@@ -1589,6 +1577,7 @@ const std::vector<InterfaceObjectType>& ManagementControl::referenceInterfaceObj
 {
     return _management.model().referenceObjectTypes();
 }
+#endif
 
 #if KNX_FEATURE_NETIP
 util::Result<void> ManagementControl::applyKnxNetIpConfiguration(const netip::KnxNetIpConfiguration& config)
@@ -1628,10 +1617,12 @@ bool ConstManagementControl::commissioningModeEnabled() const { return _manageme
 #if KNX_FEATURE_COUPLER
 bool ConstManagementControl::hasRouterRole() const { return _management.hasRouterRole(); }
 #endif
+#if KNX_FEATURE_REFERENCE_OBJECTS
 const std::vector<InterfaceObjectType>& ConstManagementControl::referenceInterfaceObjectTypes() const
 {
     return _management.model().referenceObjectTypes();
 }
+#endif
 #if KNX_FEATURE_NETIP
 IpAddress ConstManagementControl::routingMulticastAddress() const { return _management.routingMulticastAddress(); }
 #endif

@@ -46,8 +46,6 @@ set(KNX_SOURCES_CORE
     "src/objects/group_object_table_object.cpp"
     "src/objects/application_program_object.cpp"
     "src/objects/association_table_object.cpp"
-    "src/objects/generic_interface_object.cpp"
-    "src/objects/reference_object_registry.cpp"
     "src/objects/object_persistence.cpp"
     "src/objects/interface_object_manager.cpp"
 
@@ -271,6 +269,13 @@ set(KNX_SOURCES_FUNCTION_PROPERTIES
     "src/application/function_property_services.cpp"
 )
 
+# The optional interface objects and the table of their standard properties
+# (CONFIG_KNX_ENABLE_REFERENCE_OBJECTS).
+set(KNX_SOURCES_REFERENCE_OBJECTS
+    "src/objects/generic_interface_object.cpp"
+    "src/objects/reference_object_registry.cpp"
+)
+
 # Group object diagnostics (CONFIG_KNX_ENABLE_GO_DIAGNOSTICS).
 set(KNX_SOURCES_GO_DIAGNOSTICS
     "src/bau/go_diagnostics.cpp"
@@ -291,6 +296,9 @@ function(knx_optional_sources out)
     endif()
     if(CONFIG_KNX_ENABLE_FUNCTION_PROPERTIES)
         list(APPEND _list ${KNX_SOURCES_FUNCTION_PROPERTIES})
+    endif()
+    if(CONFIG_KNX_ENABLE_REFERENCE_OBJECTS)
+        list(APPEND _list ${KNX_SOURCES_REFERENCE_OBJECTS})
     endif()
     if(CONFIG_KNX_ENABLE_GO_DIAGNOSTICS)
         list(APPEND _list ${KNX_SOURCES_GO_DIAGNOSTICS})

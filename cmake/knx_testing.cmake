@@ -38,7 +38,7 @@ function(knx_add_test name)
     # NEEDS names the optional features (Kconfig symbols without the KNX_
     # prefix, or the group KNX_ENABLE_ stripped: COUPLER, SECURITY,
     # GO_DIAGNOSTICS, FUNCTION_PROPERTIES, PROPERTY_EXT, MEMORY_EXT,
-    # NETWORK_PARAMETER, DPT_FLOAT, DPT_TIME, DPT_STRING, DPT_COLOUR,
+    # NETWORK_PARAMETER, REFERENCE_OBJECTS, NETIP, DPT_FLOAT, DPT_TIME, DPT_STRING, DPT_COLOUR,
     # DPT_ACCESS, DPT_CATALOGUE) the test cannot run without. A feature that is
     # off is absent from the build, so the test is not registered at all; the
     # reason goes to knx_tests_not_registered.txt in the build directory and to
@@ -47,6 +47,8 @@ function(knx_add_test name)
         if(feature STREQUAL "DPT_FLOAT" OR feature STREQUAL "DPT_TIME" OR feature STREQUAL "DPT_STRING"
            OR feature STREQUAL "DPT_COLOUR" OR feature STREQUAL "DPT_ACCESS")
             set(_knx_symbol "CONFIG_KNX_${feature}")
+        elseif(feature STREQUAL "NETIP")
+            set(_knx_symbol "CONFIG_KNX_BUILD_NETIP")
         elseif(feature STREQUAL "DPT_CATALOGUE")
             set(_knx_symbol "CONFIG_KNX_ENABLE_DPT_CATALOGUE")
         else()

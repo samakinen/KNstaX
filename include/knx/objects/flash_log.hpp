@@ -177,6 +177,10 @@ public:
      */
     util::Result<void> eraseAll();
 
+    /// @return whether no id has a record (erased ones do not count);
+    ///         NotInitialized before mount()
+    util::Result<bool> empty();
+
     /// Appends the id of every record that exists to @p out, in log order.
     util::Result<void> listIds(std::vector<uint16_t>& out);
 

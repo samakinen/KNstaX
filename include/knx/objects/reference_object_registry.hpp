@@ -38,10 +38,15 @@ struct PropertyDeclaration {
 /// types keeps the two in step.
 /// The Router Object (type 6) is one of them only in a build with the coupler
 /// role (KNX_FEATURE_COUPLER); without it the type is unknown here.
+/// Without KNX_FEATURE_REFERENCE_OBJECTS there are none.
+#if KNX_FEATURE_REFERENCE_OBJECTS
 inline constexpr size_t kReferenceObjectTypeCount = KNX_FEATURE_COUPLER ? 13 : 12;
 
 bool isReferenceObjectType(InterfaceObjectType type);
 std::span<const PropertyDeclaration> referenceObjectProperties(InterfaceObjectType type);
+#else
+inline constexpr size_t kReferenceObjectTypeCount = 0;
+#endif
 
 } // namespace objects
 } // namespace knx

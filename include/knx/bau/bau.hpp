@@ -789,6 +789,7 @@ public:
                                                bool managementUser = false);
 #endif
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
     /// Write a property of a reference interface object (Router, KNXnet/IP
     /// Parameter, ...). This is the same path ETS writes through, so it is also
     /// how firmware seeds values ETS will later read back.
@@ -807,6 +808,16 @@ public:
     /// Optional standard interface objects this device exposes.
     void setReferenceInterfaceObjectTypes(std::vector<InterfaceObjectType> objectTypes);
     const std::vector<InterfaceObjectType>& referenceInterfaceObjectTypes() const;
+#else
+    /// Declared only to say why it is missing: calling it does not compile.
+    template <bool kAvailable = false>
+    void setReferenceInterfaceObjectTypes(std::vector<InterfaceObjectType>)
+    {
+        static_assert(kAvailable,
+                      "setReferenceInterfaceObjectTypes() needs CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y in this "
+                      "product's KNX configuration");
+    }
+#endif
 
 private:
     DeviceManagement& _management;
@@ -821,7 +832,9 @@ public:
 #if KNX_FEATURE_COUPLER
     bool hasRouterRole() const;
 #endif
+#if KNX_FEATURE_REFERENCE_OBJECTS
     const std::vector<InterfaceObjectType>& referenceInterfaceObjectTypes() const;
+#endif
 #if KNX_FEATURE_NETIP
     [[nodiscard]] IpAddress routingMulticastAddress() const;
 #endif

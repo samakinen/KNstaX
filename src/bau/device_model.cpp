@@ -107,7 +107,9 @@ util::Result<void> DeviceModel::init(std::string_view persistenceNamespace, uint
 #endif
     }
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
     instantiateReferenceObjects();
+#endif
     return util::Result<void>::ok();
 }
 
@@ -122,6 +124,7 @@ size_t DeviceModel::restore()
     return loaded;
 }
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
 size_t DeviceModel::restoreReferenceObject(InterfaceObjectType objectType)
 {
     if (!_interfaceObjectManager) {
@@ -132,6 +135,7 @@ size_t DeviceModel::restoreReferenceObject(InterfaceObjectType objectType)
     _restoring = false;
     return loaded;
 }
+#endif
 
 void DeviceModel::bind()
 {
@@ -155,10 +159,12 @@ void DeviceModel::bind()
         , &_securityObject
 #endif
     };
+#if KNX_FEATURE_REFERENCE_OBJECTS
     interfaceObjects.reserve(interfaceObjects.size() + _referenceObjects.size());
     for (const auto& ref : _referenceObjects) {
         interfaceObjects.push_back(ref.get());
     }
+#endif
 
     _indexToTypeMap.clear();
     _indexToTypeMap.reserve(interfaceObjects.size());
@@ -291,6 +297,8 @@ void DeviceModel::bind()
 
 // ─── Reference interface objects ─────────────────────────────────────────────
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
+
 void DeviceModel::setReferenceObjectTypes(std::vector<InterfaceObjectType> objectTypes)
 {
     _referenceObjectTypes.clear();
@@ -399,6 +407,7 @@ util::Result<size_t> DeviceModel::copyReferenceObjectProperty(InterfaceObjectTyp
     }
     return object->copyPropertyValue(propertyId, out);
 }
+#endif
 
 // ─── Property access ─────────────────────────────────────────────────────────
 
@@ -464,9 +473,11 @@ util::Result<void> DeviceModel::writeProperty(InterfaceObjectType objectType,
         applySecurityKeyTables();
     }
 #endif
+#if KNX_FEATURE_REFERENCE_OBJECTS
     if (objects::isReferenceObjectType(objectType)) {
         afterReferenceObjectWrite(objectType, propertyId);
     }
+#endif
     return util::Result<void>::ok();
 }
 
@@ -509,12 +520,15 @@ util::Result<void> DeviceModel::writePropertyAsManagement(InterfaceObjectType ob
     if (isTableObject(objectType)) {
         afterTableObjectWrite(objectType, propertyId, data);
     }
+#if KNX_FEATURE_REFERENCE_OBJECTS
     if (objects::isReferenceObjectType(objectType)) {
         afterReferenceObjectWrite(objectType, propertyId);
     }
+#endif
     return util::Result<void>::ok();
 }
 
+#if KNX_FEATURE_REFERENCE_OBJECTS
 // A reference object's persisted properties (the KNXnet/IP Parameter
 // Object's routing multicast address and Secure Routing settings) are
 // written by ETS like any other and are just as useless if the restart
@@ -526,6 +540,7 @@ void DeviceModel::afterReferenceObjectWrite(InterfaceObjectType objectType, appl
         markPersistenceDirty();
     }
 }
+#endif
 
 #if KNX_SECURE_ENABLED
 // The Security Interface Object holds the credentials for every
