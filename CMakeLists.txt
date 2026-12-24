@@ -888,6 +888,19 @@ else()
         target_link_libraries(knstax_interface_peer PRIVATE
             knx_core
         )
+        # A commissionable device behind that interface, for commissioning
+        # tools to download over a tunnel (knstax_device_peer_ets_knxprod
+        # builds its product file from the same header).
+        add_executable(knstax_device_peer
+            interop/knstax_peer/knstax_device_peer.cpp
+        )
+        target_link_libraries(knstax_device_peer PRIVATE
+            knx_core
+        )
+        knx_commissioned_product(knstax_device_peer_ets
+            DEFINITION  ${CMAKE_CURRENT_SOURCE_DIR}/interop/knstax_peer/device_peer_product.hpp
+            SYMBOL      device_peer::kProduct
+        )
 
         option(ENABLE_INTEROP_TESTS "Build and register the interop Python harness tests" OFF)
         if(ENABLE_INTEROP_TESTS AND NOT KNX_FEATURE_TUNNELING)
@@ -905,9 +918,11 @@ else()
                 RUNTIME_OUTPUT_DIRECTORY ${INTEROP_BIN_DIR})
             set_target_properties(knstax_interface_peer PROPERTIES
                 RUNTIME_OUTPUT_DIRECTORY ${INTEROP_BIN_DIR})
+            set_target_properties(knstax_device_peer PROPERTIES
+                RUNTIME_OUTPUT_DIRECTORY ${INTEROP_BIN_DIR})
             # Everything interop_pytest runs; CI builds this one target.
             add_custom_target(interop_peers
-                DEPENDS knstax_tunnel_peer knstax_routing_peer knstax_interface_peer)
+                DEPENDS knstax_tunnel_peer knstax_routing_peer knstax_interface_peer knstax_device_peer)
 
             # Detect whether pytest is available in the selected Python interpreter.
             execute_process(COMMAND ${Python3_EXECUTABLE} -m pytest --version
@@ -923,6 +938,7 @@ else()
                         KNSTAX_TUNNEL_PEER_BIN=${INTEROP_BIN_DIR}/knstax_tunnel_peer
                         KNSTAX_ROUTING_PEER_BIN=${INTEROP_BIN_DIR}/knstax_routing_peer
                         KNSTAX_INTERFACE_PEER_BIN=${INTEROP_BIN_DIR}/knstax_interface_peer
+                        KNSTAX_DEVICE_PEER_BIN=${INTEROP_BIN_DIR}/knstax_device_peer
                     LABELS Interop Integration Long
                     TIMEOUT 900
                     WORKING_DIRECTORY ${SRC_DIR})
