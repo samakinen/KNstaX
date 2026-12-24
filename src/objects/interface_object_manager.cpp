@@ -111,6 +111,8 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
     constexpr auto router = InterfaceObjectType::router();
 #endif
 
+    // PID_DEVICE_CONTROL is absent too: it is 00h at start-up (03/05/01
+    // §4.2.14.4), and ETS writes it in every download.
     // PID_PROG_MODE is deliberately absent: KNX devices leave programming mode
     // on power-up, and persisting it left the device stuck in the
     // Commissioning lifecycle after a reboot, muting group communication.
@@ -121,7 +123,6 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         {device, static_cast<PID>(DeviceProperty::MaxRetryCount)},
         {device, static_cast<PID>(DeviceProperty::ErrorFlags)},
         {device, static_cast<PID>(DeviceProperty::ProgramVersion)},
-        {device, static_cast<PID>(DeviceProperty::DeviceControl)},
         {device, static_cast<PID>(DeviceProperty::RunStateControl)},
         {addressTable, static_cast<PID>(AddressTableProperty::TableData)},
         {associationTable, static_cast<PID>(AssociationTableProperty::TableData)},

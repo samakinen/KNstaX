@@ -571,6 +571,13 @@ util::Result<void> BusAccessStackPort::setOwnAddress(const IndividualAddress& ow
     return util::Result<void>::ok();
 }
 
+void BusAccessStackPort::setRoutingCount(uint8_t count)
+{
+    if (_network) {
+        _network->setRoutingCount(count);
+    }
+}
+
 void BusAccessStackPort::setIndividualAddressUpdateCallback(
     application::ApplicationLayer::IndividualAddressUpdateCallback callback)
 {

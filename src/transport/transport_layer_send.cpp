@@ -307,7 +307,6 @@ util::Result<ConnectionIndex> TransportLayer::beginConnect(const IndividualAddre
         (void)_connectionTable.removeConnection(connIdx);
         return buildConnectTpdu.error();
     }
-    nFrame.hopCount = 6;
     // Client-initiated management connection: System priority (as certified
     // devices and ETS use for connection-oriented commissioning traffic).
     nFrame.priority = Priority::System;
@@ -441,7 +440,6 @@ util::Result<void> TransportLayer::sendConnectedData(ConnectionIndex connectionI
     if (buildDataTpdu.isError()) {
         return buildDataTpdu.error();
     }
-    nFrame.hopCount = 6;
     nFrame.priority = entry->priority;
     nFrame.ackRequested = false;
 
@@ -502,7 +500,6 @@ util::Result<void> TransportLayer::beginSendConnectedData(ConnectionIndex connec
     if (buildAsyncDataTpdu.isError()) {
         return buildAsyncDataTpdu.error();
     }
-    nFrame.hopCount = 6;
     nFrame.priority = entry->priority;
     nFrame.ackRequested = false;
 
@@ -618,7 +615,6 @@ void TransportLayer::runConnectionTimers(uint32_t currentTimeMs) {
         if (buildRetransmitTpdu.isError()) {
             continue;
         }
-        nFrame.hopCount = 6;
         nFrame.priority = entry->pendingPriority;
         nFrame.ackRequested = false;
 
@@ -740,7 +736,6 @@ util::Result<TransportLayer::ControlSendProgressState> TransportLayer::pollProce
             finishRetransmissionOperation();
             return ControlSendProgressState::TransmissionFailed;
         }
-        nFrame.hopCount = 6;
         nFrame.priority = entry->pendingPriority;
         nFrame.ackRequested = false;
 

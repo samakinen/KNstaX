@@ -207,6 +207,20 @@ void DeviceObject::setSerialNumber(std::span<const uint8_t> serial) {
     }
 }
 
+void DeviceObject::setRoutingCount(uint8_t count) {
+    _routingCount = count & 0x07u;
+    if (_routingCountCallback) {
+        _routingCountCallback(_routingCount);
+    }
+}
+
+void DeviceObject::registerRoutingCountCallback(RoutingCountCallback callback) {
+    _routingCountCallback = std::move(callback);
+    if (_routingCountCallback) {
+        _routingCountCallback(_routingCount);
+    }
+}
+
 void DeviceObject::registerSerialNumberCallback(SerialNumberCallback callback) {
     _serialNumberCallback = std::move(callback);
     // Adopt the current value immediately: registration usually happens after
@@ -312,11 +326,16 @@ util::Result<void> setDeviceAddress(DeviceObject& domain, const uint8_t& value) 
 }
 
 util::Result<uint8_t> getRoutingCount(const DeviceObject& domain) {
-    return domain.getRoutingCount();
+    return static_cast<uint8_t>(domain.getRoutingCount() << 4);
 }
 
 util::Result<void> setRoutingCount(DeviceObject& domain, const uint8_t& value) {
-    domain.setRoutingCount(value);
+    // Bits 7 and 3...0 are reserved. Refusing them also keeps a value that is
+    // not in this format from being read as a hop count of 0.
+    if ((value & 0x8Fu) != 0u) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    domain.setRoutingCount(static_cast<uint8_t>(value >> 4));
     return util::Result<void>::ok();
 }
 

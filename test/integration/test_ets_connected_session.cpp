@@ -78,6 +78,7 @@ struct SentFrame {
     uint16_t apci{0};
     uint16_t destination{0};
     std::vector<uint8_t> payload;  // APDU octets after the two header octets
+    uint8_t hopCount{0};
 };
 
 void clearPersistenceStore() {
@@ -120,7 +121,8 @@ std::vector<SentFrame> pumpAndCollect(int budgetMs = 200) {
             sent.push_back(SentFrame{header.tpci.type(), header.tpci.seqNum(), header.apci.raw,
                                      decoded.destination.raw,
                                      std::vector<uint8_t>(decoded.tpdu.begin() + (decoded.tpdu.size() > 2u ? 2 : decoded.tpdu.size()),
-                                                          decoded.tpdu.end())});
+                                                          decoded.tpdu.end()),
+                                     decoded.hopCount});
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -986,7 +988,7 @@ void test_master_reset_with_reserved_bits_is_ignored(void) {
 }
 
 // Verify Mode does not outlive a reboot (03/05/01 §4.2.14.4: Device Control
-// is 00h at start-up), even though the Device Object persists the property.
+// is 00h at start-up).
 void test_device_control_is_cleared_at_start_up(void) {
     startUnaddressed();
     gBau->deviceObject().setDeviceControl(0x04);
@@ -994,6 +996,35 @@ void test_device_control_is_cleared_at_start_up(void) {
 
     rebootFromPersistence();
     TEST_ASSERT_EQUAL_HEX8(0x00, gBau->deviceObject().getDeviceControl());
+}
+
+// PID_ROUTING_COUNT (03/05/01 §4.3.2) is the hop count of every frame the
+// device sends, from the write on and after a restart.
+void test_routing_count_written_by_ets_is_the_hop_count_sent(void) {
+    startUnaddressed();
+    commissionForReset();
+    const auto hopCountOfAnswers = []() {
+        injectTpdu(kEtsAddress, kCommissionedAddress.raw, AddressType::Individual, std::vector<uint8_t>{0x80});
+        (void)pumpAndCollect(50);
+        const auto sent = connectedRequest(0, application::APCIService::DeviceDescriptorRead);
+        TEST_ASSERT_TRUE(sent.size() >= 2u);  // T_ACK and the answer
+        for (const auto& frame : sent) {
+            TEST_ASSERT_EQUAL_UINT8(sent.front().hopCount, frame.hopCount);
+        }
+        injectTpdu(kEtsAddress, kCommissionedAddress.raw, AddressType::Individual, std::vector<uint8_t>{0x81});
+        (void)pumpAndCollect(50);
+        return sent.front().hopCount;
+    };
+    TEST_ASSERT_EQUAL_UINT8(6, hopCountOfAnswers());
+
+    injectTpdu(kEtsAddress, kCommissionedAddress.raw, AddressType::Individual,
+               unnumbered(application::APCIService::PropertyValueWrite, 0, {0x00, 51, 0x10, 0x01, 0x30}));
+    (void)pumpAndCollect(50);
+    TEST_ASSERT_EQUAL_UINT8(3, hopCountOfAnswers());
+
+    gBau->flushPendingPersistence();
+    rebootFromPersistence();
+    TEST_ASSERT_EQUAL_UINT8(3, hopCountOfAnswers());
 }
 
 // ---------------------------------------------------------------------------
@@ -1341,11 +1372,12 @@ int main(int argc, char** argv) {
         RUN_TEST(test_master_reset_reset_ap_and_param_drop_the_parameters);
         RUN_TEST(test_master_reset_reset_links_clears_the_tables);
         RUN_TEST(test_master_reset_notifies_the_product_of_factory_resets_only);
-    RUN_TEST(test_master_reset_confirmed_restart_resets_nothing);
+        RUN_TEST(test_master_reset_confirmed_restart_resets_nothing);
         RUN_TEST(test_master_reset_unsupported_erase_codes_are_refused);
         RUN_TEST(test_master_reset_with_a_channel_is_refused);
         RUN_TEST(test_master_reset_with_reserved_bits_is_ignored);
         RUN_TEST(test_device_control_is_cleared_at_start_up);
+        RUN_TEST(test_routing_count_written_by_ets_is_the_hop_count_sent);
         RUN_TEST(test_ets_prologue_numbers_every_response_in_order);
         RUN_TEST(test_lost_ack_does_not_freeze_send_sequence);
         RUN_TEST(test_requests_are_acked_with_their_own_sequence_number);

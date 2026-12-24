@@ -77,6 +77,13 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- `PID_ROUTING_COUNT` was stored and never used: every frame left with hop
+  count 6. It is now the hop count of what the device sends, in the format the
+  standard gives it (bits 6 to 4), and 7 (unlimited) can be sent. A value
+  stored by an earlier version is not in that format and reads as the default.
+- A persisted property of the Device Object written by itself, such as
+  `PID_ROUTING_COUNT` or `PID_MAX_RETRY_COUNT`, was lost at the next restart
+  unless something else in the same session caused a save.
 - Data races between the receive task and `loop()`, among them a restart
   during a save that could write the same bank twice.
 - A TP1 transmit handover race that could stop all sending.

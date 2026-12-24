@@ -473,11 +473,7 @@ util::Result<void> DeviceModel::writeProperty(InterfaceObjectType objectType,
         applySecurityKeyTables();
     }
 #endif
-#if KNX_FEATURE_REFERENCE_OBJECTS
-    if (objects::isReferenceObjectType(objectType)) {
-        afterReferenceObjectWrite(objectType, propertyId);
-    }
-#endif
+    markDirtyIfPersisted(objectType, propertyId);
     return util::Result<void>::ok();
 }
 
@@ -520,27 +516,19 @@ util::Result<void> DeviceModel::writePropertyAsManagement(InterfaceObjectType ob
     if (isTableObject(objectType)) {
         afterTableObjectWrite(objectType, propertyId, data);
     }
-#if KNX_FEATURE_REFERENCE_OBJECTS
-    if (objects::isReferenceObjectType(objectType)) {
-        afterReferenceObjectWrite(objectType, propertyId);
-    }
-#endif
+    markDirtyIfPersisted(objectType, propertyId);
     return util::Result<void>::ok();
 }
 
-#if KNX_FEATURE_REFERENCE_OBJECTS
-// A reference object's persisted properties (the KNXnet/IP Parameter
-// Object's routing multicast address and Secure Routing settings) are
-// written by ETS like any other and are just as useless if the restart
-// that ends the download loses them. Relying on some other write in the
-// same download to have marked the state dirty is what this replaces.
-void DeviceModel::afterReferenceObjectWrite(InterfaceObjectType objectType, application::PropertyID propertyId)
+// A persisted property is as useless as an unstored one if the restart that
+// ends the download loses it, so its own write marks the state dirty instead
+// of relying on some other write in the same download.
+void DeviceModel::markDirtyIfPersisted(InterfaceObjectType objectType, application::PropertyID propertyId)
 {
     if (objects::InterfaceObjectManager::isPersistedProperty(objectType, propertyId)) {
         markPersistenceDirty();
     }
 }
-#endif
 
 #if KNX_SECURE_ENABLED
 // The Security Interface Object holds the credentials for every

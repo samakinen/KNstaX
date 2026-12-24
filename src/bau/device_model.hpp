@@ -263,9 +263,7 @@ private:
     static bool storeSendingCeiling(void* context, uint64_t ceiling);
 #endif
     util::Result<void> writeProperty(const application::PropertyValueWriteRequest& request);
-#if KNX_FEATURE_REFERENCE_OBJECTS
-    void afterReferenceObjectWrite(InterfaceObjectType objectType, application::PropertyID propertyId);
-#endif
+    void markDirtyIfPersisted(InterfaceObjectType objectType, application::PropertyID propertyId);
 #if KNX_SECURE_ENABLED
     void afterSecurityObjectWrite();
 #endif

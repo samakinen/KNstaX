@@ -66,22 +66,25 @@ void NetworkLayer::close() {
     }
 }
 
-util::Result<void> NetworkLayer::sendFrame(const datalink::LDataFrame& frame) {
+void NetworkLayer::applyHopCount(datalink::LDataFrame& frame) const {
+    constexpr uint8_t kUnlimited = 7;
+    if (frame.hopCount != kUnlimited) {
+        frame.hopCount = _routingCount;
+    }
+}
+
+util::Result<void> NetworkLayer::sendFrame(datalink::LDataFrame& frame) {
     if (!_initialized) {
         KNX_LOGE(TAG, "Not initialized");
         return util::ErrorCode::NotInitialized;
     }
     
-    // Check hop count
-    if (frame.hopCount > 6) {
-        KNX_LOGW(TAG, "Invalid hop count: %d", frame.hopCount);
-        return util::ErrorCode::InvalidParameter;
-    }
+    applyHopCount(frame);
     
     return _datalink.sendFrame(frame);
 }
 
-util::Result<void> NetworkLayer::beginTransmit(const datalink::LDataFrame& frame) {
+util::Result<void> NetworkLayer::beginTransmit(datalink::LDataFrame& frame) {
     if (!_initialized) {
         KNX_LOGE(TAG, "Not initialized");
         return util::ErrorCode::NotInitialized;
@@ -89,10 +92,7 @@ util::Result<void> NetworkLayer::beginTransmit(const datalink::LDataFrame& frame
     if (_txOperation.active) {
         return util::ErrorCode::Busy;
     }
-    if (frame.hopCount > 6) {
-        KNX_LOGW(TAG, "Invalid hop count: %d", frame.hopCount);
-        return util::ErrorCode::InvalidParameter;
-    }
+    applyHopCount(frame);
 
     _txOperation.active = true;
     _txOperation.started = false;

@@ -65,11 +65,23 @@ public:
     void close();
     
     /**
+     * @brief The hop count of the frames this device sends (0...7), the
+     *        Network Layer parameter of 03/03/03 §2.3
+     *
+     * PID_ROUTING_COUNT of the Device Object. A coupler's routed frames do not
+     * pass through here and keep their own (03/05/01 §4.3.2).
+     */
+    void setRoutingCount(uint8_t count) { _routingCount = count & 0x07u; }
+
+    /**
      * @brief Send N_Data.req
+     *
+     * Sets the frame's hop count: 7 stays 7, anything else becomes the
+     * device's routing count (hop_count_type, 03/03/03 §2.2).
      * @thread_safety NOT thread-safe - should be called from single thread
      */
-    util::Result<void> sendFrame(const datalink::LDataFrame& frame);
-    util::Result<void> beginTransmit(const datalink::LDataFrame& frame);
+    util::Result<void> sendFrame(datalink::LDataFrame& frame);
+    util::Result<void> beginTransmit(datalink::LDataFrame& frame);
     util::Result<ProgressState> pollTransmit();
     
     /**
@@ -111,6 +123,7 @@ private:
     std::atomic<const NDataCallback*> _rxCallback;
     NDataCallback _rxCallbackStorage;
     bool _initialized;
+    uint8_t _routingCount{6};
     
     struct TxOperationState {
         bool active{false};
@@ -119,6 +132,7 @@ private:
     };
     TxOperationState _txOperation{};
 
+    void applyHopCount(datalink::LDataFrame& frame) const;
     void finishTxOperation();
     
     // Data link callback handler

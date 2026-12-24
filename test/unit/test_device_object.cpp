@@ -148,6 +148,23 @@ void test_DeviceObject_RoutingCount() {
     TEST_ASSERT_EQUAL_UINT8(6, device2.getRoutingCount());
 }
 
+// 03/05/01 §4.3.2: the count is in bits 6...4, the other bits are reserved.
+void test_DeviceObject_RoutingCountProperty() {
+    const auto pid = static_cast<application::PropertyID>(DeviceProperty::RoutingCount);
+    std::vector<uint8_t> value;
+    TEST_ASSERT_TRUE(readDeviceProperty(*device, pid, 1, value).isOk());
+    TEST_ASSERT_EQUAL_UINT32(1, value.size());
+    TEST_ASSERT_EQUAL_HEX8(0x60, value[0]);
+
+    const std::vector<uint8_t> unlimited{0x70};
+    TEST_ASSERT_TRUE(writeDeviceProperty(*device, pid, unlimited).isOk());
+    TEST_ASSERT_EQUAL_UINT8(7, device->getRoutingCount());
+
+    const std::vector<uint8_t> reservedBits{0x06};
+    TEST_ASSERT_TRUE(writeDeviceProperty(*device, pid, reservedBits).isError());
+    TEST_ASSERT_EQUAL_UINT8(7, device->getRoutingCount());
+}
+
 void test_DeviceObject_Strings() {
     device->setOrderInfo("TP1-123456");
     TEST_ASSERT_EQUAL_STRING("TP1-123456", device->getOrderInfo().c_str());
@@ -831,6 +848,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_DeviceObject_IndividualAddress);
     RUN_TEST(test_DeviceObject_MaxApduLength);
     RUN_TEST(test_DeviceObject_RoutingCount);
+    RUN_TEST(test_DeviceObject_RoutingCountProperty);
     RUN_TEST(test_DeviceObject_Strings);
     
     // Load state machine

@@ -138,6 +138,11 @@ using ProgModeCallback = DeviceCallback<void(Toggle mode)>;
  */
 using IndividualAddressCallback = DeviceCallback<void(const IndividualAddress& address)>;
 
+/**
+ * @brief Callback for the hop count of the frames the device sends
+ */
+using RoutingCountCallback = DeviceCallback<void(uint8_t count)>;
+
 using SerialNumberCallback = DeviceCallback<void(std::span<const uint8_t> serialNumber)>;
 
 /**
@@ -240,8 +245,11 @@ public:
     void setDescription(const std::string& desc) { _description = desc; }
     const std::string& getDescription() const { return _description; }
 
-    // PID_ROUTING_COUNT (66)
-    void setRoutingCount(uint8_t count) { _routingCount = count; }
+    // PID_ROUTING_COUNT (51): the hop count of the frames this device sends,
+    // 0...7. The property carries it in bits 6...4 (03/05/01 §4.3.2).
+    void setRoutingCount(uint8_t count);
+    /// Called at once with the current count and on every change.
+    void registerRoutingCountCallback(RoutingCountCallback callback);
     uint8_t getRoutingCount() const { return _routingCount; }
 
     // PID_MAX_RETRY_COUNT (67)
@@ -356,6 +364,7 @@ private:
     ProgModeCallback _internalProgModeCallback;
     IndividualAddressCallback _individualAddressCallback;
     SerialNumberCallback _serialNumberCallback;
+    RoutingCountCallback _routingCountCallback;
 
     // Internal helpers
     util::Result<void> validateLoadStateTransition(LoadState from, LoadEvent event) const;

@@ -337,6 +337,7 @@ void DeviceManagement::wireDeviceObject()
         std::copy_n(serial.begin(), application::kKnxSerialNumberBytes, knxSerial.begin());
         _stackPort->setCommissioningSerialNumber(knxSerial);
     });
+    deviceObject.registerRoutingCountCallback([this](uint8_t count) { _stackPort->setRoutingCount(count); });
     deviceObject.registerIndividualAddressCallback([this](const IndividualAddress& newAddress) {
         // The address is stored as two independent properties (PID_SUBNET_ADDRESS
         // and PID_DEVICE_ADDRESS), so restoring it from persistence necessarily

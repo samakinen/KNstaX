@@ -123,6 +123,8 @@ public:
     /// be in it (InvalidAddress otherwise) and this publishes the table.
     util::Result<void> addGroupAddress(const GroupAddress& address);
     util::Result<void> setOwnAddress(const IndividualAddress& ownAddress);
+    /// The hop count of the frames this device sends (PID_ROUTING_COUNT).
+    void setRoutingCount(uint8_t count);
     void setIndividualAddressUpdateCallback(application::ApplicationLayer::IndividualAddressUpdateCallback callback);
 #if KNX_SECURE_ENABLED
     void configureDataSecure(objects::SecurityInterfaceObject& securityObject);
