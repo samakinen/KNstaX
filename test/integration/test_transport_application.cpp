@@ -51,7 +51,7 @@ void setUp(void) {
     // Application group object
     application::GroupObjectConfig cfg{};
     cfg.address = GroupAddress(5, 3, 7);
-    cfg.dpt = application::dptids::Bool;
+    cfg.dpt = application::dpt::Bool::descriptor;
     cfg.flags.read = true;
     cfg.flags.write = true;
     cfg.flags.transmit = false;
@@ -122,7 +122,7 @@ void test_transport_application_group_write(void) {
 
     // Application object updated
     TEST_ASSERT_TRUE(groupObj->isValid());
-    TEST_ASSERT_TRUE(groupObj->asBool());
+    TEST_ASSERT_TRUE(groupObj->get<application::dpt::Bool>().value());
 }
 
 int run_all_transport_application_tests(void) {

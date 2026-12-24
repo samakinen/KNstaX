@@ -117,7 +117,7 @@ Ranked by RAM saved for the work. **M** = measured, otherwise estimated.
 | R9 | One statically allocated device (no heap, no `unique_ptr`, no teardown) | **328 M** (headers) + 32 | 3 000–4 000 | `bau.cpp`, `bau_stack_port.cpp`, `commissioned_product.hpp`, `management_server.cpp` |
 | R10 | No `std::string` (six fields, flash log keys); the product definition held once | about 250 | about 1 500 | `device_object`, `application_program_object`, `flash_log_persistence`, `commissioned_product.hpp` |
 | F1 | `CooperativePlatform::log` compiled out at log level 0 | 76 | **about 2 200** | `cooperative_platform.cpp` |
-| F2 | `DptValue` as a tagged plain struct (DPT + 14 octets) instead of `std::variant` | (part of R8) | about 2 500 | `application/dpt.hpp` |
+| F2 | **Done differently:** `DptValue` removed, values pass as octets and the codec is the port's ([open-extension-points.md](open-extension-points.md) §3) | (part of R8) | about 2 500 | `application/dpt.hpp` |
 | F3 | No `std::map` / `std::set` (generic interface object values, the unique-address count, which would also allocate under the lock if it ran) | | about 900 | `generic_interface_object.*`, `group_object_table_object.cpp` |
 | F4 | `std::function` in the device object as `InplaceFunction` or a function pointer | 68 | about 900 | `device_object.*` |
 | C1 | Capacities by profile or product override: 64 addresses / 96 associations for a device with this many objects (each association about 14 B over its copies, each address about 4 B) | about 1 100 | | profile or product `knx.defconfig` |
@@ -182,7 +182,7 @@ others being in.
 | **P3 Group tables** | R2 one copy of each loaded table; the group object segment sized by the product | `device_model.*`, `table_segments.hpp`, `association_table_object.*`, `address_table_object.*`, `interface_object_manager.*` | Same saving everywhere; the persistence format does not change |
 | **P4 Frames** | R6 the data link layer's frame pool by configuration, sized from measured peak use | `tp1_data_link_layer.*`, `tp1_mac_physical.*`, Kconfig | `full` keeps 16 |
 | **P5 Product runtime** | R3 bindings sized by the product; R4 group object descriptors as a `constexpr` table; R8 pending actions as a bitset | `endpoint_bindings.hpp`, `endpoint_runtime.hpp`, `product_port_core.*`, `group_object.*` | Same saving everywhere; product code unchanged |
-| **P6 Static device** | R9 one statically allocated device; R5 direct calls between layers; R10 no `std::string`; F2 `DptValue` without `std::variant` | BAU, stack port, layers, `dpt.hpp` | A device whose RAM is known at link time; ESP32 loses heap fragmentation at boot |
+| **P6 Static device** | R9 one statically allocated device; R5 direct calls between layers; R10 no `std::string`; F2 (done) `DptValue` without `std::variant` | BAU, stack port, layers, `dpt.hpp` | A device whose RAM is known at link time; ESP32 loses heap fragmentation at boot |
 
 P1–P4 first, in parallel, then P5, then P6, which is the largest and benefits from the others
 having removed the duplicate state it would otherwise have to carry.
@@ -313,8 +313,8 @@ firmware: flash 97 404 → 97 908 B, static RAM 5 720 B unchanged (the saving is
 - **R8 not done.** The pending-action queue is a contract: the guide promises that requests made
   before start are queued and sent, and the tests check distinct entries for the same port in order
   and `QueueFull` at capacity, so a dirty bitset would coalesce what is promised as a queue. The
-  record is 40 B because `DptValue` is 32 B; F2 (`DptValue` as a tagged plain struct, P6) shrinks
-  it without a second representation here.
+  record is 40 B because `DptValue` is 32 B; without `DptValue` (F2, since done) it is
+  the octets of the value and 6 B.
 - **Not done, noted.** `ResolvedKnxPersistenceIdentity` keeps its two `std::string`s: they are
   public (`knxPersistenceIdentity().storageNamespace.c_str()` in the tests), so they go with R10 in
   P6. The two 40 B product callbacks (programming mode, fault) keep their 32 B capture, which is the

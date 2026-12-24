@@ -607,11 +607,11 @@ menu "KNX Stack Configuration"
                 property is not advertised. Needs the function property services.
 
         config KNX_DPT_FLOAT
-            bool "Floating point datapoint types (DPT 9, 14)"
+            bool "Floating point datapoint types (DPT 9, 14, 222, 255)"
             default y
             help
-                DPT 9 (2-octet float) and DPT 14 (4-octet float), their codecs
-                and the semantic types built on them (temperature, illuminance,
+                DPT 9 (2-octet float) and DPT 14 (4-octet float), the types
+                composed of them (DPT 222, 255), and the semantic types built on them (temperature, illuminance,
                 power and so on). A product port that uses one does not compile
                 when this is off. Off also keeps floating point arithmetic out
                 of the image where the group object code allows it.
@@ -629,10 +629,11 @@ menu "KNX Stack Configuration"
                 DPT 4 (character) and DPT 16 (14-octet string).
 
         config KNX_DPT_COLOUR
-            bool "Colour datapoint types (DPT 232, 242, 249, 251)"
+            bool "Colour datapoint types (DPT 232, 242 to 244, 249 to 254)"
             default y
             help
-                RGB, xyY, tunable white and RGBW colour datapoint types.
+                RGB, xyY, RGBW and tunable white, their transitions and
+                relative control, and the converter status (DPT 244).
 
         config KNX_DPT_ACCESS
             bool "Access identification datapoint type (DPT 15)"

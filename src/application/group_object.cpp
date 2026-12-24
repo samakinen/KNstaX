@@ -11,8 +11,7 @@
 #include "knx/util/log.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cstring>
+#include <cmath>
 
 static const char* TAG [[maybe_unused]] = "KNX.GroupObject";
 
@@ -26,6 +25,58 @@ constexpr uint16_t kNoIndex = 0xFFFFu;
 bool isInertPolicy(const GroupObjectTransmitPolicy& p)
 {
     return !p.onChangeEnabled && p.changeThreshold == 0 && p.cyclicIntervalMs == 0u && p.minIntervalMs == 0u;
+}
+
+uint64_t bigEndian(std::span<const uint8_t> octets)
+{
+    uint64_t value = 0;
+    for (const uint8_t octet : octets) {
+        value = (value << 8) | octet;
+    }
+    return value;
+}
+
+/// Whether two values of the same numeric format are less than @p threshold
+/// apart, in the datapoint's unit. False for a type that is not a number and
+/// for a value of another length: there any difference is a change.
+template <typename ThresholdT>
+bool movedLessThan(DptFormat format, std::span<const uint8_t> a, std::span<const uint8_t> b, ThresholdT threshold)
+{
+    const size_t octets = format.octets();
+    if (a.size() != octets || b.size() != octets) {
+        return false;
+    }
+    switch (format.numeric()) {
+        case DptNumeric::Unsigned:
+        case DptNumeric::Signed: {
+            uint64_t x = bigEndian(a);
+            uint64_t y = bigEndian(b);
+            if (format.numeric() == DptNumeric::Signed) {
+                // Offset binary: moves the sign bit so that the order, and
+                // with it the difference, is that of unsigned numbers.
+                const uint64_t sign = uint64_t{1} << (octets * 8u - 1u);
+                x ^= sign;
+                y ^= sign;
+            }
+            return static_cast<ThresholdT>(x > y ? x - y : y - x) < threshold;
+        }
+#if KNX_FEATURE_DPT_FLOAT
+        case DptNumeric::Float16:
+        case DptNumeric::Float32: {
+            const auto decode = format.numeric() == DptNumeric::Float16 ? &Dpt9::decode : &Dpt14::decode;
+            float x = 0.0f;
+            float y = 0.0f;
+            if (decode(a, x).isError() || decode(b, y).isError()) {
+                return false;
+            }
+            // A NaN (DPT 9 "invalid data") compares false: becoming invalid, and
+            // valid again, is a change.
+            return std::fabs(static_cast<double>(x) - static_cast<double>(y)) < threshold;
+        }
+#endif
+        default:
+            return false;
+    }
 }
 
 } // namespace
@@ -56,7 +107,7 @@ void GroupObjectStore::reserve(uint16_t objects, size_t valueBytes)
     }
 }
 
-void GroupObjectStore::setStaticDpts(const DptId* first, size_t stride, uint16_t count) noexcept
+void GroupObjectStore::setStaticDpts(const DptDescriptor* first, size_t stride, uint16_t count) noexcept
 {
     if (_count != 0u || first == nullptr || stride > 0xFFFFu) {
         return;
@@ -67,19 +118,19 @@ void GroupObjectStore::setStaticDpts(const DptId* first, size_t stride, uint16_t
     _staticCount = 0u;
 }
 
-DptId GroupObjectStore::staticDpt(uint16_t index) const noexcept
+DptDescriptor GroupObjectStore::staticDpt(uint16_t index) const noexcept
 {
-    // The table is an array of structures with a DptId member (the port table);
+    // The table is an array of structures with a DptDescriptor member (the port table);
     // the stride steps from one element's member to the next.
-    return *reinterpret_cast<const DptId*>(_staticDpts + static_cast<size_t>(index) * _staticStride);
+    return *reinterpret_cast<const DptDescriptor*>(_staticDpts + static_cast<size_t>(index) * _staticStride);
 }
 
-DptId GroupObjectStore::dptOf(const GroupObject* object) const noexcept
+DptDescriptor GroupObjectStore::dptOf(const GroupObject* object) const noexcept
 {
     const uint16_t index = indexOf(object);
     if (index == kNoIndex) {
         // An object on its own (GroupObject(config)): its private store holds its type.
-        return _dpts.empty() ? DptId{} : _dpts.front();
+        return _dpts.empty() ? DptDescriptor{} : _dpts.front();
     }
     if (index < _staticCount) {
         return staticDpt(index);
@@ -87,7 +138,7 @@ DptId GroupObjectStore::dptOf(const GroupObject* object) const noexcept
     return _dpts[index - _staticCount];
 }
 
-void GroupObjectStore::recordDpt(DptId dpt)
+void GroupObjectStore::recordDpt(DptDescriptor dpt)
 {
     if (_count == _staticCount && _count < _staticTableCount && staticDpt(_count) == dpt) {
         ++_staticCount;
@@ -104,7 +155,7 @@ void GroupObjectStore::detachStaticDpts()
     if (_staticCount == 0u) {
         return;
     }
-    std::vector<DptId> all;
+    std::vector<DptDescriptor> all;
     all.reserve(_count);
     for (uint16_t i = 0; i < _staticCount; ++i) {
         all.push_back(staticDpt(i));
@@ -142,7 +193,7 @@ uint8_t GroupObjectStore::policySlot(GroupObject& object)
         return GroupObject::kNoPolicy;
     }
     PolicyState state{};
-    state.lastSentOffset = allocateValue(groupObjectValueBytes(object.dptId()));
+    state.lastSentOffset = allocateValue(groupObjectValueBytes(object.dpt().format));
     if (_policies.capacity() == _policies.size()) {
         _policies.reserve(_policies.size() + 1u);
     }
@@ -172,7 +223,7 @@ GroupObject* GroupObjectStore::appendCopy(const GroupObject& source)
 {
     GroupObjectConfig config{};
     config.address = source.getAddress();
-    config.dpt = source.dptId();
+    config.dpt = source.dpt();
     config.flags = source.flags();
     config.transmitPolicy = source.transmitPolicy();
     GroupObject* object = append(config);
@@ -235,7 +286,7 @@ void GroupObject::init(GroupObjectStore* store, const GroupObjectConfig& config)
     _policy = kNoPolicy;
     _valueLength = 0;
     setFlags(config.flags);
-    _valueOffset = store->allocateValue(groupObjectValueBytes(config.dpt));
+    _valueOffset = store->allocateValue(groupObjectValueBytes(config.dpt.format));
     if (!isInertPolicy(config.transmitPolicy)) {
         (void)setTransmitPolicy(config.transmitPolicy);
     }
@@ -281,7 +332,7 @@ void GroupObject::setFlags(const GroupObjectFlags& flags) noexcept
         | ((static_cast<unsigned>(flags.priority) & 3u) << kPrioShift));
 }
 
-DptId GroupObject::dptId() const noexcept
+DptDescriptor GroupObject::dpt() const noexcept
 {
     return _store->dptOf(this);
 }
@@ -307,58 +358,10 @@ const PolicyState* GroupObject::policyState() const noexcept
     return _policy == kNoPolicy ? nullptr : &_store->_policies[_policy];
 }
 
-bool GroupObject::asBool() const {
-    const auto raw = getRawValue();
-    if (!isValid() || raw.empty()) return false;
-    return (raw[0] & 0x01) != 0;
-}
-
-uint8_t GroupObject::asUint8() const {
-    const auto raw = getRawValue();
-    if (!isValid() || raw.empty()) return 0;
-    return raw[0];
-}
-
-#if KNX_FEATURE_DPT_FLOAT
-float GroupObject::asFloat() const {
-    const auto raw = getRawValue();
-    if (!isValid() || raw.size() < 2) return 0.0f;
-    float result = 0.0f;
-    if (Dpt9::decode(raw, result).isError()) {
-        return 0.0f;
-    }
-    return result;
-}
-#endif
-
-util::Result<void> GroupObject::setValue(bool value) {
-    return setValue(DptValue(value));
-}
-
-util::Result<void> GroupObject::setValue(uint8_t value) {
-    return setValue(DptValue(value));
-}
-
-util::Result<void> GroupObject::setValue(float value) {
-    return setValue(DptValue(value));
-}
-
-util::Result<void> GroupObject::setValue(const DptValue& value) {
-    // Same bound as the object's own storage: encoding into a 254-byte stack
-    // buffer only to copy at most 16 bytes out of it wastes half a kilobyte of
-    // stack on every setValue() call.
-    std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> buffer{};
-    auto encodeResult = encodeDptValue(dptId(), value, std::span<uint8_t>(buffer));
-    if (encodeResult.isError()) {
-        return encodeResult.error();
-    }
-    return storeValue(std::span<const uint8_t>(buffer.data(), encodeResult.value()));
-}
-
 util::Result<void> GroupObject::storeValue(std::span<const uint8_t> data)
 {
     // The object owns exactly the bytes its datapoint type needs.
-    if (data.size() > groupObjectValueBytes(dptId())) {
+    if (data.size() > groupObjectValueBytes(dpt().format)) {
         return util::ErrorCode::BufferTooSmall;
     }
     std::copy(data.begin(), data.end(), _store->_pool.begin() + _valueOffset);
@@ -371,16 +374,8 @@ util::Result<void> GroupObject::storeValue(std::span<const uint8_t> data)
     return util::Result<void>::ok();
 }
 
-util::Result<DptValue> GroupObject::value() const {
-    if (!isValid()) {
-        return util::ErrorCode::NotInitialized;
-    }
-
-    return decodeDptValue(dptId(), getRawValue());
-}
-
 uint8_t GroupObject::valueFieldType() const noexcept {
-    const uint16_t bits = dptPayloadBits(dptId());
+    const uint16_t bits = dpt().format.bits();
     if (bits == 0) {
         // Unknown DPT: fall back to the width actually being carried, so a
         // raw-payload object still produces a descriptor ETS can parse.
@@ -474,49 +469,10 @@ bool GroupObject::changedSignificantly(const PolicyState& state) const {
         return false;
     }
 
-#if KNX_FEATURE_DPT_FLOAT
-    const double threshold = state.policy.changeThreshold;
-    if (threshold <= 0.0) {
+    if (!(state.policy.changeThreshold > 0)) {
         return true;  // any change counts
     }
-
-    // Numeric DPTs: compare decoded engineering magnitudes against the threshold.
-    // Non-numeric types (or a decode failure) fall back to "changed" since the
-    // raw bytes already differ.
-    auto cur = decodeDptValue(dptId(), current);
-    auto prev = decodeDptValue(dptId(), last);
-    if (cur.isError() || prev.isError()) {
-        return true;
-    }
-    double curScalar = 0.0;
-    double prevScalar = 0.0;
-    if (!dptValueAsScalar(cur.value(), curScalar) || !dptValueAsScalar(prev.value(), prevScalar)) {
-        return true;
-    }
-    const double delta = (curScalar >= prevScalar) ? (curScalar - prevScalar) : (prevScalar - curScalar);
-    return delta >= threshold;
-#else
-    const uint32_t threshold = state.policy.changeThreshold;
-    if (threshold == 0u) {
-        return true;  // any change counts
-    }
-
-    // Integer DPTs: compare the decoded values against the integer threshold.
-    // Anything else (or a decode failure) counts as changed, since the raw
-    // bytes already differ.
-    auto cur = decodeDptValue(dptId(), current);
-    auto prev = decodeDptValue(dptId(), last);
-    if (cur.isError() || prev.isError()) {
-        return true;
-    }
-    int64_t curInt = 0;
-    int64_t prevInt = 0;
-    if (!dptValueAsInteger(cur.value(), curInt) || !dptValueAsInteger(prev.value(), prevInt)) {
-        return true;
-    }
-    const uint64_t delta = static_cast<uint64_t>(curInt >= prevInt ? curInt - prevInt : prevInt - curInt);
-    return delta >= threshold;
-#endif
+    return !movedLessThan(dpt().format, current, last, state.policy.changeThreshold);
 }
 
 PublishDecision GroupObject::decidePublish(uint32_t nowMs) const {

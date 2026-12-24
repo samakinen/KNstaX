@@ -30,53 +30,10 @@ using ReadOnInit = knx::product::ReadOnInit<PortSpecT>;
 template <typename PortSpecT, Priority TxPriority>
 using WithPriority = knx::product::WithPriority<PortSpecT, TxPriority>;
 
-template <auto LogicalId,
-          typename ValueT,
-          knx::product::FixedString Key,
-          knx::product::FixedString DisplayName,
-          application::DptId Dpt,
-          PortDirection Direction,
-          bool Readable,
-          bool Writable,
-          bool Transmit,
-          bool Receivable,
-          bool Persisted>
-using PortSpec = knx::product::PortSpec<LogicalId,
-                                           ValueT,
-                                           Key,
-                                           DisplayName,
-                                           Dpt,
-                                           Direction,
-                                           Readable,
-                                           Writable,
-                                           Transmit,
-                                           Receivable,
-                                           Persisted>;
-
-template <auto LogicalId,
-          typename ValueT,
-          knx::product::FixedString Key,
-          knx::product::FixedString DisplayName,
-          application::DptId Dpt,
-          bool Persisted = false>
-using CommandPort = knx::product::CommandPort<LogicalId, ValueT, Key, DisplayName, Dpt, Persisted>;
-
-template <auto LogicalId,
-          typename ValueT,
-          knx::product::FixedString Key,
-          knx::product::FixedString DisplayName,
-          application::DptId Dpt,
-          bool Persisted = true>
-using StatePort = knx::product::StatePort<LogicalId, ValueT, Key, DisplayName, Dpt, Persisted>;
-
-template <auto LogicalId,
-          typename ValueT,
-          knx::product::FixedString Key,
-          knx::product::FixedString DisplayName,
-          application::DptId Dpt,
-          bool Persisted = true>
-using StateInOutPort =
-    knx::product::StateInOutPort<LogicalId, ValueT, Key, DisplayName, Dpt, Persisted>;
+using knx::product::PortSpec;
+using knx::product::CommandPort;
+using knx::product::StatePort;
+using knx::product::StateInOutPort;
 
 template <typename PortIdEnum, typename... Ports>
 using EndpointDefinition = knx::product::EndpointDefinition<PortIdEnum, Ports...>;

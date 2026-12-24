@@ -19,15 +19,13 @@ enum class SwitchPort : uint16_t {
 };
 
 using RelayCommandPort = CommandPort<SwitchPort::RelayCommand,
-                                     bool,
                                      "relay_command",
                                      "Relay command",
-                                     dptids::Switch>;
+                                     dpt::Switch>;
 using RelayStatePort = StatePort<SwitchPort::RelayState,
-                                 bool,
                                  "relay_state",
                                  "Relay state",
-                                 dptids::Switch,
+                                 dpt::Switch,
                                  true>;
 
 constexpr auto kSwitchDefinition =
@@ -56,28 +54,24 @@ enum class ThermostatPort : uint16_t {
 };
 
 using SetpointPort = StateInOutPort<ThermostatPort::Setpoint,
-                                    float,
                                     "setpoint_temperature",
                                     "Setpoint temperature",
-                                    dptids::Temperature,
+                                    dpt::Temperature,
                                     true>;
 using MeasuredTemperaturePort = StatePort<ThermostatPort::MeasuredTemperature,
-                                          float,
                                           "measured_temperature",
                                           "Measured temperature",
-                                          dptids::Temperature,
+                                          dpt::Temperature,
                                           false>;
 using HvacModePort = StateInOutPort<ThermostatPort::HvacMode,
-                                    Dpt20Mode,
                                     "hvac_mode",
                                     "HVAC mode",
-                                    dptids::HvacMode,
+                                    dpt::HvacMode,
                                     true>;
 using HeatingOutputPort = StatePort<ThermostatPort::HeatingOutput,
-                                    bool,
                                     "heating_output",
                                     "Heating output",
-                                    dptids::Switch,
+                                    dpt::Switch,
                                     false>;
 
 constexpr auto kThermostatDefinition =

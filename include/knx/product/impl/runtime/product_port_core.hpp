@@ -12,12 +12,14 @@
  * rest: registers the group objects, binds addresses, applies transmit
  * policies, answers reads, dispatches bus writes to the bindings, publishes and
  * drains the pending-action queue. Nothing in it is instantiated per port, so
- * its code size does not grow with the product.
+ * its code size does not grow with the product. Values pass through it as the
+ * octets of the bus; the typed calls of the shell and the binding thunks encode
+ * and decode them.
  *
  * Group-object access is deliberately narrow. The core touches the BAU only
  * through registerGroupObjects() and the four calls `setGroupObjectValue`,
  * `sendGroupValueForObject` / `respondGroupValueForObject`, `groupObject()` and
- * `isGroupObjectLinked` (and the group-object value read on a bus write), so a
+ * `isGroupObjectLinked`, so a
  * more compact group-object representation (small-target-profile.md 6.2) only
  * has to replace those. PortDescriptor carries no GroupObject types.
  *
@@ -35,8 +37,10 @@
 #include "knx/types.hpp"
 #include "knx/util/result.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace knx::product {
 
@@ -51,7 +55,11 @@ struct PendingPortAction {
     PendingBusActionKind kind{PendingBusActionKind::Publish};
     uint16_t logicalId{0};
     uint16_t slot{0};
-    application::DptValue value{};
+    uint8_t length{0};
+    std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> octets{};
+
+    /// The value as it goes on the bus; decode it with the port's datapoint type.
+    std::span<const uint8_t> value() const { return std::span<const uint8_t>(octets).first(length); }
 };
 
 /// Where the core finds the product's bindings: the entry arrays of its
@@ -115,7 +123,7 @@ public:
     /// Send (or, before start, queue) a group value write. Errors: InvalidParameter
     /// (no such port), AccessDenied (port does not transmit), OperationNotReady
     /// (device has no individual address yet), QueueFull (not started, queue full).
-    util::Result<void> publish(uint16_t slot, const application::DptValue& value);
+    util::Result<void> publish(uint16_t slot, std::span<const uint8_t> value);
 
     /// Answer a read of the port from its state provider; same queueing rules.
     /// AccessDenied for a port that is not readable, OperationNotReady without a provider.
@@ -133,7 +141,7 @@ public:
     /// state-write handler. AccessDenied if the port takes no writes, DecodeFailed
     /// if a handler exists but the value is not of its type, OperationNotReady if
     /// nothing handled it.
-    util::Result<void> dispatchValue(uint16_t slot, const application::DptValue& value);
+    util::Result<void> dispatchValue(uint16_t slot, std::span<const uint8_t> value);
 
     /// A bus read reached the object: refresh its value from the state provider.
     util::Result<void> prepareRead(GroupObjectIndex slot);
@@ -145,11 +153,11 @@ public:
     void clearPendingActions() { _pendingCount = 0u; }
 
 private:
-    util::Result<void> publishStarted(uint16_t slot, const application::DptValue& value);
-    util::Result<void> respondStarted(uint16_t slot, const application::DptValue& value);
-    util::Result<void> enqueue(PendingBusActionKind kind, uint16_t slot, const application::DptValue& value);
-    /// The port's current state from its provider; false when it has none.
-    bool readState(const PortDescriptor& port, application::DptValue& out) const;
+    util::Result<void> publishStarted(uint16_t slot, std::span<const uint8_t> value);
+    util::Result<void> respondStarted(uint16_t slot, std::span<const uint8_t> value);
+    util::Result<void> enqueue(PendingBusActionKind kind, uint16_t slot, std::span<const uint8_t> value);
+    /// The port's current state from its provider, in @p out; empty when it has none.
+    std::span<const uint8_t> readState(const PortDescriptor& port, std::span<uint8_t> out) const;
 
     const PortDescriptor* _ports;
     GroupAddress* _configuredAddresses;

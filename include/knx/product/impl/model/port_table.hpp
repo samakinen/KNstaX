@@ -43,6 +43,7 @@ inline constexpr uint8_t kTransmit = 0x04u;
 inline constexpr uint8_t kReceivable = 0x08u;
 inline constexpr uint8_t kPersisted = 0x10u;
 inline constexpr uint8_t kReadOnInit = 0x20u;
+inline constexpr unsigned kPriorityShift = 6u;  // two bits
 } // namespace port_flags
 
 /// "No entry": the port cannot have a binding of this kind.
@@ -61,10 +62,8 @@ inline constexpr uint16_t kNoBindingRank = 0xFFFFu;
  */
 struct PortDescriptor {
     uint16_t logicalId{0};
-    application::DptId dpt{};
-    application::DptValue::Type valueType{application::DptValue::Type::Unsupported};
-    uint8_t flags{0};
-    Priority priority{Priority::Low};
+    application::DptDescriptor dpt{};
+    uint8_t flags{static_cast<uint8_t>(static_cast<unsigned>(Priority::Low) << port_flags::kPriorityShift)};
     PortDirection direction{PortDirection::CommandIn};
     uint16_t receiveRank{kNoBindingRank};
     uint16_t stateRank{kNoBindingRank};
@@ -75,12 +74,15 @@ struct PortDescriptor {
     constexpr bool receivable() const { return (flags & port_flags::kReceivable) != 0u; }
     constexpr bool persisted() const { return (flags & port_flags::kPersisted) != 0u; }
     constexpr bool readOnInit() const { return (flags & port_flags::kReadOnInit) != 0u; }
+    constexpr Priority priority() const { return static_cast<Priority>(flags >> port_flags::kPriorityShift); }
     /// A write from the bus can reach this port's handlers.
     constexpr bool acceptsWrites() const { return receivable() || writable(); }
     /// A write from the bus changes a state the port also reports: it can take
     /// a state-write handler (onStateWrite) as well as a command handler.
     constexpr bool acceptsStateWrites() const { return acceptsWrites() && readable(); }
 };
+
+static_assert(sizeof(PortDescriptor) == 14u);
 
 /// The strings of one port. Only the exporter and tests read these.
 struct PortNames {
@@ -96,7 +98,7 @@ constexpr PortDescriptor makePortDescriptor()
     static_assert(static_cast<unsigned long long>(PortSpecT::logicalId) <= 0xFFFFull,
                   "a logical port id must fit in 16 bits");
 
-    uint8_t flags = 0u;
+    auto flags = static_cast<uint8_t>(static_cast<unsigned>(PortSpecT::priority) << port_flags::kPriorityShift);
     if (PortSpecT::readable) flags |= port_flags::kReadable;
     if (PortSpecT::writable) flags |= port_flags::kWritable;
     if (PortSpecT::transmit) flags |= port_flags::kTransmit;
@@ -107,9 +109,7 @@ constexpr PortDescriptor makePortDescriptor()
     return PortDescriptor{
         .logicalId = static_cast<uint16_t>(PortSpecT::logicalId),
         .dpt = PortSpecT::dpt,
-        .valueType = application::dptValueTypeFor(PortSpecT::dpt),
         .flags = flags,
-        .priority = PortSpecT::priority,
         .direction = PortSpecT::direction,
     };
 }

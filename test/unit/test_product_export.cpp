@@ -19,15 +19,13 @@ enum class ExportSwitchPort : uint16_t {
 };
 
 using ExportRelayCommandPort = CommandPort<ExportSwitchPort::RelayCommand,
-                                           bool,
                                            "relay_command",
                                            "Relay command",
-                                           dptids::Switch>;
+                                           dpt::Switch>;
 using ExportRelayStatePort = StatePort<ExportSwitchPort::RelayState,
-                                       bool,
                                        "relay_state",
                                        "Relay state",
-                                       dptids::Switch,
+                                       dpt::Switch,
                                        true>;
 
 constexpr auto kExportSwitchDefinition =
@@ -55,22 +53,19 @@ enum class ExportThermostatPort : uint16_t {
 };
 
 using ExportSetpointPort = StateInOutPort<ExportThermostatPort::Setpoint,
-                                          float,
                                           "setpoint_temperature",
                                           "Setpoint temperature",
-                                          dptids::Temperature,
+                                          dpt::Temperature,
                                           true>;
 using ExportMeasuredTemperaturePort = StatePort<ExportThermostatPort::MeasuredTemperature,
-                                                float,
                                                 "measured_temperature",
                                                 "Measured temperature",
-                                                dptids::Temperature,
+                                                dpt::Temperature,
                                                 false>;
 using ExportHvacModePort = StateInOutPort<ExportThermostatPort::HvacMode,
-                                          Dpt20Mode,
                                           "hvac_mode",
                                           "HVAC mode",
-                                          dptids::HvacMode,
+                                          dpt::HvacMode,
                                           true>;
 
 constexpr auto kExportThermostatDefinition =

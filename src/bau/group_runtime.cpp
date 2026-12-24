@@ -169,7 +169,7 @@ const application::GroupObject* GroupRuntime::groupObject(GroupObjectIndex index
 }
 
 GroupObjectIndex GroupRuntime::addGroupObject(const GroupAddress& address,
-                                              application::DptId dpt,
+                                              application::DptDescriptor dpt,
                                               const application::GroupObjectFlags& flags)
 {
     application::GroupObjectConfig config{};
@@ -238,14 +238,14 @@ util::Result<void> GroupRuntime::bindGroupObjectToAddress(GroupObjectIndex index
     return util::Result<void>::ok();
 }
 
-util::Result<void> GroupRuntime::setGroupObjectValue(GroupObjectIndex index, const application::DptValue& value)
+util::Result<void> GroupRuntime::setGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value)
 {
     auto* obj = groupObject(index);
     if (!obj) {
         return util::ErrorCode::InvalidAddress;
     }
 
-    return obj->setValue(value);
+    return obj->setRawValue(value);
 }
 
 bool GroupRuntime::isGroupObjectValid(GroupObjectIndex index) const
@@ -264,16 +264,6 @@ size_t GroupRuntime::groupObjectAssociationCount(GroupObjectIndex index) const
 bool GroupRuntime::isGroupObjectLinked(GroupObjectIndex index) const
 {
     return _associationTable.sendingAddressIndex(index).isValid();
-}
-
-util::Result<application::DptValue> GroupRuntime::groupObjectValue(GroupObjectIndex index) const
-{
-    const auto* obj = groupObject(index);
-    if (!obj) {
-        return util::ErrorCode::InvalidAddress;
-    }
-
-    return obj->value();
 }
 
 util::Result<void> GroupRuntime::requestGroupObjectValue(GroupObjectIndex index)

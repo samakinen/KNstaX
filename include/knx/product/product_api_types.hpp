@@ -28,7 +28,7 @@ enum class AutomaticResponseMode : uint8_t {
 
 struct DatapointBindingConfig {
 	GroupAddress address;
-	application::DptId dpt;
+	application::DptDescriptor dpt;
 	bool readable{false};
 	bool writable{false};
 	bool transmit{false};

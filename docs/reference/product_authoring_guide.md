@@ -402,13 +402,58 @@ definition declares.
 
 | Signal | Helper | Raw type |
 |---|---|---|
-| Boolean command (switch on/off) | `semantics::SwitchCommand<>` | `CommandPort<Id, bool, Key, Name, application::dptids::Switch>` |
-| Boolean state (readable) | `semantics::SwitchState<>` | `StatePort<Id, bool, Key, Name, application::dptids::Switch>` |
+| Boolean command (switch on/off) | `semantics::SwitchCommand<>` | `CommandPort<Id, Key, Name, application::dpt::Switch>` |
+| Boolean state (readable) | `semantics::SwitchState<>` | `StatePort<Id, Key, Name, application::dpt::Switch>` |
 | Percentage (0–100%) | `semantics::PercentCommand<>` / `semantics::PercentState<>` | — |
 | Temperature (DPT 9.001) | `semantics::TemperatureState<>` / `semantics::TemperatureStateInOut<>` | — |
 | HVAC mode | `semantics::HvacModeStateInOut<>` | — |
 | RGB colour | `semantics::RgbColorCommand<>` / `semantics::RgbColorState<>` | — |
-| Bidirectional state | — | `StateInOutPort<..., Dpt>` |
+| Bidirectional state | — | `StateInOutPort<Id, Key, Name, Dpt>` |
+
+A port names its datapoint type once, and the type of the value its handlers
+and `publish<Id>()` use follows from it: `bool` for `dpt::Switch`, `float` for
+`dpt::Temperature`, `Dpt251Value` for `dpt::ColourRGBW`. The names are in
+`include/knx/application/dpt_catalog.inc`, which has every sub-type of the
+standard whose layout the stack knows.
+
+### A datapoint type the catalogue does not have
+
+A datapoint type is a codec and two numbers, and the product's own have the same
+standing as the standard's. No change to the stack is needed.
+
+A sub-type with the layout of a known main type is one line:
+
+```cpp
+using MyScale = application::DptType<application::Dpt5, 5, 60001>;
+```
+
+A layout of its own takes a codec:
+
+```cpp
+struct PumpStatus { uint8_t mode; uint32_t litres; };
+
+struct PumpStatusCodec {
+    using Value = PumpStatus;
+    static constexpr application::DptFormat kFormat{40};   // bits on the bus
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+using PumpStatusDpt = application::DptType<PumpStatusCodec, 60001, 1>;
+
+using StatusPort = StatePort<Port::Status, "status", "Status", PumpStatusDpt>;
+```
+
+- Main and sub numbers from 60 000 are the manufacturer's (03/07/02 §1.2).
+- `encode` returns the octets written, `BufferTooSmall` when they do not fit and
+  `InvalidParameter` for a value the type cannot carry: `publish()` hands that
+  error to its caller, and a state provider's value is then not sent. `decode`
+  returns `DecodeFailed` for octets that are no value; the handler is not called.
+- For a type that is a number, name how it reads, e.g.
+  `kFormat{32, DptNumeric::Signed}`: the change threshold of a transmit policy
+  then works on it. Otherwise any difference counts as a change.
+- The type may be up to `KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES` wide; a port of a
+  wider one does not compile.
+- The ETS product file gets the size and the numbers from the type.
 
 ---
 

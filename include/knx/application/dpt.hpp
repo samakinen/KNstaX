@@ -3,99 +3,181 @@
 
 /**
  * @file dpt.hpp
- * @brief Data Point Types (DPT) - KNX standard data encodings
- * 
- * Supports DPT encodings/decodings per KNX specification:
- * - DPT 1: Boolean (1 bit)
- * - DPT 2: 1-bit controlled (2 bits - control + value)
- * - DPT 3: 3-bit controlled (4 bits - control + step code)
- * - DPT 4: Character (8 bits - ASCII)
- * - DPT 5: Unsigned integer (8 bits, 0-255)
- * - DPT 6: 8-bit signed (-128 to 127)
- * - DPT 7: 16-bit unsigned (0-65535)
- * - DPT 8: 16-bit signed (-32768 to 32767)
- * - DPT 9: Float (16 bits, 4-bit exp, 12-bit mantissa)
+ * @brief Datapoint types (03/07/02): how a value is written on the bus.
+ *
+ * A datapoint type is a codec and a number, joined by DptType:
+ *
+ *     using Temperature = DptType<Dpt9, 9, 1>;   // DPT 9.001
+ *
+ * The catalogue (dpt_catalog.inc, namespace dpt) is a list of such lines, and a
+ * product adds its own the same way: a standard sub-type the catalogue does not
+ * name, or a type of its own with its own codec. Main and sub numbers from
+ * 60 000 are the manufacturer's (03/07/02 §1.2). A codec is any type with
+ *
+ *     using Value = ...;                                   // in memory
+ *     static constexpr DptFormat kFormat{bits, numeric};   // on the bus
+ *     static util::Result<size_t> encode(const Value&, std::span<uint8_t>);
+ *     static util::Result<void> decode(std::span<const uint8_t>, Value&);
+ *
+ * There is no run-time value type and no table of codecs: everything below the
+ * typed API works on octets, and a product links the codecs it names.
  */
 
 #pragma once
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <span>
 #include <string>
 #include <type_traits>
-#include <variant>
 #include "knx/config.hpp"
 #include "knx/util/result.hpp"
 
 namespace knx {
 namespace application {
 
-enum class DptMainType : uint16_t {
-    Unsupported = 0,
-    Boolean = 1,
-    Controlled1Bit = 2,
-    Controlled3Bit = 3,
-    Character = 4,
-    Unsigned8 = 5,
-    Signed8 = 6,
-    Unsigned16 = 7,
-    Signed16 = 8,
-    Float2Byte = 9,
-    TimeOfDay = 10,
-    Date = 11,
-    Unsigned32 = 12,
-    Signed32 = 13,
-    Float4Byte = 14,
-    AccessControl = 15,
-    String = 16,
-    SceneNumber = 17,
-    SceneControl = 18,
-    DateTime = 19,
-    HvacMode = 20,
-    // Main types 21 (B8) and 22 (B16) are KNX bit-set / status words. They are
-    // carried here as raw unsigned integers (see DptValue::Type::Unsigned8 /
-    // Unsigned16); callers pack/unpack the individual status bits per the KNX
-    // spec for the concrete sub-type (e.g. DPT 21.102 StatusRHC, 22.101
-    // StatusRHCC — HVAC room heating/cooling controller status).
-    Bitfield8 = 21,
-    Bitfield16 = 22,
-    RgbColor = 232,
-    XyYColor = 242,
-    ColourTransitionXyY = 243,
-    ConverterStatus = 244,
-};
-
+/// A datapoint type's number, e.g. {9, 1} for DPT 9.001; sub 0 is "any".
 struct DptId {
-    DptMainType main{DptMainType::Unsupported};
+    uint16_t main{0};
     uint16_t sub{0};
 
     constexpr DptId() = default;
-    constexpr DptId(DptMainType mainType, uint16_t subType = 0)
-        : main(mainType)
-        , sub(subType)
+    constexpr DptId(uint16_t mainNumber, uint16_t subNumber = 0)
+        : main(mainNumber)
+        , sub(subNumber)
     {
     }
 
-    constexpr uint16_t mainNumber() const { return static_cast<uint16_t>(main); }
-    constexpr bool hasSubtype() const { return sub != 0; }
+    constexpr bool operator==(const DptId&) const = default;
 };
 
-constexpr bool operator==(const DptId& lhs, const DptId& rhs)
-{
-    return lhs.main == rhs.main && lhs.sub == rhs.sub;
-}
+/// How the octets of a value read as a number, for the send-on-change threshold.
+enum class DptNumeric : uint8_t {
+    None = 0,  ///< Not a number: any difference is a change.
+    Unsigned,  ///< Big-endian, 1…64 bits.
+    Signed,    ///< Big-endian two's complement, whole octets, up to 64 bits.
+    Float16,   ///< DPT 9.
+    Float32,   ///< IEEE 754 single precision.
+};
 
-constexpr bool operator!=(const DptId& lhs, const DptId& rhs)
-{
-    return !(lhs == rhs);
-}
+/**
+ * @brief What the runtime has to know of a type: its width and how to compare it.
+ *
+ * The width sizes the value's storage and gives the Group Object Descriptor and
+ * the ETS `ObjectSize`. Two octets, kept in the port table in flash.
+ */
+class DptFormat {
+public:
+    /// Unknown width: raw octets up to KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES.
+    constexpr DptFormat() = default;
 
-constexpr DptId makeDptId(uint16_t mainNumber, uint16_t subType = 0)
-{
-    return DptId{static_cast<DptMainType>(mainNumber), subType};
-}
+    /// @p bits is 1…7, or a multiple of 8 up to 2040.
+    constexpr DptFormat(uint16_t bits, DptNumeric numeric = DptNumeric::None)
+        : _octets(static_cast<uint8_t>((bits + 7u) / 8u))
+        , _kind(static_cast<uint8_t>((static_cast<unsigned>(numeric) << 4) | (bits % 8u)))
+    {
+    }
+
+    /// Width on the bus in bits; 0 when unknown.
+    constexpr uint16_t bits() const
+    {
+        const uint16_t partial = _kind & 0x07u;
+        return partial != 0u ? partial : static_cast<uint16_t>(_octets * 8u);
+    }
+    /// Width in whole octets, a value of less than an octet taking one.
+    constexpr uint8_t octets() const { return _octets; }
+    constexpr DptNumeric numeric() const { return static_cast<DptNumeric>(_kind >> 4); }
+
+    constexpr bool operator==(const DptFormat&) const = default;
+
+private:
+    uint8_t _octets{0};
+    uint8_t _kind{0};  // numeric in the high nibble, bits of a partial octet in the low
+};
+
+/// A type as the runtime sees it: number and format. 6 bytes.
+struct DptDescriptor {
+    DptId id{};
+    DptFormat format{};
+
+    constexpr bool operator==(const DptDescriptor&) const = default;
+};
+
+/// Bases of the codecs a build can configure out (Kconfig KNX_DPT_*).
+struct DptFamilyFloat {};
+struct DptFamilyTime {};
+struct DptFamilyString {};
+struct DptFamilyColour {};
+struct DptFamilyAccess {};
+
+/// Whether @p Codec is part of this build.
+template <typename Codec>
+inline constexpr bool dptCodecEnabled = (KNX_FEATURE_DPT_FLOAT || !std::is_base_of_v<DptFamilyFloat, Codec>)
+    && (KNX_FEATURE_DPT_TIME || !std::is_base_of_v<DptFamilyTime, Codec>)
+    && (KNX_FEATURE_DPT_STRING || !std::is_base_of_v<DptFamilyString, Codec>)
+    && (KNX_FEATURE_DPT_COLOUR || !std::is_base_of_v<DptFamilyColour, Codec>)
+    && (KNX_FEATURE_DPT_ACCESS || !std::is_base_of_v<DptFamilyAccess, Codec>);
+
+template <typename Codec>
+concept DptCodec = requires(const typename Codec::Value& value, typename Codec::Value& out,
+                            std::span<uint8_t> octets, std::span<const uint8_t> received) {
+    { Codec::kFormat } -> std::convertible_to<DptFormat>;
+    { Codec::encode(value, octets) } -> std::same_as<util::Result<size_t>>;
+    { Codec::decode(received, out) } -> std::same_as<util::Result<void>>;
+};
+
+/// A datapoint type: codec, main number, sub number. See the file comment.
+template <typename Codec, uint16_t Main, uint16_t Sub = 0>
+struct DptType {
+    static_assert(KNX_FEATURE_DPT_FLOAT || !std::is_base_of_v<DptFamilyFloat, Codec>,
+                  "DPT 9, 14, 222 and 255 (floating point) are configured out of this build: "
+                  "enable KNX_DPT_FLOAT (CONFIG_KNX_DPT_FLOAT=y) or use an integer datapoint type");
+    static_assert(KNX_FEATURE_DPT_TIME || !std::is_base_of_v<DptFamilyTime, Codec>,
+                  "DPT 10, 11 and 19 (time and date) are configured out of this build: "
+                  "enable KNX_DPT_TIME (CONFIG_KNX_DPT_TIME=y)");
+    static_assert(KNX_FEATURE_DPT_STRING || !std::is_base_of_v<DptFamilyString, Codec>,
+                  "DPT 4 and 16 (character and string) are configured out of this build: "
+                  "enable KNX_DPT_STRING (CONFIG_KNX_DPT_STRING=y)");
+    static_assert(KNX_FEATURE_DPT_COLOUR || !std::is_base_of_v<DptFamilyColour, Codec>,
+                  "DPT 232, 242 to 244 and 249 to 254 (colour) are configured out of this build: "
+                  "enable KNX_DPT_COLOUR (CONFIG_KNX_DPT_COLOUR=y)");
+    static_assert(KNX_FEATURE_DPT_ACCESS || !std::is_base_of_v<DptFamilyAccess, Codec>,
+                  "DPT 15 (access identification) is configured out of this build: "
+                  "enable KNX_DPT_ACCESS (CONFIG_KNX_DPT_ACCESS=y)");
+    static_assert(DptCodec<Codec>, "a datapoint codec needs Value, kFormat, encode() and decode(); see dpt.hpp");
+    static_assert(Codec::kFormat.bits() != 0u, "a datapoint codec's kFormat needs the width on the bus");
+
+    using codec = Codec;
+    using value_type = typename Codec::Value;
+
+    static constexpr DptId id{Main, Sub};
+    static constexpr DptFormat format = Codec::kFormat;
+    static constexpr DptDescriptor descriptor{id, format};
+
+    static util::Result<size_t> encode(const value_type& value, std::span<uint8_t> data)
+    {
+        return Codec::encode(value, data);
+    }
+
+    static util::Result<value_type> decode(std::span<const uint8_t> data)
+    {
+        value_type value{};
+        const auto result = Codec::decode(data, value);
+        if (result.isError()) {
+            return result.error();
+        }
+        return value;
+    }
+};
+
+template <typename T>
+concept DatapointType = requires {
+    typename T::value_type;
+    { T::descriptor } -> std::convertible_to<DptDescriptor>;
+};
+
+// ─── Values ──────────────────────────────────────────────────────────────────
 
 struct Dpt2Value {
     bool control{false};
@@ -219,668 +301,152 @@ struct Dpt244Value {
     uint8_t failure{0};                  ///< CF, 0…2
 };
 
-namespace dptids {
-
-// The identifier of a type exists whether or not its family is configured in:
-// it is a constant, and keeping it is what lets a port that uses a type of an
-// absent family fail with a message naming the Kconfig symbol (endpoint
-// definition, PortSpec) rather than with an unknown name.
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-inline constexpr DptId symbol{DptMainType::mainType, subType};
-#define KNX_DPT_CATALOG_OFF(family, symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-inline constexpr DptId symbol{DptMainType::mainType, subType};
-#include "knx/application/dpt_catalog.inc"
-#undef KNX_DPT_CATALOG_ENTRY
-#undef KNX_DPT_CATALOG_OFF
-
-} // namespace dptids
-
-namespace detail {
-
-/// Base of the tag of every catalogue type whose family is configured out; one
-/// derived marker per family, so DptTraits can name the symbol to enable.
-struct DptFamilyOff {};
-struct DptFamilyOffFloat : DptFamilyOff {};
-struct DptFamilyOffTime : DptFamilyOff {};
-struct DptFamilyOffString : DptFamilyOff {};
-struct DptFamilyOffColour : DptFamilyOff {};
-struct DptFamilyOffAccess : DptFamilyOff {};
-
-} // namespace detail
-
-namespace dpttags {
-
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-struct symbol {};
-#define KNX_DPT_CATALOG_OFF(family, symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-struct symbol : detail::DptFamilyOff##family {};
-#include "knx/application/dpt_catalog.inc"
-#undef KNX_DPT_CATALOG_ENTRY
-#undef KNX_DPT_CATALOG_OFF
-
-} // namespace dpttags
-
-/**
- * @brief DPT value variant
- */
-class DptValue {
-public:
-    enum class Type : uint8_t {
-        Unsupported,
-        Boolean,
-        Controlled1Bit,
-        Controlled3Bit,
-        Character,
-        Unsigned8,
-        Signed8,
-        Unsigned16,
-        Signed16,
-        Float2Byte,
-        TimeOfDay,
-        Date,
-        Unsigned32,
-        Signed32,
-        Float4Byte,
-        AccessControl,
-        String,
-        SceneNumber,
-        SceneControl,
-        DateTime,
-        HvacMode,
-        RgbColor,
-        XyYColor,
-        ColourTransitionXyY,
-        ConverterStatus,
-    };
-
-    DptValue()
-        : _type(Type::Unsupported)
-        , _value(std::monostate{})
-    {
-    }
-
-    explicit DptValue(bool value)
-        : _type(Type::Boolean)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt2Value value)
-        : _type(Type::Controlled1Bit)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt3Value value)
-        : _type(Type::Controlled3Bit)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(char value)
-        : _type(Type::Character)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(uint8_t value)
-        : _type(Type::Unsigned8)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(int8_t value)
-        : _type(Type::Signed8)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(uint16_t value)
-        : _type(Type::Unsigned16)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(int16_t value)
-        : _type(Type::Signed16)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(float value, Type floatType = Type::Float2Byte)
-        : _type(floatType)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt10Value value)
-        : _type(Type::TimeOfDay)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt11Value value)
-        : _type(Type::Date)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(uint32_t value)
-        : _type(Type::Unsigned32)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(int32_t value)
-        : _type(Type::Signed32)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt15Value value)
-        : _type(Type::AccessControl)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(std::string value)
-        : _type(Type::String)
-        , _value(std::move(value))
-    {
-    }
-
-    explicit DptValue(Dpt17Value value)
-        : _type(Type::SceneNumber)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt18Value value)
-        : _type(Type::SceneControl)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt19Value value)
-        : _type(Type::DateTime)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt20Mode value)
-        : _type(Type::HvacMode)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt232Value value)
-        : _type(Type::RgbColor)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt242Value value)
-        : _type(Type::XyYColor)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt243Value value)
-        : _type(Type::ColourTransitionXyY)
-        , _value(value)
-    {
-    }
-
-    explicit DptValue(Dpt244Value value)
-        : _type(Type::ConverterStatus)
-        , _value(value)
-    {
-    }
-
-    Type type() const { return _type; }
-
-    bool asBool() const { return std::get<bool>(_value); }
-    const Dpt2Value& asControlled1Bit() const { return std::get<Dpt2Value>(_value); }
-    const Dpt3Value& asControlled3Bit() const { return std::get<Dpt3Value>(_value); }
-    char asChar() const { return std::get<char>(_value); }
-    uint8_t asUInt8() const { return std::get<uint8_t>(_value); }
-    uint8_t asInt() const { return std::get<uint8_t>(_value); }
-    int8_t asInt8() const { return std::get<int8_t>(_value); }
-    uint16_t asUInt16() const { return std::get<uint16_t>(_value); }
-    int16_t asInt16() const { return std::get<int16_t>(_value); }
-    float asFloat() const { return std::get<float>(_value); }
-    const Dpt10Value& asTimeOfDay() const { return std::get<Dpt10Value>(_value); }
-    const Dpt11Value& asDate() const { return std::get<Dpt11Value>(_value); }
-    uint32_t asUInt32() const { return std::get<uint32_t>(_value); }
-    int32_t asInt32() const { return std::get<int32_t>(_value); }
-    const Dpt15Value& asAccessControl() const { return std::get<Dpt15Value>(_value); }
-    const std::string& asString() const { return std::get<std::string>(_value); }
-    const Dpt17Value& asSceneNumber() const { return std::get<Dpt17Value>(_value); }
-    const Dpt18Value& asSceneControl() const { return std::get<Dpt18Value>(_value); }
-    const Dpt19Value& asDateTime() const { return std::get<Dpt19Value>(_value); }
-    Dpt20Mode asHvacMode() const { return std::get<Dpt20Mode>(_value); }
-    const Dpt232Value& asRgbColor() const { return std::get<Dpt232Value>(_value); }
-    const Dpt242Value& asXyYColor() const { return std::get<Dpt242Value>(_value); }
-    const Dpt243Value& asColourTransitionXyY() const { return std::get<Dpt243Value>(_value); }
-    const Dpt244Value& asConverterStatus() const { return std::get<Dpt244Value>(_value); }
-
-    template <typename T>
-    const T* tryGet() const
-    {
-        return std::get_if<T>(&_value);
-    }
-
-private:
-    Type _type;
-    std::variant<std::monostate,
-                 bool,
-                 Dpt2Value,
-                 Dpt3Value,
-                 char,
-                 uint8_t,
-                 int8_t,
-                 uint16_t,
-                 int16_t,
-                 float,
-                 Dpt10Value,
-                 Dpt11Value,
-                 uint32_t,
-                 int32_t,
-                 Dpt15Value,
-                 std::string,
-                 Dpt17Value,
-                 Dpt18Value,
-                 Dpt19Value,
-                 Dpt20Mode,
-                 Dpt232Value,
-                 Dpt242Value,
-                 Dpt243Value,
-                 Dpt244Value> _value;
+/// DPT 26.001 DPT_SceneInfo (03_07_02 §3.25), r1b1U6.
+struct Dpt26Value {
+    uint8_t sceneNumber{0};  ///< 0…63
+    bool inactive{false};    ///< b6: 0 = the scene is active, 1 = inactive
 };
 
-using DptEncodeDynamicFn = util::Result<size_t> (*)(const DptValue&, std::span<uint8_t>);
-using DptDecodeDynamicFn = util::Result<DptValue> (*)(std::span<const uint8_t>);
-
-#if KNX_FEATURE_DPT_CATALOGUE
-/**
- * @brief Catalog strings (`DptInfo::name` / `DptInfo::text`).
- *
- * The exporter and host tooling need the human-readable catalog; firmware does
- * not, and on a device the strings are pure flash cost for text nothing ever
- * reads.  Define KNX_DPT_CATALOG_STRINGS=0 to drop them (the pointers become
- * null and the string data disappears from the image).
- */
-#ifndef KNX_DPT_CATALOG_STRINGS
-#  define KNX_DPT_CATALOG_STRINGS 1
-#endif
-
-#if KNX_DPT_CATALOG_STRINGS
-#  define KNX_DPT_NAME(literal) literal
-#  define KNX_DPT_TEXT(literal) literal
-#else
-#  define KNX_DPT_NAME(literal) nullptr
-#  define KNX_DPT_TEXT(literal) nullptr
-#endif
-
-/**
- * @brief Metadata for one catalog datapoint type.
- *
- * Deliberately holds no encode/decode function pointers.  A table of them makes
- * every codec reachable from a single symbol, which defeats linker garbage
- * collection: a product using four datapoint types would still link all of
- * them.  encodeDptValue()/decodeDptValue() dispatch on `valueType` instead.
- */
-struct DptInfo {
-    DptId id{};
-    const char* name{nullptr};
-    const char* text{nullptr};
-    DptValue::Type valueType{DptValue::Type::Unsupported};
-    bool runtimeSupported{false};
-};
-#endif  // KNX_FEATURE_DPT_CATALOGUE
-
-/**
- * @brief Canonical on-the-wire payload width of a datapoint type, in bits.
- *
- * Sub-octet types (DPT 1/2/3) return 1, 2 and 4; everything else returns a
- * multiple of 8.  Returns 0 for a DPT whose width this stack does not know.
- *
- * This is the width the KNX Group Object Descriptor and the ETS `ObjectSize`
- * attribute are derived from, so it must not depend on an object's current
- * value — an unset 2-byte float is still a 2-byte object.
- */
-constexpr uint16_t dptPayloadBits(DptId id) noexcept {
-    switch (id.main) {
-        case DptMainType::Boolean:         return 1;
-        case DptMainType::Controlled1Bit:  return 2;
-        case DptMainType::Controlled3Bit:  return 4;
-        case DptMainType::Character:
-        case DptMainType::Unsigned8:
-        case DptMainType::Signed8:
-        case DptMainType::SceneNumber:
-        case DptMainType::SceneControl:
-        case DptMainType::HvacMode:
-        case DptMainType::Bitfield8:       return 8;
-        case DptMainType::Unsigned16:
-        case DptMainType::Signed16:
-        case DptMainType::Float2Byte:
-        case DptMainType::Bitfield16:      return 16;
-        case DptMainType::TimeOfDay:
-        case DptMainType::Date:            return 24;
-        case DptMainType::Unsigned32:
-        case DptMainType::Signed32:
-        case DptMainType::Float4Byte:
-        case DptMainType::AccessControl:   return 32;
-        case DptMainType::RgbColor:        return 24;
-        case DptMainType::String:          return 112;  // 14 octets
-        case DptMainType::DateTime:        return 64;   // 8 octets
-        case DptMainType::XyYColor:        return 48;   // 6 octets
-        case DptMainType::ColourTransitionXyY: return 64; // 8 octets
-        case DptMainType::ConverterStatus: return 16;   // 2 octets
-        case DptMainType::Unsupported:     break;
-    }
-    return 0;
-}
-
-/// Canonical payload width in whole octets, rounding sub-octet types up to 1.
-constexpr uint16_t dptPayloadOctets(DptId id) noexcept {
-    const uint16_t bits = dptPayloadBits(id);
-    return bits == 0 ? 0u : static_cast<uint16_t>((bits + 7u) / 8u);
-}
-
-/**
- * @brief Widest payload any catalog datapoint type occupies, in octets.
- *
- * Computed from the catalog itself rather than written down, so adding a wide
- * DPT cannot silently outgrow a buffer sized against it. Currently 14 (DPT 16,
- * the 14-character string).
- */
-consteval uint16_t maxCatalogPayloadOctets()
-{
-    uint16_t widest = 0;
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-    if (const uint16_t octets = dptPayloadOctets(dptids::symbol); octets > widest) {                            \
-        widest = octets;                                                                                        \
-    }
-#include "knx/application/dpt_catalog.inc"
-#undef KNX_DPT_CATALOG_ENTRY
-    return widest;
-}
-
-/**
- * @brief The families of datapoint type a build can configure out.
- *
- * Integer, boolean, scene, dimming (DPT 3) and HVAC mode types are always
- * built. The rest follow Kconfig: KNX_DPT_FLOAT (DPT 9, 14), KNX_DPT_TIME
- * (10, 11, 19), KNX_DPT_STRING (4, 16), KNX_DPT_COLOUR (232, 242-244) and
- * KNX_DPT_ACCESS (15).
- */
-constexpr bool dptIsFloatFamily(DptId id) noexcept
-{
-    return id.main == DptMainType::Float2Byte || id.main == DptMainType::Float4Byte;
-}
-constexpr bool dptIsTimeFamily(DptId id) noexcept
-{
-    return id.main == DptMainType::TimeOfDay || id.main == DptMainType::Date || id.main == DptMainType::DateTime;
-}
-constexpr bool dptIsStringFamily(DptId id) noexcept
-{
-    return id.main == DptMainType::Character || id.main == DptMainType::String;
-}
-constexpr bool dptIsColourFamily(DptId id) noexcept
-{
-    return id.main == DptMainType::RgbColor || id.main == DptMainType::XyYColor
-        || id.main == DptMainType::ColourTransitionXyY || id.main == DptMainType::ConverterStatus;
-}
-constexpr bool dptIsAccessFamily(DptId id) noexcept
-{
-    return id.main == DptMainType::AccessControl;
-}
-
-/// True when the codec of @p id's family is part of this build.
-constexpr bool dptFamilyEnabled(DptId id) noexcept
-{
-    return (KNX_FEATURE_DPT_FLOAT || !dptIsFloatFamily(id))
-        && (KNX_FEATURE_DPT_TIME || !dptIsTimeFamily(id))
-        && (KNX_FEATURE_DPT_STRING || !dptIsStringFamily(id))
-        && (KNX_FEATURE_DPT_COLOUR || !dptIsColourFamily(id))
-        && (KNX_FEATURE_DPT_ACCESS || !dptIsAccessFamily(id));
-}
-
-/**
- * @brief The runtime value type a datapoint type is carried as, from the id alone.
- *
- * Every catalogue entry sharing a DptValue::Type shares its codec, so the type
- * follows from the main type, with the few sub-type exceptions below. This is
- * what the product layer compiles into its descriptors, and what the dynamic
- * encode/decode paths use when the run-time catalogue (KNX_ENABLE_DPT_CATALOGUE)
- * is not built. Returns Unsupported for a main type this stack has no codec
- * for. It does not look at the build's families: see dptFamilyEnabled().
- */
-constexpr DptValue::Type dptValueTypeFor(DptId dpt) noexcept
-{
-    switch (dpt.main) {
-        case DptMainType::Boolean:
-            return DptValue::Type::Boolean;
-        case DptMainType::Controlled1Bit:
-            return DptValue::Type::Controlled1Bit;
-        case DptMainType::Controlled3Bit:
-            return DptValue::Type::Controlled3Bit;
-        case DptMainType::Character:
-            return DptValue::Type::Character;
-        case DptMainType::Unsigned8:
-            return DptValue::Type::Unsigned8;
-        case DptMainType::Signed8:
-            return DptValue::Type::Signed8;
-        case DptMainType::Unsigned16:
-            return DptValue::Type::Unsigned16;
-        case DptMainType::Signed16:
-            return DptValue::Type::Signed16;
-        case DptMainType::Float2Byte:
-            return DptValue::Type::Float2Byte;
-        case DptMainType::TimeOfDay:
-            return DptValue::Type::TimeOfDay;
-        case DptMainType::Date:
-            return DptValue::Type::Date;
-        case DptMainType::Unsigned32:
-            return DptValue::Type::Unsigned32;
-        case DptMainType::Signed32:
-            return DptValue::Type::Signed32;
-        case DptMainType::Float4Byte:
-            return DptValue::Type::Float4Byte;
-        case DptMainType::AccessControl:
-            return DptValue::Type::AccessControl;
-        case DptMainType::String:
-            return DptValue::Type::String;
-        case DptMainType::SceneNumber:
-            return DptValue::Type::SceneNumber;
-        case DptMainType::SceneControl:
-            return DptValue::Type::SceneControl;
-        case DptMainType::DateTime:
-            return DptValue::Type::DateTime;
-        case DptMainType::HvacMode:
-            // Only DPT-20.102 (and the bare main type) carry the typed
-            // Dpt20Mode enum; every other DPT-20 sub-type is transported as a
-            // raw byte (see dpt_catalog.inc), so its runtime value type is
-            // Unsigned8 to match the port's uint8_t storage.
-            return (dpt.sub == 0 || dpt.sub == 102) ? DptValue::Type::HvacMode : DptValue::Type::Unsigned8;
-        case DptMainType::Bitfield8:
-            return DptValue::Type::Unsigned8;
-        case DptMainType::Bitfield16:
-            return DptValue::Type::Unsigned16;
-        case DptMainType::RgbColor:
-            return DptValue::Type::RgbColor;
-        case DptMainType::XyYColor:
-            return DptValue::Type::XyYColor;
-        case DptMainType::ColourTransitionXyY:
-            return DptValue::Type::ColourTransitionXyY;
-        case DptMainType::ConverterStatus:
-            return DptValue::Type::ConverterStatus;
-        case DptMainType::Unsupported:
-            break;
-    }
-    return DptValue::Type::Unsupported;
-}
-
-#if KNX_FEATURE_DPT_CATALOGUE
-const DptInfo* lookupDptInfo(DptId id);
-const DptInfo* dptRegistryEntries();
-size_t dptRegistrySize();
-#endif
-bool supportsDpt(DptId id);
-bool dptValueMatches(DptId id, const DptValue& value);
-util::Result<size_t> encodeDptValue(DptId id, const DptValue& value, std::span<uint8_t> data);
-util::Result<DptValue> decodeDptValue(DptId id, std::span<const uint8_t> data);
-
-/// Extract a scalar magnitude from a DPT value for change-threshold comparison.
-/// Returns true and writes the value (in engineering units) for numeric types
-/// (bool, (un)signed 8/16/32, 2- and 4-byte float, character, scene number);
-/// returns false for non-scalar types (strings, colours, date/time, …), which
-/// callers treat as "any byte change counts as a change".
-#if KNX_FEATURE_DPT_FLOAT
-bool dptValueAsScalar(const DptValue& value, double& out);
-#endif
-
-/// Integer magnitude of a boolean or (un)signed 8/16/32-bit value, for the
-/// integer change threshold of a build without KNX_DPT_FLOAT (no double
-/// arithmetic). False for every other type.
-bool dptValueAsInteger(const DptValue& value, int64_t& out);
-
-template <typename>
-struct DependentFalse : std::false_type {};
-
-/**
- * @brief Codec traits of one catalogue type, specialised per catalogue entry.
- *
- * The primary template is what a tag without a specialisation gets: the tag of
- * a type whose family is configured out of the build, or not a catalogue tag
- * at all. Using it is a compile error that names the Kconfig symbol to enable.
- */
-template <typename Tag>
-struct DptTraits {
-    static_assert(!std::is_base_of_v<detail::DptFamilyOffFloat, Tag>,
-                  "DPT 9 and 14 (floating point) are not part of this build: enable KNX_DPT_FLOAT (CONFIG_KNX_DPT_FLOAT=y)");
-    static_assert(!std::is_base_of_v<detail::DptFamilyOffTime, Tag>,
-                  "DPT 10, 11 and 19 (time and date) are not part of this build: enable KNX_DPT_TIME (CONFIG_KNX_DPT_TIME=y)");
-    static_assert(!std::is_base_of_v<detail::DptFamilyOffString, Tag>,
-                  "DPT 4 and 16 (character and string) are not part of this build: enable KNX_DPT_STRING (CONFIG_KNX_DPT_STRING=y)");
-    static_assert(!std::is_base_of_v<detail::DptFamilyOffColour, Tag>,
-                  "DPT 232 and 242-244 (colour) are not part of this build: enable KNX_DPT_COLOUR (CONFIG_KNX_DPT_COLOUR=y)");
-    static_assert(!std::is_base_of_v<detail::DptFamilyOffAccess, Tag>,
-                  "DPT 15 (access identification) is not part of this build: enable KNX_DPT_ACCESS (CONFIG_KNX_DPT_ACCESS=y)");
-    static_assert(std::is_base_of_v<detail::DptFamilyOff, Tag>,
-                  "DptTraits needs a tag from knx::application::dpttags");
-
-    // Placeholders so that the one static_assert above is the only diagnostic.
-    using value_type = int;
-    static inline constexpr DptId kId{};
-    static inline constexpr DptValue::Type kValueType = DptValue::Type::Unsupported;
+/// DPT 206 (03_07_02 §4.12), U16N8: a mode and when it takes over.
+struct Dpt206Value {
+    uint16_t delayMinutes{0};  ///< 0 = undefined
+    uint8_t mode{0};           ///< of the enumeration the sub-type names, 0 = undefined
 };
 
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-template <> \
-struct DptTraits<dpttags::symbol> { \
-    using value_type = cppType; \
-    static inline constexpr DptId kId = dptids::symbol; \
-    static inline constexpr DptValue::Type kValueType = DptValue::Type::valueType; \
-\
-    static util::Result<size_t> encode(value_type value, std::span<uint8_t> data); \
-    static util::Result<value_type> decode(std::span<const uint8_t> data); \
-    static util::Result<size_t> encodeDynamic(const DptValue& value, std::span<uint8_t> data); \
-    static util::Result<DptValue> decodeDynamic(std::span<const uint8_t> data); \
-};
-#include "knx/application/dpt_catalog.inc"
-#undef KNX_DPT_CATALOG_ENTRY
-
-template <DptMainType>
-struct DptMainTypeTraits;
-
-template <typename DptTag>
-inline bool dptValueMatchesExact(const DptValue& value)
-{
-    return value.type() == DptTraits<DptTag>::kValueType;
-}
-
-template <typename DptTag>
-inline DptValue makeDptValue(typename DptTraits<DptTag>::value_type value)
-{
-    return DptValue(value);
-}
-
-template <typename DptTag>
-inline util::Result<typename DptTraits<DptTag>::value_type> dptValueAs(const DptValue& value)
-{
-    if (!dptValueMatchesExact<DptTag>(value)) {
-        return util::ErrorCode::OperationNotSupported;
-    }
-
-    using ValueType = typename DptTraits<DptTag>::value_type;
-    const auto* stored = value.template tryGet<ValueType>();
-    if (stored == nullptr) {
-        return util::ErrorCode::OperationNotSupported;
-    }
-
-    return *stored;
-}
-
-template <>
-struct DptMainTypeTraits<DptMainType::Boolean> {
-    using value_type = bool;
-    static inline constexpr DptId kId{DptMainType::Boolean, 0};
-    static inline constexpr DptValue::Type kValueType = DptValue::Type::Boolean;
-
-    static util::Result<size_t> encode(value_type value, std::span<uint8_t> data)
-    {
-        return DptTraits<dpttags::Bool>::encode(value, data);
-    }
-
-    static util::Result<value_type> decode(std::span<const uint8_t> data)
-    {
-        return DptTraits<dpttags::Bool>::decode(data);
-    }
+/// DPT 217.001 DPT_Version, U5U5U6.
+struct Dpt217Value {
+    uint8_t magic{0};     ///< 0…31
+    uint8_t version{0};   ///< 0…31
+    uint8_t revision{0};  ///< 0…63
 };
 
-template <>
-struct DptMainTypeTraits<DptMainType::Unsigned8> {
-    using value_type = uint8_t;
-    static inline constexpr DptId kId{DptMainType::Unsigned8, 0};
-    static inline constexpr DptValue::Type kValueType = DptValue::Type::Unsigned8;
-
-    static util::Result<size_t> encode(value_type value, std::span<uint8_t> data)
-    {
-        return DptTraits<dpttags::Unsigned8>::encode(value, data);
-    }
-
-    static util::Result<value_type> decode(std::span<const uint8_t> data)
-    {
-        return DptTraits<dpttags::Unsigned8>::decode(data);
-    }
+/// DPT 219.001 DPT_AlarmInfo (03_07_02 §3.29), U8N8N8N8B8B8.
+struct Dpt219Value {
+    uint8_t logNumber{0};
+    uint8_t alarmPriority{0};     ///< 0 = highest … 2, 3 = void (DPT_Priority)
+    uint8_t applicationArea{0};   ///< DPT_ApplicationArea
+    uint8_t errorClass{0};        ///< of the application area
+    bool ackSupported{false};
+    bool timeStampSupported{false};
+    bool alarmTextSupported{false};
+    bool errorCodeSupported{false};
+    bool inAlarm{false};
+    bool unacknowledged{false};
+    bool locked{false};
 };
 
-#if KNX_FEATURE_DPT_FLOAT
-template <>
-struct DptMainTypeTraits<DptMainType::Float2Byte> {
-    using value_type = float;
-    static inline constexpr DptId kId{DptMainType::Float2Byte, 0};
-    static inline constexpr DptValue::Type kValueType = DptValue::Type::Float2Byte;
-
-    static util::Result<size_t> encode(value_type value, std::span<uint8_t> data)
-    {
-        return DptTraits<dpttags::Float2Byte>::encode(value, data);
-    }
-
-    static util::Result<value_type> decode(std::span<const uint8_t> data)
-    {
-        return DptTraits<dpttags::Float2Byte>::decode(data);
-    }
+/// DPT 221.001 DPT_SerNum (03_07_02 §3.30), N16U32.
+struct Dpt221Value {
+    uint16_t manufacturer{0};
+    uint32_t number{0};
 };
-#endif
+
+/// DPT 222 (03_07_02 §4.23), F16F16F16: three setpoints or setpoint shifts.
+/// A NaN is "invalid data" (7FFFh), as in DPT 9.
+struct Dpt222Value {
+    float comfort{0.0f};
+    float standby{0.0f};
+    float economy{0.0f};
+};
+
+/// DPT 225, U16U8: a time and an 8-bit value (a percentage, or a tariff).
+struct Dpt225Value {
+    uint16_t time{0};  ///< in the unit of the sub-type: 100 ms (225.001, .002), minutes (.003)
+    uint8_t value{0};
+};
+
+/// DPT 235.001 DPT_Tariff_ActiveEnergy (03_07_02 §3.48), V32U8r6B2. The two
+/// validity bits are 1 for "not valid" on the bus; here they are what they say.
+struct Dpt235Value {
+    int32_t energyWh{0};
+    uint8_t tariff{0};       ///< 0…254
+    bool energyValid{true};
+    bool tariffValid{true};
+};
+
+/// DPT 238 (03_07_02 §3.50, §6), B2U6: two flags and a 6-bit number. In
+/// 238.001 the number is the scene, b6 "not active" and b7 "storage disabled";
+/// in 238.600 it is the DALI address, b6 "lamp failure", b7 "ballast failure".
+struct Dpt238Value {
+    uint8_t number{0};  ///< 0…63
+    bool bit6{false};
+    bool bit7{false};
+};
+
+/// DPT 249.600 (03_07_02 §6.16), U16U16U8r5B3.
+struct Dpt249Value {
+    uint16_t timePeriod{0};         ///< transition time, 100 ms units
+    uint16_t colourTemperature{0};  ///< K
+    uint8_t brightness{0};          ///< as DPT 5.001
+    bool timePeriodValid{false};
+    bool colourTemperatureValid{false};
+    bool brightnessValid{false};
+};
+
+/// DPT 250.600 (03_07_02 §6.17). A step is a DPT 3 value: control = increase,
+/// stepCode 1…7, 0 = stop.
+struct Dpt250Value {
+    Dpt3Value colourTemperature{};
+    Dpt3Value brightness{};
+    bool colourTemperatureValid{false};
+    bool brightnessValid{false};
+};
+
+/// DPT 251.600 DPT_Colour_RGBW (03_07_02 §6.18), U8U8U8U8r8r4B4.
+struct Dpt251Value {
+    uint8_t red{0};
+    uint8_t green{0};
+    uint8_t blue{0};
+    uint8_t white{0};
+    bool redValid{false};
+    bool greenValid{false};
+    bool blueValid{false};
+    bool whiteValid{false};
+};
+
+/// DPT 252.600 DPT_Relative_Control_RGBW (03_07_02 §6.19); steps as in DPT 250.
+struct Dpt252Value {
+    Dpt3Value red{};
+    Dpt3Value green{};
+    Dpt3Value blue{};
+    Dpt3Value white{};
+    bool redValid{false};
+    bool greenValid{false};
+    bool blueValid{false};
+    bool whiteValid{false};
+};
+
+/// DPT 253.600 DPT_Relative_Control_xyY (03_07_02 §6.20); steps as in DPT 250.
+struct Dpt253Value {
+    Dpt3Value saturation{};
+    Dpt3Value colour{};
+    Dpt3Value brightness{};
+    bool saturationValid{false};
+    bool colourValid{false};
+    bool brightnessValid{false};
+};
+
+/// DPT 254.600 DPT_Relative_Control_RGB (03_07_02 §6.21); steps as in DPT 250.
+struct Dpt254Value {
+    Dpt3Value red{};
+    Dpt3Value green{};
+    Dpt3Value blue{};
+};
+
+/// DPT 255.001 DPT_GeographicalLocation (03_07_02 §3.52), F32F32, in degrees.
+struct Dpt255Value {
+    float longitude{0.0f};
+    float latitude{0.0f};
+};
+
+// ─── Codecs ──────────────────────────────────────────────────────────────────
 
 /**
  * @brief DPT 1 - Boolean
  */
-class Dpt1 {
-public:
+struct Dpt1 {
+    using Value = bool;
+    static constexpr DptFormat kFormat{1, DptNumeric::Unsigned};
     static util::Result<size_t> encode(bool value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, bool& value);
 };
@@ -888,8 +454,9 @@ public:
 /**
  * @brief DPT 5 - Unsigned integer (0-255)
  */
-class Dpt5 {
-public:
+struct Dpt5 {
+    using Value = uint8_t;
+    static constexpr DptFormat kFormat{8, DptNumeric::Unsigned};
     static util::Result<size_t> encode(uint8_t value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, uint8_t& value);
 };
@@ -902,8 +469,9 @@ public:
  * quiet NaN and a NaN encodes to it. ±Inf and values outside
  * [-671 088.64 … 670 433.28] are rejected.
  */
-class Dpt9 {
-public:
+struct Dpt9 : DptFamilyFloat {
+    using Value = float;
+    static constexpr DptFormat kFormat{16, DptNumeric::Float16};
     static util::Result<size_t> encode(float value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, float& value);
 };
@@ -914,10 +482,10 @@ public:
  * 2 bits: control (bit 1) + value (bit 0)
  * Used for controlled switching with priority override
  */
-class Dpt2 {
-public:
+struct Dpt2 {
+    static constexpr DptFormat kFormat{2};
     using Value = Dpt2Value;
-    
+
     static util::Result<size_t> encode(bool control, bool value, std::span<uint8_t> data);
     static util::Result<size_t> encode(const Value& val, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
@@ -929,10 +497,10 @@ public:
  * 4 bits: control (bit 3) + step code (bits 0-2)
  * Used for increase/decrease control (dimming, blinds)
  */
-class Dpt3 {
-public:
+struct Dpt3 {
+    static constexpr DptFormat kFormat{4};
     using Value = Dpt3Value;
-    
+
     static util::Result<size_t> encode(bool control, uint8_t stepCode, std::span<uint8_t> data);
     static util::Result<size_t> encode(const Value& val, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
@@ -943,8 +511,9 @@ public:
  * 
  * 8 bits: ASCII character (ISO-8859-1)
  */
-class Dpt4 {
-public:
+struct Dpt4 : DptFamilyString {
+    using Value = char;
+    static constexpr DptFormat kFormat{8, DptNumeric::Unsigned};
     static util::Result<size_t> encode(char value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, char& value);
 };
@@ -954,8 +523,9 @@ public:
  * 
  * Used for relative values, percentages with sign
  */
-class Dpt6 {
-public:
+struct Dpt6 {
+    using Value = int8_t;
+    static constexpr DptFormat kFormat{8, DptNumeric::Signed};
     static util::Result<size_t> encode(int8_t value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, int8_t& value);
 };
@@ -965,8 +535,9 @@ public:
  * 
  * Used for counters, time periods in ms
  */
-class Dpt7 {
-public:
+struct Dpt7 {
+    using Value = uint16_t;
+    static constexpr DptFormat kFormat{16, DptNumeric::Unsigned};
     static util::Result<size_t> encode(uint16_t value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, uint16_t& value);
 };
@@ -976,8 +547,9 @@ public:
  * 
  * Used for delta values, pulses
  */
-class Dpt8 {
-public:
+struct Dpt8 {
+    using Value = int16_t;
+    static constexpr DptFormat kFormat{16, DptNumeric::Signed};
     static util::Result<size_t> encode(int16_t value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, int16_t& value);
 };
@@ -989,10 +561,10 @@ public:
  * Day: 0 = no day, 1 = Monday … 7 = Sunday; hour 0…23, minutes 0…59,
  * seconds 0…59. Reserved bits are sent as 0 and ignored on reception.
  */
-class Dpt10 {
-public:
+struct Dpt10 : DptFamilyTime {
+    static constexpr DptFormat kFormat{24};
     using Value = Dpt10Value;
-    
+
     static util::Result<size_t> encode(const Value& time, std::span<uint8_t> data);
     static util::Result<size_t> encode(uint8_t dayOfWeek, uint8_t hour, uint8_t minute, uint8_t second, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& time);
@@ -1006,10 +578,10 @@ public:
  * Day: 1-31, Month: 1-12, Year: 0-99 (century rule of 03_07_02 §3.12:
  * 90…99 = 1990…1999, 0…89 = 2000…2089; see Dpt11Value::fullYear()).
  */
-class Dpt11 {
-public:
+struct Dpt11 : DptFamilyTime {
+    static constexpr DptFormat kFormat{24};
     using Value = Dpt11Value;
-    
+
     static util::Result<size_t> encode(const Value& date, std::span<uint8_t> data);
     static util::Result<size_t> encode(uint8_t day, uint8_t month, uint8_t year, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& date);
@@ -1025,10 +597,10 @@ public:
  * non-zero minutes or seconds is rejected. The six reserved bits of the last
  * octet must be 0 (Note 15: "Receivers shall check these bits to be 0").
  */
-class Dpt19 {
-public:
+struct Dpt19 : DptFamilyTime {
+    static constexpr DptFormat kFormat{64};
     using Value = Dpt19Value;
-    
+
     static util::Result<size_t> encode(const Value& datetime, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& datetime);
 };
@@ -1039,8 +611,9 @@ public:
  * 4 bytes: Unsigned integer 0 to 4,294,967,295
  * Used for counters, time periods in seconds
  */
-class Dpt12 {
-public:
+struct Dpt12 {
+    using Value = uint32_t;
+    static constexpr DptFormat kFormat{32, DptNumeric::Unsigned};
     static util::Result<size_t> encode(uint32_t value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, uint32_t& value);
 };
@@ -1051,8 +624,9 @@ public:
  * 4 bytes: Signed integer -2,147,483,648 to 2,147,483,647
  * Used for delta values, flow rates
  */
-class Dpt13 {
-public:
+struct Dpt13 {
+    using Value = int32_t;
+    static constexpr DptFormat kFormat{32, DptNumeric::Signed};
     static util::Result<size_t> encode(int32_t value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, int32_t& value);
 };
@@ -1063,8 +637,9 @@ public:
  * 4 bytes: IEEE 754 single precision floating point
  * Used for physical values (temperature, pressure, etc.)
  */
-class Dpt14 {
-public:
+struct Dpt14 : DptFamilyFloat {
+    using Value = float;
+    static constexpr DptFormat kFormat{32, DptNumeric::Float32};
     static util::Result<size_t> encode(float value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, float& value);
 };
@@ -1075,8 +650,9 @@ public:
  * 14 octets A112 (03_07_02 §3.17): up to 14 characters, unused trailing
  * octets set to NUL. A 14-character string has no terminator on the wire.
  */
-class Dpt16 {
-public:
+struct Dpt16 : DptFamilyString {
+    using Value = std::string;
+    static constexpr DptFormat kFormat{112};
     static util::Result<size_t> encode(const std::string& value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, std::string& value);
 };
@@ -1087,10 +663,10 @@ public:
  * 1 octet r2U6: [0 0 S S S S S S], scene number 0…63. The two reserved bits
  * are sent as 0 and ignored on reception.
  */
-class Dpt17 {
-public:
+struct Dpt17 {
+    static constexpr DptFormat kFormat{8};
     using Value = Dpt17Value;
-    
+
     static util::Result<size_t> encode(uint8_t sceneNumber, std::span<uint8_t> data);
     static util::Result<size_t> encode(const Value& scene, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& scene);
@@ -1103,10 +679,10 @@ public:
  * Each digit 0…9; E = detection error, P = permission, D = read direction,
  * C = encryption, Index 0…15.
  */
-class Dpt15 {
-public:
+struct Dpt15 : DptFamilyAccess {
+    static constexpr DptFormat kFormat{32};
     using Value = Dpt15Value;
-    
+
     static util::Result<size_t> encode(const Value& access, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& access);
 };
@@ -1118,8 +694,8 @@ public:
  * Bit 7: 0=activate scene, 1=learn scene
  * Bits 5-0: Scene number (0-63)
  */
-class Dpt18 {
-public:
+struct Dpt18 {
+    static constexpr DptFormat kFormat{8};
     using Value = Dpt18Value;
 
     static util::Result<size_t> encode(const Value& scene, std::span<uint8_t> data);
@@ -1133,8 +709,8 @@ public:
  * 
  * 1 byte: HVAC operating mode
  */
-class Dpt20 {
-public:
+struct Dpt20 {
+    static constexpr DptFormat kFormat{8};
     using Mode = Dpt20Mode;
     using Value = Mode;
 
@@ -1147,8 +723,8 @@ public:
  * 
  * 3 bytes: Red, Green, Blue (0-255 each)
  */
-class Dpt232 {
-public:
+struct Dpt232 : DptFamilyColour {
+    static constexpr DptFormat kFormat{24};
     using Value = Dpt232Value;
 
     static util::Result<size_t> encode(const Value& color, std::span<uint8_t> data);
@@ -1163,10 +739,10 @@ public:
  * 6 octets U16U16U8r6B2: x, y, brightness, then [0 0 0 0 0 0 C B] with
  * C = colour (x/y) valid and B = brightness valid.
  */
-class Dpt242 {
-public:
+struct Dpt242 : DptFamilyColour {
+    static constexpr DptFormat kFormat{48};
     using Value = Dpt242Value;
-    
+
     static util::Result<size_t> encode(const Value& color, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& color);
 };
@@ -1179,8 +755,8 @@ public:
  * (Time Period, x-axis, y-axis, Brightness) and xknx; the octet diagram in
  * the same clause is typeset ambiguously.
  */
-class Dpt243 {
-public:
+struct Dpt243 : DptFamilyColour {
+    static constexpr DptFormat kFormat{64};
     using Value = Dpt243Value;
 
     static util::Result<size_t> encode(const Value& transition, std::span<uint8_t> data);
@@ -1193,13 +769,262 @@ public:
  * 2 octets N4B4N2N2N2N2: [CM(4) 0 0 HS1 HS0] [FP(2) DP(2) PP(2) CF(2)].
  * Reserved values (CM 10…15, FP/DP/PP/CF 3, HS bits 2/3) are rejected.
  */
-class Dpt244 {
-public:
+struct Dpt244 : DptFamilyColour {
+    static constexpr DptFormat kFormat{16};
     using Value = Dpt244Value;
 
     static util::Result<size_t> encode(const Value& status, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, Value& status);
 };
+
+/// An 8-bit enumeration (N8) without an enum of its own: DPT 20 other than 20.102.
+struct DptEnum8 {
+    using Value = uint8_t;
+    static constexpr DptFormat kFormat{8};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 21, B8: a set of 8 flags, bit 0 is the least significant.
+struct Dpt21 {
+    using Value = uint8_t;
+    static constexpr DptFormat kFormat{8};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 22, B16: a set of 16 flags.
+struct Dpt22 {
+    using Value = uint16_t;
+    static constexpr DptFormat kFormat{16};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 23, N2: an enumeration of 0…3.
+struct Dpt23 {
+    using Value = uint8_t;
+    static constexpr DptFormat kFormat{2};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 25.1000 DPT_DoubleNibble, U4U4, as the octet: busy repetitions in the high nibble, nack in the low.
+struct Dpt25 {
+    using Value = uint8_t;
+    static constexpr DptFormat kFormat{8};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 26.001 DPT_SceneInfo.
+struct Dpt26 {
+    using Value = Dpt26Value;
+    static constexpr DptFormat kFormat{8};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 27.001 DPT_CombinedInfoOnOff, B32: 16 states (bits 0…15) and their 16 validity bits (16…31).
+struct Dpt27 {
+    using Value = uint32_t;
+    static constexpr DptFormat kFormat{32};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 29, V64: electrical energy.
+struct Dpt29 {
+    using Value = int64_t;
+    static constexpr DptFormat kFormat{64, DptNumeric::Signed};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 30.1010 DPT_Channel_Activation_24, B24; bit n is channel n + 1.
+struct Dpt30 {
+    using Value = uint32_t;
+    static constexpr DptFormat kFormat{24};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 206: next mode and delay.
+struct Dpt206 {
+    using Value = Dpt206Value;
+    static constexpr DptFormat kFormat{24};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 217.001 DPT_Version.
+struct Dpt217 {
+    using Value = Dpt217Value;
+    static constexpr DptFormat kFormat{16};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 219.001 DPT_AlarmInfo.
+struct Dpt219 {
+    using Value = Dpt219Value;
+    static constexpr DptFormat kFormat{48};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 221.001 DPT_SerNum.
+struct Dpt221 {
+    using Value = Dpt221Value;
+    static constexpr DptFormat kFormat{48};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 222: three DPT 9 values.
+struct Dpt222 : DptFamilyFloat {
+    using Value = Dpt222Value;
+    static constexpr DptFormat kFormat{48};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 225: time and value.
+struct Dpt225 {
+    using Value = Dpt225Value;
+    static constexpr DptFormat kFormat{24};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 235.001 DPT_Tariff_ActiveEnergy.
+struct Dpt235 {
+    using Value = Dpt235Value;
+    static constexpr DptFormat kFormat{48};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 238: DPT_SceneConfig, DPT_DALI_Diagnostics.
+struct Dpt238 {
+    using Value = Dpt238Value;
+    static constexpr DptFormat kFormat{8};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 249.600 DPT_Brightness_Colour_Temperature_Transition.
+struct Dpt249 : DptFamilyColour {
+    using Value = Dpt249Value;
+    static constexpr DptFormat kFormat{48};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 250.600 DPT_Brightness_Colour_Temperature_Control.
+struct Dpt250 : DptFamilyColour {
+    using Value = Dpt250Value;
+    static constexpr DptFormat kFormat{24};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 251.600 DPT_Colour_RGBW.
+struct Dpt251 : DptFamilyColour {
+    using Value = Dpt251Value;
+    static constexpr DptFormat kFormat{48};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 252.600 DPT_Relative_Control_RGBW.
+struct Dpt252 : DptFamilyColour {
+    using Value = Dpt252Value;
+    static constexpr DptFormat kFormat{40};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 253.600 DPT_Relative_Control_xyY.
+struct Dpt253 : DptFamilyColour {
+    using Value = Dpt253Value;
+    static constexpr DptFormat kFormat{32};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 254.600 DPT_Relative_Control_RGB.
+struct Dpt254 : DptFamilyColour {
+    using Value = Dpt254Value;
+    static constexpr DptFormat kFormat{24};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+/// DPT 255.001 DPT_GeographicalLocation.
+struct Dpt255 : DptFamilyFloat {
+    using Value = Dpt255Value;
+    static constexpr DptFormat kFormat{64};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+};
+
+// ─── Catalogue ───────────────────────────────────────────────────────────────
+
+/// The standard's datapoint types by name. An alias costs nothing, and one of a
+/// family that is configured out fails where it is used, naming the symbol.
+namespace dpt {
+
+#define KNX_DPT_CATALOG_ENTRY(symbol, mainNumber, subNumber, codecType, shortName, description) \
+using symbol = DptType<codecType, mainNumber, subNumber>;
+#include "knx/application/dpt_catalog.inc"
+#undef KNX_DPT_CATALOG_ENTRY
+
+} // namespace dpt
+
+/// Widest value of the catalogue in this build, in octets.
+consteval uint8_t maxCatalogPayloadOctets()
+{
+    uint8_t widest = 0;
+#define KNX_DPT_CATALOG_ENTRY(symbol, mainNumber, subNumber, codecType, shortName, description) \
+    if (dptCodecEnabled<codecType> && codecType::kFormat.octets() > widest) {                   \
+        widest = codecType::kFormat.octets();                                                   \
+    }
+#include "knx/application/dpt_catalog.inc"
+#undef KNX_DPT_CATALOG_ENTRY
+    return widest;
+}
+
+#if KNX_FEATURE_DPT_CATALOGUE
+/**
+ * @brief Catalogue strings (`DptInfo::name` / `DptInfo::text`).
+ *
+ * The exporter and host tooling need the human-readable catalogue; firmware
+ * does not. Define KNX_DPT_CATALOG_STRINGS=0 to drop them (null pointers).
+ */
+#ifndef KNX_DPT_CATALOG_STRINGS
+#  define KNX_DPT_CATALOG_STRINGS 1
+#endif
+
+#if KNX_DPT_CATALOG_STRINGS
+#  define KNX_DPT_NAME(literal) literal
+#  define KNX_DPT_TEXT(literal) literal
+#else
+#  define KNX_DPT_NAME(literal) nullptr
+#  define KNX_DPT_TEXT(literal) nullptr
+#endif
+
+/// One entry of the run-time catalogue.
+struct DptInfo {
+    DptDescriptor dpt{};
+    const char* name{nullptr};
+    const char* text{nullptr};
+};
+
+std::span<const DptInfo> dptCatalogue();
+/// The entry of @p id, else the main type's own (sub 0), else nullptr.
+const DptInfo* lookupDptInfo(DptId id);
+#endif  // KNX_FEATURE_DPT_CATALOGUE
 
 } // namespace application
 } // namespace knx

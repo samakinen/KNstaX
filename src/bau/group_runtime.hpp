@@ -81,14 +81,13 @@ public:
     application::GroupObject* groupObject(GroupObjectIndex index);
     const application::GroupObject* groupObject(GroupObjectIndex index) const;
     GroupObjectIndex addGroupObject(const GroupAddress& address,
-                                    application::DptId dpt,
+                                    application::DptDescriptor dpt,
                                     const application::GroupObjectFlags& flags);
     util::Result<void> bindGroupObjectToAddress(GroupObjectIndex index, const GroupAddress& address);
     bool isGroupObjectValid(GroupObjectIndex index) const;
     size_t groupObjectAssociationCount(GroupObjectIndex index) const;
     bool isGroupObjectLinked(GroupObjectIndex index) const;
-    util::Result<application::DptValue> groupObjectValue(GroupObjectIndex index) const;
-    util::Result<void> setGroupObjectValue(GroupObjectIndex index, const application::DptValue& value);
+    util::Result<void> setGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value);
     util::Result<void> requestGroupObjectValue(GroupObjectIndex index);
     void setGroupObjectWriteCallback(GroupObjectWriteCallback callback);
     void setGroupObjectReadCallback(GroupObjectReadCallback callback);

@@ -87,12 +87,9 @@ uint16_t readU16(std::span<const uint8_t> data)
 /// property of the APCI encoding, not of the value handed to the GO server.
 size_t expectedValueOctets(const application::GroupObject& object)
 {
-    const uint16_t bits = application::dptPayloadBits(object.dptId());
-    if (bits == 0) {
-        // Unknown datapoint: accept whatever the object is already carrying.
-        return object.getRawValue().size();
-    }
-    return bits < 8u ? 1u : static_cast<size_t>(bits) / 8u;
+    const uint8_t octets = object.dpt().format.octets();
+    // Unknown datapoint: accept whatever the object is already carrying.
+    return octets == 0u ? object.getRawValue().size() : octets;
 }
 
 } // namespace
@@ -196,8 +193,8 @@ util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnost
                 (void)result.data.push_back(static_cast<uint8_t>(config >> 8));
                 (void)result.data.push_back(static_cast<uint8_t>(config & 0xFFu));
                 (void)result.data.push_back(object->valueFieldType());
-                (void)result.data.push_back(static_cast<uint8_t>(dpt.mainNumber() >> 8));
-                (void)result.data.push_back(static_cast<uint8_t>(dpt.mainNumber() & 0xFFu));
+                (void)result.data.push_back(static_cast<uint8_t>(dpt.main >> 8));
+                (void)result.data.push_back(static_cast<uint8_t>(dpt.main & 0xFFu));
                 (void)result.data.push_back(static_cast<uint8_t>(dpt.sub >> 8));
                 (void)result.data.push_back(static_cast<uint8_t>(dpt.sub & 0xFFu));
                 return result;

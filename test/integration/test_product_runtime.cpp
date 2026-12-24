@@ -42,11 +42,11 @@ datalink::LDataFrame decodeTp1Frame(std::span<const uint8_t> raw)
     return frame;
 }
 
-template <typename DptTag, typename ValueT>
-std::vector<uint8_t> encodePayload(ValueT value)
+template <application::DatapointType DptT>
+std::vector<uint8_t> encodePayload(const typename DptT::value_type& value)
 {
     std::array<uint8_t, 16> buffer{};
-    const auto encoded = application::DptTraits<DptTag>::encode(value, std::span<uint8_t>(buffer));
+    const auto encoded = DptT::encode(value, std::span<uint8_t>(buffer));
     TEST_ASSERT_TRUE(encoded.isOk());
     return std::vector<uint8_t>(buffer.begin(), buffer.begin() + encoded.value());
 }
@@ -81,15 +81,13 @@ enum class SwitchPort : uint16_t {
 };
 
 using RelayCommandPort = CommandPort<SwitchPort::RelayCommand,
-                                     bool,
                                      "relay_command",
                                      "Relay command",
-                                     dptids::Switch>;
+                                     dpt::Switch>;
 using RelayStatePort = StatePort<SwitchPort::RelayState,
-                                 bool,
                                  "relay_state",
                                  "Relay state",
-                                 dptids::Switch,
+                                 dpt::Switch,
                                  true>;
 
 constexpr auto kSwitchDefinition =
@@ -117,22 +115,19 @@ enum class ThermostatPort : uint16_t {
 };
 
 using SetpointPort = StateInOutPort<ThermostatPort::Setpoint,
-                                    float,
                                     "setpoint_temperature",
                                     "Setpoint temperature",
-                                    dptids::Temperature,
+                                    dpt::Temperature,
                                     true>;
 using MeasuredTemperaturePort = StatePort<ThermostatPort::MeasuredTemperature,
-                                          float,
                                           "measured_temperature",
                                           "Measured temperature",
-                                          dptids::Temperature,
+                                          dpt::Temperature,
                                           false>;
 using HvacModePort = StateInOutPort<ThermostatPort::HvacMode,
-                                    Dpt20Mode,
                                     "hvac_mode",
                                     "HVAC mode",
-                                    dptids::HvacMode,
+                                    dpt::HvacMode,
                                     true>;
 
 constexpr auto kThermostatDefinition =
@@ -276,7 +271,7 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
     inboundSetpoint.destination = GroupAddress(3, 0, 1);
     inboundSetpoint.destinationType = AddressType::Group;
     inboundSetpoint.ackRequested = false;
-    const auto setpointPayload = encodePayload<application::dpttags::Temperature>(23.5f);
+    const auto setpointPayload = encodePayload<application::dpt::Temperature>(23.5f);
     inboundSetpoint.setTpdu(protocol::TPCI::UnnumberedData,
                             APCIService::GroupValueWrite,
                             std::span<const uint8_t>(setpointPayload));
@@ -289,7 +284,7 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
     inboundHvac.destination = GroupAddress(3, 0, 3);
     inboundHvac.destinationType = AddressType::Group;
     inboundHvac.ackRequested = false;
-    const auto hvacPayload = encodePayload<application::dpttags::HvacMode>(Dpt20Mode::Comfort);
+    const auto hvacPayload = encodePayload<application::dpt::HvacMode>(Dpt20Mode::Comfort);
     inboundHvac.setTpdu(protocol::TPCI::UnnumberedData,
                         APCIService::GroupValueWrite,
                         std::span<const uint8_t>(hvacPayload));
@@ -314,7 +309,7 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
                            static_cast<unsigned int>(response.apci().service()));
     TEST_ASSERT_FALSE(response.payload().empty());
 
-    const auto decodedTemperature = application::DptTraits<application::dpttags::Temperature>::decode(response.payload());
+    const auto decodedTemperature = application::dpt::Temperature::decode(response.payload());
     TEST_ASSERT_TRUE(decodedTemperature.isOk());
     TEST_ASSERT_TRUE(std::fabs(decodedTemperature.value() - measuredTemperature) < 0.2f);
 

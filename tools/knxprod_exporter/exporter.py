@@ -76,45 +76,20 @@ def export_product_json_to_kaenx(json_obj) -> str:
                 text = str(dpt.get('main')) + (f".{dpt.get('sub')}" if dpt.get('sub') else '')
                 ET.SubElement(co, 'DPT').text = text
 
-        ET.SubElement(co, 'ValueType').text = str(c.get('valueType', ''))
+        ET.SubElement(co, 'PayloadBits').text = str(c.get('payloadBits', ''))
         for flag in ('readable', 'writable', 'transmit', 'receivable', 'persisted'):
             ET.SubElement(co, flag).text = str(c.get(flag, False)).lower()
 
     return prettify(root)
 
 
-def _dpt_object_size(dpt_main: int) -> str:
-    """Return the KNX ObjectSize string for a given DPT main type number."""
-    # The schema spells sizes below an octet in the singular: '2 Bit', '4 Bit'.
-    if dpt_main == 1:
-        return '1 Bit'
-    if dpt_main in (2,):
-        return '2 Bit'
-    if dpt_main in (3,):
-        return '4 Bit'
-    if dpt_main in (4, 5, 6):
-        return '1 Byte'
-    if dpt_main in (7, 8, 9):
-        return '2 Bytes'
-    if dpt_main in (10, 11):
-        return '3 Bytes'
-    if dpt_main in (12, 13, 14):
-        return '4 Bytes'
-    if dpt_main in (20, 21):  # N8 HVAC enums, B8 status words
-        return '1 Byte'
-    if dpt_main in (22,):     # B16 status words (e.g. 22.101 StatusRHCC)
-        return '2 Bytes'
-    return '1 Byte'  # safe fallback
-
-
-def _dpt_size_in_bit(dpt_main: int) -> int:
-    """Return the DPT size in bits for the <DatapointType SizeInBit> attribute."""
-    size_map = {1: 1, 2: 2, 3: 4, 4: 8, 5: 8, 6: 8,
-                7: 16, 8: 16, 9: 16,
-                10: 24, 11: 24,
-                12: 32, 13: 32, 14: 32,
-                20: 8, 21: 8, 22: 16}
-    return size_map.get(dpt_main, 8)
+def _object_size(payload_bits: int) -> str:
+    """The KNX ObjectSize string of a value of this width."""
+    # The schema spells one byte, and sizes below an octet, in the singular.
+    if payload_bits < 8:
+        return f'{payload_bits} Bit'
+    octets = payload_bits // 8
+    return '1 Byte' if octets == 1 else f'{octets} Bytes'
 
 
 # Parameter valueKind: ExportParameterValueKind in export_descriptor.hpp. The
@@ -215,8 +190,8 @@ def _check_object_views(cos, views):
         co = by_id.get(port)
         if co is None:
             raise ValueError(f'an object view names port {port}, which the product does not have')
-        if 'dpt_main' in view and co.get('dpt_main') is not None:
-            if _dpt_size_in_bit(int(view['dpt_main'])) != _dpt_size_in_bit(int(co['dpt_main'])):
+        if 'dpt_main' in view:
+            if int(view['payloadBits']) != int(co['payloadBits']):
                 raise ValueError(
                     f"object view of port {port} ({co.get('key')}) shows DPT {view['dpt_main']}.{view.get('dpt_sub', 0)}, "
                     f"which is not the size of the port's DPT {co['dpt_main']}")
@@ -638,16 +613,14 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
     object_views = json_obj.get('objectViews') or []
     views_by_port = _check_object_views(cos, object_views)
 
-    # Collect unique DPTs used across all COs and views (preserve insertion order)
+    # The datapoint types used by the objects and views, and the width of each main type
     seen_dpts: dict[tuple, None] = {}
-    for c in cos:
-        main = c.get('dpt_main')
-        sub = c.get('dpt_sub', 1)
-        if main is not None:
-            seen_dpts[(main, sub)] = None
-    for view in object_views:
-        if 'dpt_main' in view:
-            seen_dpts[(int(view['dpt_main']), int(view.get('dpt_sub', 0)))] = None
+    dpt_bits: dict[int, int] = {}
+    for item in [*cos, *(view for view in object_views if 'dpt_main' in view)]:
+        main, sub, bits = int(item['dpt_main']), int(item.get('dpt_sub', 0)), int(item['payloadBits'])
+        if dpt_bits.setdefault(main, bits) != bits:
+            raise ValueError(f'DPT {main} is used with {dpt_bits[main]} and with {bits} bits')
+        seen_dpts[(main, sub)] = None
 
     # MasterData
     master = ET.SubElement(root, 'MasterData')
@@ -666,7 +639,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
         dt.set('Id', f'DPT-{main}')
         dt.set('Number', str(main))
         dt.set('Name', f'DPT Main {main}')
-        dt.set('SizeInBit', str(_dpt_size_in_bit(main)))
+        dt.set('SizeInBit', str(dpt_bits[main]))
         # A sub of 0 means the main type is referenced generically (DPT-<main>);
         # it has no DatapointSubtype element of its own.
         real_subs = sorted(s for s in by_main[main] if s)
@@ -883,10 +856,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
         co.set('Number', str(export_number))
         co.set('FunctionText', name)
 
-        # ObjectSize derived from DPT main type
-        dpt_main = c.get('dpt_main')
-        dpt_sub = c.get('dpt_sub', 1)
-        co.set('ObjectSize', _dpt_object_size(dpt_main) if dpt_main is not None else '1 Byte')
+        co.set('ObjectSize', _object_size(int(c['payloadBits'])))
 
         # Communication flags.  These map one-to-one onto knx::application::
         # GroupObjectFlags and onto the Group Object Descriptor the device
@@ -909,8 +879,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
         co.set('ReadOnInitFlag', 'Enabled' if read_on_init else 'Disabled')
 
         # DatapointType reference → must match an Id defined in MasterData/DatapointTypes
-        if dpt_main is not None:
-            co.set('DatapointType', _dpt_id(dpt_main, dpt_sub))
+        co.set('DatapointType', _dpt_id(int(c['dpt_main']), int(c.get('dpt_sub', 0))))
 
         # 'None' is the schema default, so leave the attribute off entirely
         # rather than writing it out on every object of a plain device.

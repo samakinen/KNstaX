@@ -250,7 +250,7 @@ void addGroupObject(Fixture& f)
 {
     GroupObjectConfig config{};
     config.address = knx::GroupAddress(1, 2, 0);
-    config.dpt = dptids::Bool;
+    config.dpt = dpt::Bool::descriptor;
     config.flags.communication = true;
     config.flags.write = true;
     (void)f.manager.groupObjectTable().addGroupObject(std::make_unique<GroupObject>(config));

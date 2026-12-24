@@ -114,9 +114,9 @@ std::string exportDescriptorToJson(const DescT& d, std::string_view extraMembers
         o << "\"key\":\"" << c.key << "\",";
         o << "\"displayName\":\"" << c.displayName << "\",";
         o << "\"defaultAddress\":" << c.defaultAddress.value() << ",";
-        o << "\"dpt_main\":" << c.dpt.mainNumber() << ",";
+        o << "\"dpt_main\":" << c.dpt.main << ",";
         o << "\"dpt_sub\":" << c.dpt.sub << ",";
-        o << "\"valueType\":" << static_cast<int>(c.valueType) << ",";
+        o << "\"payloadBits\":" << c.payloadBits << ",";
         o << "\"readable\":" << c.readable << ",";
         o << "\"writable\":" << c.writable << ",";
         o << "\"transmit\":" << c.transmit << ",";
@@ -202,10 +202,10 @@ std::string exportDescriptorToKaenxXml(const DescT& d)
     // Format group address as main/middle/sub
     o << "        <DefaultAddressEncoded>" << c.defaultAddress.value() << "</DefaultAddressEncoded>\n";
     o << "        <DefaultAddressFormatted>" << static_cast<int>(c.defaultAddress.part0()) << "/" << static_cast<int>(c.defaultAddress.part1()) << "/" << static_cast<int>(c.defaultAddress.part2()) << "</DefaultAddressFormatted>\n";
-    o << "        <DPT>" << c.dpt.mainNumber();
-    if (c.dpt.hasSubtype()) o << "." << c.dpt.sub;
+    o << "        <DPT>" << c.dpt.main;
+    if (c.dpt.sub != 0u) o << "." << c.dpt.sub;
     o << "</DPT>\n";
-    o << "        <ValueType>" << static_cast<int>(c.valueType) << "</ValueType>\n";
+    o << "        <PayloadBits>" << c.payloadBits << "</PayloadBits>\n";
     o << "        <Readable>" << (c.readable ? "true" : "false") << "</Readable>\n";
     o << "        <Writable>" << (c.writable ? "true" : "false") << "</Writable>\n";
     o << "        <Transmit>" << (c.transmit ? "true" : "false") << "</Transmit>\n";

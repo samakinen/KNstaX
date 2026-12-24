@@ -342,8 +342,13 @@ int main(int argc, char** argv)
     } catch (...) {
     }
 
+    // Any other type is carried as raw octets.
+    const application::DptDescriptor dpt = args.dptType == 1 ? application::dpt::Bool::descriptor
+        : args.dptType == 5                                  ? application::dpt::Unsigned8::descriptor
+        : args.dptType == 9                                  ? application::dpt::Float2Byte::descriptor
+                                                             : application::DptDescriptor{args.dptType};
     const knx::GroupObjectIndex idx = bau.addGroupObject(ga,
-                                                         application::makeDptId(args.dptType),
+                                                         dpt,
                                                          true,
                                                          true,
                                                          true,
@@ -370,12 +375,12 @@ int main(int argc, char** argv)
     if (args.initSet || args.initFloatSet) {
         util::Result<void> initRes = util::Result<void>::ok();
         if (args.dptType == 1) {
-            initRes = bau.setGroupObjectValue(idx, application::DptValue(args.initByte != 0));
+            initRes = bau.groupObject(idx)->set<application::dpt::Bool>(args.initByte != 0);
         } else if (args.dptType == 5) {
-            initRes = bau.setGroupObjectValue(idx, application::DptValue(args.initByte));
+            initRes = bau.groupObject(idx)->set<application::dpt::Unsigned8>(args.initByte);
         } else if (args.dptType == 9) {
             const float v = args.initFloatSet ? args.initFloat : static_cast<float>(args.initByte);
-            initRes = bau.setGroupObjectValue(idx, application::DptValue(v));
+            initRes = bau.groupObject(idx)->set<application::dpt::Float2Byte>(v);
         }
 
         if (initRes.isError()) {

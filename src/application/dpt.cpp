@@ -9,8 +9,10 @@
 #include "knx/application/dpt.hpp"
 #include "knx/constants.hpp"
 #include "knx/util/bit_ops.hpp"
+#include <array>
 #include <bit>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <span>
 
@@ -21,28 +23,6 @@ namespace knx {
 namespace application {
 
 namespace {
-
-template <typename Trait>
-util::Result<size_t> encodeDynamicWithTrait(const DptValue& value, std::span<uint8_t> data)
-{
-    return Trait::encodeDynamic(value, data);
-}
-
-template <typename Trait>
-util::Result<DptValue> decodeDynamicWithTrait(std::span<const uint8_t> data)
-{
-    return Trait::decodeDynamic(data);
-}
-
-template <DptValue::Type ValueType, typename ValueT>
-DptValue makeTypedDptValue(ValueT value)
-{
-    if constexpr (std::is_same_v<ValueT, float>) {
-        return DptValue(value, ValueType);
-    } else {
-        return DptValue(value);
-    }
-}
 
 util::Result<void> ensureCapacity(std::span<uint8_t> out, size_t needed)
 {
@@ -86,290 +66,41 @@ util::Result<size_t> writeDword(uint32_t value, std::span<uint8_t> out)
     return 4u;
 }
 
-// The catalog is metadata only.  It deliberately holds no per-entry function
-// pointers: a table of them keeps every codec instantiation reachable, so the
-// linker cannot drop a single one and a device that speaks four datapoint types
-// pays for all seventy-six.  Encode/decode instead dispatch on DptValue::Type
-// (see codecFor* below), which maps one-to-one onto the codecs and collapses
-// ~150 template instantiations into 24 shared ones.
-//
-// The table is the run-time catalogue (KNX_ENABLE_DPT_CATALOGUE): names for
-// lookupDptInfo() and the host tools. The codecs do not need it: with it off the
-// dynamic paths take the value type from dptValueTypeFor().
-#if KNX_FEATURE_DPT_CATALOGUE
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-    {dptids::symbol, KNX_DPT_NAME(shortName), KNX_DPT_TEXT(description), \
-     DptTraits<dpttags::symbol>::kValueType, true},
-const DptInfo kKnownDpts[] = {
-#include "knx/application/dpt_catalog.inc"
-};
-#undef KNX_DPT_CATALOG_ENTRY
-#endif
-
-/**
- * @brief Dispatch dynamic encode/decode on the value type.
- *
- * Every catalog entry sharing a DptValue::Type shares its codec (verified
- * across the whole catalog), so one representative tag per value type covers
- * all of them.  X-macro so encode and decode cannot drift apart.
- */
-#define KNX_DPT_CODEC_DISPATCH_ALWAYS(X)                \
-    X(Boolean,         Bool)                            \
-    X(Controlled1Bit,  Controlled1Bit)                  \
-    X(Controlled3Bit,  Controlled3Bit)                  \
-    X(Unsigned8,       Unsigned8)                       \
-    X(Signed8,         Signed8)                         \
-    X(Unsigned16,      Unsigned16)                      \
-    X(Signed16,        Signed16)                        \
-    X(Unsigned32,      Unsigned32)                      \
-    X(Signed32,        Signed32)                        \
-    X(SceneNumber,     SceneNumber)                     \
-    X(SceneControl,    SceneControl)                    \
-    X(HvacMode,        HvacMode)
-
-// The families a build can configure out (Kconfig KNX_DPT_*): a value type of
-// an absent family has no case, so its codec is neither compiled nor linked and
-// the request is answered OperationNotSupported like any unknown type.
-#if KNX_FEATURE_DPT_FLOAT
-#  define KNX_DPT_CODEC_DISPATCH_FLOAT(X)               \
-    X(Float2Byte,      Float2Byte)                      \
-    X(Float4Byte,      Float4Byte)
-#else
-#  define KNX_DPT_CODEC_DISPATCH_FLOAT(X)
-#endif
-#if KNX_FEATURE_DPT_TIME
-#  define KNX_DPT_CODEC_DISPATCH_TIME(X)                \
-    X(TimeOfDay,       TimeOfDay)                       \
-    X(Date,            Date)                            \
-    X(DateTime,        DateTime)
-#else
-#  define KNX_DPT_CODEC_DISPATCH_TIME(X)
-#endif
-#if KNX_FEATURE_DPT_STRING
-#  define KNX_DPT_CODEC_DISPATCH_STRING(X)              \
-    X(Character,       Character)                       \
-    X(String,          String)
-#else
-#  define KNX_DPT_CODEC_DISPATCH_STRING(X)
-#endif
-#if KNX_FEATURE_DPT_COLOUR
-#  define KNX_DPT_CODEC_DISPATCH_COLOUR(X)              \
-    X(RgbColor,        RgbColor)                        \
-    X(XyYColor,        XyYColor)                        \
-    X(ColourTransitionXyY, ColourTransitionXyY)         \
-    X(ConverterStatus, ConverterStatus)
-#else
-#  define KNX_DPT_CODEC_DISPATCH_COLOUR(X)
-#endif
-#if KNX_FEATURE_DPT_ACCESS
-#  define KNX_DPT_CODEC_DISPATCH_ACCESS(X)              \
-    X(AccessControl,   AccessControl)
-#else
-#  define KNX_DPT_CODEC_DISPATCH_ACCESS(X)
-#endif
-
-#define KNX_DPT_CODEC_DISPATCH(X)                       \
-    KNX_DPT_CODEC_DISPATCH_ALWAYS(X)                    \
-    KNX_DPT_CODEC_DISPATCH_FLOAT(X)                     \
-    KNX_DPT_CODEC_DISPATCH_TIME(X)                      \
-    KNX_DPT_CODEC_DISPATCH_STRING(X)                    \
-    KNX_DPT_CODEC_DISPATCH_COLOUR(X)                    \
-    KNX_DPT_CODEC_DISPATCH_ACCESS(X)
-
-util::Result<size_t> encodeForValueType(DptValue::Type type,
-                                        const DptValue& value,
-                                        std::span<uint8_t> data)
-{
-    switch (type) {
-#define KNX_DPT_ENCODE_CASE(valueType, tag)                                   \
-        case DptValue::Type::valueType:                                       \
-            return DptTraits<dpttags::tag>::encodeDynamic(value, data);
-        KNX_DPT_CODEC_DISPATCH(KNX_DPT_ENCODE_CASE)
-#undef KNX_DPT_ENCODE_CASE
-        case DptValue::Type::Unsupported:
-        default:  // a value type whose family is configured out has no case
-            break;
-    }
-    return util::ErrorCode::OperationNotSupported;
-}
-
-util::Result<DptValue> decodeForValueType(DptValue::Type type, std::span<const uint8_t> data)
-{
-    switch (type) {
-#define KNX_DPT_DECODE_CASE(valueType, tag)                                   \
-        case DptValue::Type::valueType:                                       \
-            return DptTraits<dpttags::tag>::decodeDynamic(data);
-        KNX_DPT_CODEC_DISPATCH(KNX_DPT_DECODE_CASE)
-#undef KNX_DPT_DECODE_CASE
-        case DptValue::Type::Unsupported:
-        default:  // a value type whose family is configured out has no case
-            break;
-    }
-    return util::ErrorCode::OperationNotSupported;
-}
+constexpr uint8_t octet(unsigned value) { return static_cast<uint8_t>(value); }
+constexpr unsigned flag(bool set, unsigned bit) { return set ? 1u << bit : 0u; }
+constexpr bool bitOf(uint8_t value, unsigned bit) { return ((value >> bit) & 1u) != 0u; }
 
 } // namespace
 
 #if KNX_FEATURE_DPT_CATALOGUE
-const DptInfo* dptRegistryEntries()
-{
-    return kKnownDpts;
-}
+namespace {
+#define KNX_DPT_CATALOG_ENTRY(symbol, mainNumber, subNumber, codecType, shortName, description) \
+    {{DptId{mainNumber, subNumber}, codecType::kFormat}, KNX_DPT_NAME(shortName), KNX_DPT_TEXT(description)},
+constexpr DptInfo kCatalogue[] = {
+#include "knx/application/dpt_catalog.inc"
+};
+#undef KNX_DPT_CATALOG_ENTRY
+} // namespace
 
-size_t dptRegistrySize()
+std::span<const DptInfo> dptCatalogue()
 {
-    return sizeof(kKnownDpts) / sizeof(kKnownDpts[0]);
+    return kCatalogue;
 }
 
 const DptInfo* lookupDptInfo(DptId id)
 {
-    for (const auto& info : kKnownDpts) {
-        if (info.id == id) {
+    const DptInfo* general = nullptr;
+    for (const auto& info : kCatalogue) {
+        if (info.dpt.id == id) {
             return &info;
         }
-    }
-
-    if (id.sub != 0) {
-        const DptId fallback{id.main, 0};
-        for (const auto& info : kKnownDpts) {
-            if (info.id == fallback) {
-                return &info;
-            }
+        if (info.dpt.id == DptId{id.main}) {
+            general = &info;
         }
     }
-
-    return nullptr;
+    return general;
 }
 #endif  // KNX_FEATURE_DPT_CATALOGUE
-
-namespace {
-
-/**
- * @brief The runtime value type @p id is carried as, or Unsupported.
- *
- * With the run-time catalogue this is the catalogue's answer, as it always was
- * (an exact entry, else the main type's own entry, none for an unknown type).
- * Without it the catalogue's table is not built and the id alone decides
- * (dptValueTypeFor()), restricted to the families this build has. The two agree
- * for every catalogue entry (test_dpt checks it); they can differ only for an
- * id the catalogue does not list.
- */
-DptValue::Type resolveValueType(DptId id)
-{
-#if KNX_FEATURE_DPT_CATALOGUE
-    const auto* info = lookupDptInfo(id);
-    return (info != nullptr && info->runtimeSupported) ? info->valueType : DptValue::Type::Unsupported;
-#else
-    return dptFamilyEnabled(id) ? dptValueTypeFor(id) : DptValue::Type::Unsupported;
-#endif
-}
-
-} // namespace
-
-bool supportsDpt(DptId id)
-{
-    return resolveValueType(id) != DptValue::Type::Unsupported;
-}
-
-bool dptValueMatches(DptId id, const DptValue& value)
-{
-    const auto type = resolveValueType(id);
-    return type != DptValue::Type::Unsupported && type == value.type();
-}
-
-util::Result<size_t> encodeDptValue(DptId id, const DptValue& value, std::span<uint8_t> data) {
-    const auto type = resolveValueType(id);
-    if (type == DptValue::Type::Unsupported || type != value.type()) {
-        return util::ErrorCode::OperationNotSupported;
-    }
-
-    return encodeForValueType(type, value, data);
-}
-
-util::Result<DptValue> decodeDptValue(DptId id, std::span<const uint8_t> data) {
-    const auto type = resolveValueType(id);
-    if (type == DptValue::Type::Unsupported) {
-        return util::ErrorCode::OperationNotSupported;
-    }
-
-    return decodeForValueType(type, data);
-}
-
-#if KNX_FEATURE_DPT_FLOAT
-bool dptValueAsScalar(const DptValue& value, double& out) {
-    switch (value.type()) {
-        case DptValue::Type::Boolean:     out = value.asBool() ? 1.0 : 0.0;             return true;
-#if KNX_FEATURE_DPT_STRING
-        case DptValue::Type::Character:   out = static_cast<double>(value.asChar());    return true;
-#endif
-        case DptValue::Type::Unsigned8:   out = static_cast<double>(value.asUInt8());   return true;
-        case DptValue::Type::Signed8:     out = static_cast<double>(value.asInt8());    return true;
-        case DptValue::Type::Unsigned16:  out = static_cast<double>(value.asUInt16());  return true;
-        case DptValue::Type::Signed16:    out = static_cast<double>(value.asInt16());   return true;
-#if KNX_FEATURE_DPT_FLOAT
-        case DptValue::Type::Float2Byte:  out = static_cast<double>(value.asFloat());   return true;
-#endif
-        case DptValue::Type::Unsigned32:  out = static_cast<double>(value.asUInt32());  return true;
-        case DptValue::Type::Signed32:    out = static_cast<double>(value.asInt32());   return true;
-#if KNX_FEATURE_DPT_FLOAT
-        case DptValue::Type::Float4Byte:  out = static_cast<double>(value.asFloat());   return true;
-#endif
-        default:
-            return false;
-    }
-}
-#endif  // KNX_FEATURE_DPT_FLOAT
-
-bool dptValueAsInteger(const DptValue& value, int64_t& out) {
-    switch (value.type()) {
-        case DptValue::Type::Boolean:     out = value.asBool() ? 1 : 0;           return true;
-        case DptValue::Type::Unsigned8:   out = value.asUInt8();                  return true;
-        case DptValue::Type::Signed8:     out = value.asInt8();                   return true;
-        case DptValue::Type::Unsigned16:  out = value.asUInt16();                 return true;
-        case DptValue::Type::Signed16:    out = value.asInt16();                  return true;
-        case DptValue::Type::Unsigned32:  out = value.asUInt32();                 return true;
-        case DptValue::Type::Signed32:    out = value.asInt32();                  return true;
-        default:
-            return false;
-    }
-}
-
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainType, subType, valueType, cppType, codecType, shortName, description) \
-util::Result<size_t> DptTraits<dpttags::symbol>::encode(value_type value, std::span<uint8_t> data) \
-{ \
-    return codecType::encode(value, data); \
-} \
-\
-util::Result<DptTraits<dpttags::symbol>::value_type> \
-DptTraits<dpttags::symbol>::decode(std::span<const uint8_t> data) \
-{ \
-    value_type value{}; \
-    auto result = codecType::decode(data, value); \
-    if (result.isError()) { \
-        return result.error(); \
-    } \
-    return value; \
-} \
-\
-util::Result<size_t> DptTraits<dpttags::symbol>::encodeDynamic(const DptValue& value, std::span<uint8_t> data) \
-{ \
-    auto typedValue = dptValueAs<dpttags::symbol>(value); \
-    if (typedValue.isError()) { \
-        return typedValue.error(); \
-    } \
-    return encode(typedValue.value(), data); \
-} \
-\
-util::Result<DptValue> DptTraits<dpttags::symbol>::decodeDynamic(std::span<const uint8_t> data) \
-{ \
-    auto result = decode(data); \
-    if (result.isError()) { \
-        return result.error(); \
-    } \
-    return makeTypedDptValue<DptValue::Type::valueType>(result.value()); \
-}
-#include "knx/application/dpt_catalog.inc"
-#undef KNX_DPT_CATALOG_ENTRY
 
 // DPT 1 - Boolean (1 bit in LSB of first byte)
 util::Result<size_t> Dpt1::encode(bool value, std::span<uint8_t> data) {
@@ -1124,6 +855,468 @@ util::Result<void> Dpt244::decode(std::span<const uint8_t> data, Value& status) 
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
     status = decoded;
+    return util::Result<void>::ok();
+}
+#endif  // KNX_FEATURE_DPT_COLOUR
+
+// ─── Enumerations and sets of bits ───────────────────────────────────────────
+
+util::Result<size_t> DptEnum8::encode(const Value& value, std::span<uint8_t> data) { return Dpt5::encode(value, data); }
+util::Result<void> DptEnum8::decode(std::span<const uint8_t> data, Value& value) { return Dpt5::decode(data, value); }
+
+util::Result<size_t> Dpt21::encode(const Value& value, std::span<uint8_t> data) { return Dpt5::encode(value, data); }
+util::Result<void> Dpt21::decode(std::span<const uint8_t> data, Value& value) { return Dpt5::decode(data, value); }
+
+util::Result<size_t> Dpt22::encode(const Value& value, std::span<uint8_t> data) { return Dpt7::encode(value, data); }
+util::Result<void> Dpt22::decode(std::span<const uint8_t> data, Value& value) { return Dpt7::decode(data, value); }
+
+util::Result<size_t> Dpt25::encode(const Value& value, std::span<uint8_t> data) { return Dpt5::encode(value, data); }
+util::Result<void> Dpt25::decode(std::span<const uint8_t> data, Value& value) { return Dpt5::decode(data, value); }
+
+util::Result<size_t> Dpt27::encode(const Value& value, std::span<uint8_t> data) { return writeDword(value, data); }
+util::Result<void> Dpt27::decode(std::span<const uint8_t> data, Value& value) { return Dpt12::decode(data, value); }
+
+util::Result<size_t> Dpt23::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (value > 0x03u) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return Dpt5::encode(value, data);
+}
+
+util::Result<void> Dpt23::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.empty()) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value = data[0] & 0x03u;
+    return util::Result<void>::ok();
+}
+
+util::Result<size_t> Dpt30::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (value > 0xFFFFFFu) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return writeArray(std::array<uint8_t, 3>{octet(value >> 16), octet(value >> 8), octet(value)}, data);
+}
+
+util::Result<void> Dpt30::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 3u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value = bits::makeDword(0u, data[0], data[1], data[2]);
+    return util::Result<void>::ok();
+}
+
+// ─── Compound types ──────────────────────────────────────────────────────────
+// Reserved bits are sent as 0 and ignored on reception.
+
+// DPT 26.001, r1b1U6
+util::Result<size_t> Dpt26::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (value.sceneNumber > 63u) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return writeArray(std::array<uint8_t, 1>{octet(value.sceneNumber | flag(value.inactive, 6))}, data);
+}
+
+util::Result<void> Dpt26::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.empty()) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.sceneNumber = data[0] & 0x3Fu;
+    value.inactive = bitOf(data[0], 6);
+    return util::Result<void>::ok();
+}
+
+// DPT 29, V64
+util::Result<size_t> Dpt29::encode(const Value& value, std::span<uint8_t> data)
+{
+    const auto raw = static_cast<uint64_t>(value);
+    if (data.size() < 8u) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    (void)writeDword(static_cast<uint32_t>(raw >> 32), data);
+    (void)writeDword(static_cast<uint32_t>(raw), data.subspan(4));
+    return size_t{8};
+}
+
+util::Result<void> Dpt29::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 8u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value = static_cast<int64_t>((static_cast<uint64_t>(bits::makeDword(data[0], data[1], data[2], data[3])) << 32)
+                                 | bits::makeDword(data[4], data[5], data[6], data[7]));
+    return util::Result<void>::ok();
+}
+
+// DPT 206, U16N8
+util::Result<size_t> Dpt206::encode(const Value& value, std::span<uint8_t> data)
+{
+    return writeArray(std::array<uint8_t, 3>{octet(value.delayMinutes >> 8), octet(value.delayMinutes), value.mode},
+                      data);
+}
+
+util::Result<void> Dpt206::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 3u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.delayMinutes = bits::makeWord(data[0], data[1]);
+    value.mode = data[2];
+    return util::Result<void>::ok();
+}
+
+// DPT 217.001, U5U5U6
+util::Result<size_t> Dpt217::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (value.magic > 31u || value.version > 31u || value.revision > 63u) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return writeWord(static_cast<uint16_t>((value.magic << 11) | (value.version << 6) | value.revision), data);
+}
+
+util::Result<void> Dpt217::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 2u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    const uint16_t raw = bits::makeWord(data[0], data[1]);
+    value.magic = octet(raw >> 11);
+    value.version = octet((raw >> 6) & 0x1Fu);
+    value.revision = octet(raw & 0x3Fu);
+    return util::Result<void>::ok();
+}
+
+// DPT 219.001, U8N8N8N8B8B8
+util::Result<size_t> Dpt219::encode(const Value& value, std::span<uint8_t> data)
+{
+    return writeArray(std::array<uint8_t, 6>{
+                          value.logNumber, value.alarmPriority, value.applicationArea, value.errorClass,
+                          octet(flag(value.ackSupported, 0) | flag(value.timeStampSupported, 1)
+                                | flag(value.alarmTextSupported, 2) | flag(value.errorCodeSupported, 3)),
+                          octet(flag(value.inAlarm, 0) | flag(value.unacknowledged, 1) | flag(value.locked, 2))},
+                      data);
+}
+
+util::Result<void> Dpt219::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 6u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.logNumber = data[0];
+    value.alarmPriority = data[1];
+    value.applicationArea = data[2];
+    value.errorClass = data[3];
+    value.ackSupported = bitOf(data[4], 0);
+    value.timeStampSupported = bitOf(data[4], 1);
+    value.alarmTextSupported = bitOf(data[4], 2);
+    value.errorCodeSupported = bitOf(data[4], 3);
+    value.inAlarm = bitOf(data[5], 0);
+    value.unacknowledged = bitOf(data[5], 1);
+    value.locked = bitOf(data[5], 2);
+    return util::Result<void>::ok();
+}
+
+// DPT 221.001, N16U32
+util::Result<size_t> Dpt221::encode(const Value& value, std::span<uint8_t> data)
+{
+    return writeArray(std::array<uint8_t, 6>{octet(value.manufacturer >> 8), octet(value.manufacturer),
+                                             octet(value.number >> 24), octet(value.number >> 16),
+                                             octet(value.number >> 8), octet(value.number)},
+                      data);
+}
+
+util::Result<void> Dpt221::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 6u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.manufacturer = bits::makeWord(data[0], data[1]);
+    value.number = bits::makeDword(data[2], data[3], data[4], data[5]);
+    return util::Result<void>::ok();
+}
+
+// DPT 225, U16U8
+util::Result<size_t> Dpt225::encode(const Value& value, std::span<uint8_t> data)
+{
+    return writeArray(std::array<uint8_t, 3>{octet(value.time >> 8), octet(value.time), value.value}, data);
+}
+
+util::Result<void> Dpt225::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 3u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.time = bits::makeWord(data[0], data[1]);
+    value.value = data[2];
+    return util::Result<void>::ok();
+}
+
+// DPT 235.001, V32U8r6B2: [energy] [tariff] [0 0 0 0 0 0 E T], 1 = not valid
+util::Result<size_t> Dpt235::encode(const Value& value, std::span<uint8_t> data)
+{
+    const auto energy = static_cast<uint32_t>(value.energyWh);
+    return writeArray(std::array<uint8_t, 6>{octet(energy >> 24), octet(energy >> 16), octet(energy >> 8),
+                                             octet(energy), value.tariff,
+                                             octet(flag(!value.tariffValid, 0) | flag(!value.energyValid, 1))},
+                      data);
+}
+
+util::Result<void> Dpt235::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 6u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.energyWh = static_cast<int32_t>(bits::makeDword(data[0], data[1], data[2], data[3]));
+    value.tariff = data[4];
+    value.tariffValid = !bitOf(data[5], 0);
+    value.energyValid = !bitOf(data[5], 1);
+    return util::Result<void>::ok();
+}
+
+// DPT 238, B2U6
+util::Result<size_t> Dpt238::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (value.number > 63u) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return writeArray(std::array<uint8_t, 1>{octet(value.number | flag(value.bit6, 6) | flag(value.bit7, 7))}, data);
+}
+
+util::Result<void> Dpt238::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.empty()) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.number = data[0] & 0x3Fu;
+    value.bit6 = bitOf(data[0], 6);
+    value.bit7 = bitOf(data[0], 7);
+    return util::Result<void>::ok();
+}
+
+#if KNX_FEATURE_DPT_FLOAT
+// DPT 222, F16F16F16
+util::Result<size_t> Dpt222::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (data.size() < 6u) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    const float fields[3] = {value.comfort, value.standby, value.economy};
+    for (size_t i = 0; i < 3u; ++i) {
+        const auto written = Dpt9::encode(fields[i], data.subspan(i * 2u));
+        if (written.isError()) {
+            return written.error();
+        }
+    }
+    return size_t{6};
+}
+
+util::Result<void> Dpt222::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 6u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    (void)Dpt9::decode(data, value.comfort);  // every 16-bit pattern is a value
+    (void)Dpt9::decode(data.subspan(2), value.standby);
+    (void)Dpt9::decode(data.subspan(4), value.economy);
+    return util::Result<void>::ok();
+}
+
+// DPT 255.001, F32F32
+util::Result<size_t> Dpt255::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (data.size() < 8u) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    const auto longitude = Dpt14::encode(value.longitude, data);
+    const auto latitude = Dpt14::encode(value.latitude, data.subspan(4));
+    if (longitude.isError() || latitude.isError()) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return size_t{8};
+}
+
+util::Result<void> Dpt255::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 8u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    (void)Dpt14::decode(data, value.longitude);
+    return Dpt14::decode(data.subspan(4), value.latitude);
+}
+#endif  // KNX_FEATURE_DPT_FLOAT
+
+#if KNX_FEATURE_DPT_COLOUR
+// DPT 249.600, U16U16U8r5B3
+util::Result<size_t> Dpt249::encode(const Value& value, std::span<uint8_t> data)
+{
+    return writeArray(std::array<uint8_t, 6>{octet(value.timePeriod >> 8), octet(value.timePeriod),
+                                             octet(value.colourTemperature >> 8), octet(value.colourTemperature),
+                                             value.brightness,
+                                             octet(flag(value.brightnessValid, 0) | flag(value.colourTemperatureValid, 1)
+                                                   | flag(value.timePeriodValid, 2))},
+                      data);
+}
+
+util::Result<void> Dpt249::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 6u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.timePeriod = bits::makeWord(data[0], data[1]);
+    value.colourTemperature = bits::makeWord(data[2], data[3]);
+    value.brightness = data[4];
+    value.brightnessValid = bitOf(data[5], 0);
+    value.colourTemperatureValid = bitOf(data[5], 1);
+    value.timePeriodValid = bitOf(data[5], 2);
+    return util::Result<void>::ok();
+}
+
+// DPT 251.600, U8U8U8U8r8r4B4
+util::Result<size_t> Dpt251::encode(const Value& value, std::span<uint8_t> data)
+{
+    return writeArray(std::array<uint8_t, 6>{value.red, value.green, value.blue, value.white, 0u,
+                                             octet(flag(value.whiteValid, 0) | flag(value.blueValid, 1)
+                                                   | flag(value.greenValid, 2) | flag(value.redValid, 3))},
+                      data);
+}
+
+util::Result<void> Dpt251::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 6u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    value.red = data[0];
+    value.green = data[1];
+    value.blue = data[2];
+    value.white = data[3];
+    value.whiteValid = bitOf(data[5], 0);
+    value.blueValid = bitOf(data[5], 1);
+    value.greenValid = bitOf(data[5], 2);
+    value.redValid = bitOf(data[5], 3);
+    return util::Result<void>::ok();
+}
+
+// DPT 250, 252, 253, 254: one octet r4B1U3 per step, a DPT 3 value, then
+// (except 254) an octet of validity bits, the last field's in bit 0.
+namespace {
+
+bool putSteps(std::initializer_list<Dpt3Value> steps, std::span<uint8_t> data)
+{
+    size_t i = 0;
+    for (const Dpt3Value& step : steps) {
+        if (Dpt3::encode(step, data.subspan(i++)).isError()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void getSteps(std::span<const uint8_t> data, std::initializer_list<Dpt3Value*> steps)
+{
+    size_t i = 0;
+    for (Dpt3Value* step : steps) {
+        (void)Dpt3::decode(data.subspan(i++), *step);
+    }
+}
+
+} // namespace
+
+util::Result<size_t> Dpt250::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (data.size() < 3u) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    if (!putSteps({value.colourTemperature, value.brightness}, data)) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    data[2] = octet(flag(value.brightnessValid, 0) | flag(value.colourTemperatureValid, 1));
+    return size_t{3};
+}
+
+util::Result<void> Dpt250::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 3u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    getSteps(data, {&value.colourTemperature, &value.brightness});
+    value.brightnessValid = bitOf(data[2], 0);
+    value.colourTemperatureValid = bitOf(data[2], 1);
+    return util::Result<void>::ok();
+}
+
+util::Result<size_t> Dpt252::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (data.size() < 5u) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    if (!putSteps({value.red, value.green, value.blue, value.white}, data)) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    data[4] = octet(flag(value.whiteValid, 0) | flag(value.blueValid, 1) | flag(value.greenValid, 2)
+                    | flag(value.redValid, 3));
+    return size_t{5};
+}
+
+util::Result<void> Dpt252::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 5u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    getSteps(data, {&value.red, &value.green, &value.blue, &value.white});
+    value.whiteValid = bitOf(data[4], 0);
+    value.blueValid = bitOf(data[4], 1);
+    value.greenValid = bitOf(data[4], 2);
+    value.redValid = bitOf(data[4], 3);
+    return util::Result<void>::ok();
+}
+
+util::Result<size_t> Dpt253::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (data.size() < 4u) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    if (!putSteps({value.saturation, value.colour, value.brightness}, data)) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    data[3] = octet(flag(value.brightnessValid, 0) | flag(value.colourValid, 1) | flag(value.saturationValid, 2));
+    return size_t{4};
+}
+
+util::Result<void> Dpt253::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 4u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    getSteps(data, {&value.saturation, &value.colour, &value.brightness});
+    value.brightnessValid = bitOf(data[3], 0);
+    value.colourValid = bitOf(data[3], 1);
+    value.saturationValid = bitOf(data[3], 2);
+    return util::Result<void>::ok();
+}
+
+util::Result<size_t> Dpt254::encode(const Value& value, std::span<uint8_t> data)
+{
+    if (data.size() < 3u) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    if (!putSteps({value.red, value.green, value.blue}, data)) {
+        return util::ErrorCode::InvalidParameter;
+    }
+    return size_t{3};
+}
+
+util::Result<void> Dpt254::decode(std::span<const uint8_t> data, Value& value)
+{
+    if (data.size() < 3u) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    getSteps(data, {&value.red, &value.green, &value.blue});
     return util::Result<void>::ok();
 }
 #endif  // KNX_FEATURE_DPT_COLOUR

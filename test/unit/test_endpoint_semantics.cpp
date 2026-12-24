@@ -107,13 +107,13 @@ constexpr auto descriptorFor(Port port) {
 }
 
 /// DPT of the communication object generated for `port`.
-constexpr DptId dptFor(Port port) {
+constexpr DptDescriptor dptFor(Port port) {
     for (const auto& object : kCompiled.runtime.communicationObjects) {
         if (object.logicalId == port) {
             return object.dpt;
         }
     }
-    return DptId{};
+    return DptDescriptor{};
 }
 
 } // namespace
@@ -124,86 +124,81 @@ void tearDown(void) {}
 void test_shutter_helpers_use_standard_dpts(void) {
     // DPT 1.008 Up/Down and 1.007 Step are what visualisations key off; plain
     // DPT 1.001 would work on the wire but show up as a switch in ETS.
-    TEST_ASSERT_TRUE(dptFor(Port::ShutterMove) == dptids::UpDown);
-    TEST_ASSERT_TRUE(dptFor(Port::ShutterStop) == dptids::Step);
-    TEST_ASSERT_TRUE(dptFor(Port::ShutterPosition) == dptids::Percent);
-    TEST_ASSERT_TRUE(dptFor(Port::SlatAngle) == dptids::Percent);
+    TEST_ASSERT_TRUE(dptFor(Port::ShutterMove) == dpt::UpDown::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::ShutterStop) == dpt::Step::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::ShutterPosition) == dpt::Percent::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::SlatAngle) == dpt::Percent::descriptor);
 }
 
 void test_scene_helper_uses_scene_control(void) {
     // DPT 18.001 carries the learn bit; 17.001 does not.  Recall+store needs 18.
-    TEST_ASSERT_TRUE(dptFor(Port::Scene) == dptids::SceneControl);
+    TEST_ASSERT_TRUE(dptFor(Port::Scene) == dpt::SceneControl::descriptor);
 }
 
 void test_hvac_helpers_use_standard_dpts(void) {
     // Setpoint shift is DPT 6.010 counter pulses, not a Kelvin float.
-    TEST_ASSERT_TRUE(dptFor(Port::SetpointShift) == dptids::CounterPulsesSigned);
-    TEST_ASSERT_TRUE(dptFor(Port::HeatCool) == dptids::HeatCool);
+    TEST_ASSERT_TRUE(dptFor(Port::SetpointShift) == dpt::CounterPulsesSigned::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::HeatCool) == dpt::HeatCool::descriptor);
 }
 
 void test_binary_input_helpers_use_distinct_subtypes(void) {
     // These three are all 1-bit but must not collapse onto DPT 1.001: the
     // subtype is what tells ETS whether "1" means occupied, open, or alarm.
-    TEST_ASSERT_TRUE(dptFor(Port::Occupancy) == dptids::Occupancy);
-    TEST_ASSERT_TRUE(dptFor(Port::WindowDoor) == dptids::WindowDoor);
-    TEST_ASSERT_TRUE(dptFor(Port::Alarm) == dptids::Alarm);
+    TEST_ASSERT_TRUE(dptFor(Port::Occupancy) == dpt::Occupancy::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::WindowDoor) == dpt::WindowDoor::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Alarm) == dpt::Alarm::descriptor);
 }
 
 void test_metering_and_environment_helpers(void) {
-    TEST_ASSERT_TRUE(dptFor(Port::Energy) == dptids::Energy);
-    TEST_ASSERT_TRUE(dptFor(Port::Counter) == dptids::Counter16);
-    TEST_ASSERT_TRUE(dptFor(Port::Pressure) == dptids::Pressure);
-    TEST_ASSERT_TRUE(dptFor(Port::WindSpeed) == dptids::WindSpeed);
+    TEST_ASSERT_TRUE(dptFor(Port::Energy) == dpt::Energy::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Counter) == dpt::Counter16::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Pressure) == dpt::Pressure::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::WindSpeed) == dpt::WindSpeed::descriptor);
 }
 
 void test_lighting_and_text_helpers(void) {
-    TEST_ASSERT_TRUE(dptFor(Port::ColorTemperature) == dptids::ColorTemperature);
-    TEST_ASSERT_TRUE(dptFor(Port::RgbColor) == dptids::RgbColor);
-    TEST_ASSERT_TRUE(dptFor(Port::Text) == dptids::Label);
+    TEST_ASSERT_TRUE(dptFor(Port::ColorTemperature) == dpt::ColorTemperature::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::RgbColor) == dpt::RgbColor::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Text) == dpt::Label::descriptor);
 }
 
 void test_new_catalog_dpts_have_known_widths(void) {
-    // dptPayloadBits() feeds the Group Object Descriptor's Value Field Type, so
+    // The format feeds the Group Object Descriptor's Value Field Type, so
     // a DPT added to the catalog without a known width would serialise a
     // descriptor ETS cannot parse.
-    TEST_ASSERT_EQUAL(1u, dptPayloadBits(dptids::Trigger));
-    TEST_ASSERT_EQUAL(8u, dptPayloadBits(dptids::CounterPulsesSigned));
-    TEST_ASSERT_EQUAL(16u, dptPayloadBits(dptids::WindSpeed));
-    TEST_ASSERT_EQUAL(16u, dptPayloadBits(dptids::ColorTemperature));
-    TEST_ASSERT_EQUAL(24u, dptPayloadBits(dptids::RgbColor));
+    TEST_ASSERT_EQUAL(1u, dpt::Trigger::format.bits());
+    TEST_ASSERT_EQUAL(8u, dpt::CounterPulsesSigned::format.bits());
+    TEST_ASSERT_EQUAL(16u, dpt::WindSpeed::format.bits());
+    TEST_ASSERT_EQUAL(16u, dpt::ColorTemperature::format.bits());
+    TEST_ASSERT_EQUAL(24u, dpt::RgbColor::format.bits());
 }
 
 void test_new_catalog_dpts_round_trip(void) {
-    // The codec dispatch is keyed on DptValue::Type rather than a per-entry
-    // function pointer, so a newly added catalog entry must still find its
-    // codec.  These are the entries added alongside the semantics catalog.
     uint8_t buffer[8]{};
 
-    const auto encodedShift = encodeDptValue(dptids::CounterPulsesSigned,
-                                             DptValue(static_cast<int8_t>(-7)), buffer);
+    const auto encodedShift = dpt::CounterPulsesSigned::encode(-7, buffer);
     TEST_ASSERT_TRUE(encodedShift.isOk());
-    const auto decodedShift = decodeDptValue(dptids::CounterPulsesSigned,
-                                             std::span<const uint8_t>(buffer, encodedShift.value()));
+    const auto decodedShift =
+        dpt::CounterPulsesSigned::decode(std::span<const uint8_t>(buffer, encodedShift.value()));
     TEST_ASSERT_TRUE(decodedShift.isOk());
-    TEST_ASSERT_EQUAL(-7, *decodedShift.value().tryGet<int8_t>());
+    TEST_ASSERT_EQUAL(-7, decodedShift.value());
 
-    const auto encodedWind = encodeDptValue(dptids::WindSpeed, DptValue(12.5f), buffer);
+    const auto encodedWind = dpt::WindSpeed::encode(12.5f, buffer);
     TEST_ASSERT_TRUE(encodedWind.isOk());
-    const auto decodedWind = decodeDptValue(dptids::WindSpeed,
-                                            std::span<const uint8_t>(buffer, encodedWind.value()));
+    const auto decodedWind = dpt::WindSpeed::decode(std::span<const uint8_t>(buffer, encodedWind.value()));
     TEST_ASSERT_TRUE(decodedWind.isOk());
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, *decodedWind.value().tryGet<float>());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, decodedWind.value());
 }
 
 // --- Port modifiers --------------------------------------------------------
 
 void test_read_on_init_modifier_reaches_the_runtime_descriptor(void) {
     // Without this the read-on-init machinery in the BAU is unreachable: no
-    // semantic alias sets the flag, and hand-writing a 13-parameter PortSpec is
+    // semantic alias sets the flag, and hand-writing a 12-parameter PortSpec is
     // not a realistic authoring path.
     TEST_ASSERT_TRUE(descriptorFor(Port::ReadOnInitSetpoint).readOnInit);
     // The DPT and direction of the wrapped port must survive the transform.
-    TEST_ASSERT_TRUE(dptFor(Port::ReadOnInitSetpoint) == dptids::Temperature);
+    TEST_ASSERT_TRUE(dptFor(Port::ReadOnInitSetpoint) == dpt::Temperature::descriptor);
 
     // Ports that did not ask for it stay off — the spec warns against enabling
     // read-on-init by default.
@@ -214,7 +209,7 @@ void test_read_on_init_modifier_reaches_the_runtime_descriptor(void) {
 void test_priority_modifier_reaches_the_runtime_descriptor(void) {
     TEST_ASSERT_EQUAL(static_cast<int>(Priority::Urgent),
                       static_cast<int>(descriptorFor(Port::UrgentAlarm).priority));
-    TEST_ASSERT_TRUE(dptFor(Port::UrgentAlarm) == dptids::Alarm);
+    TEST_ASSERT_TRUE(dptFor(Port::UrgentAlarm) == dpt::Alarm::descriptor);
 
     // Everything else keeps the Low default; a device that sent everything at
     // Urgent would degrade the whole line.

@@ -1696,15 +1696,15 @@ public:
     }
 
     template <auto LogicalId, typename ValueT>
-    auto publish(ValueT&& value) -> util::Result<void>
+    auto publish(const ValueT& value) -> util::Result<void>
     {
-        return _runtime.template publish<LogicalId>(std::forward<ValueT>(value));
+        return _runtime.template publish<LogicalId>(value);
     }
 
     template <typename ValueT>
-    auto publish(port_id_type logicalId, ValueT&& value) -> util::Result<void>
+    auto publish(port_id_type logicalId, const ValueT& value) -> util::Result<void>
     {
-        return _runtime.publish(logicalId, std::forward<ValueT>(value));
+        return _runtime.publish(logicalId, value);
     }
 
     /// True when the ETS project linked a group address to this port. Publishing

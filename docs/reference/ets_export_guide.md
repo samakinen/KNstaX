@@ -251,7 +251,8 @@ knx_commissioned_product(my_product DEFINITION product.hpp SYMBOL kProduct VIEWS
 - `instance` is the instance of the repeated block the condition's parameter
   belongs to; conditions use the same forms as parameter conditions.
 - `text` sets `Text` (default: the port's display name) and `function` sets
-  `FunctionText` (default: the text); `dpt` sets the datapoint type ETS shows.
+  `FunctionText` (default: the text); `dpt` sets the datapoint type ETS shows, e.g.
+  `application::dpt::UpDown::descriptor`.
 - The run time does not change: the port keeps its own datapoint type and value
   type, and a view may only show a type of the same size. That is enough
   because the encoding goes by size: one 1-byte port carries 5.010, 5.001,

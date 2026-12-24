@@ -23,7 +23,7 @@ namespace {
 GroupObjectConfig makeConfig(const GroupObjectFlags& flags) {
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 3);
-    config.dpt = dptids::Switch;
+    config.dpt = dpt::Switch::descriptor;
     config.flags = flags;
     return config;
 }
@@ -44,7 +44,7 @@ void test_write_enable_accepts_group_value_write(void) {
     GroupObject go(makeConfig(flags));
 
     TEST_ASSERT_TRUE(go.receiveValue(kOne, GroupObject::ValueSource::Write).isOk());
-    TEST_ASSERT_TRUE(go.asBool());
+    TEST_ASSERT_TRUE(go.get<dpt::Switch>().value());
 }
 
 void test_write_disabled_rejects_group_value_write(void) {
@@ -82,7 +82,7 @@ void test_response_update_accepts_response(void) {
     GroupObject go(makeConfig(flags));
 
     TEST_ASSERT_TRUE(go.receiveValue(kOne, GroupObject::ValueSource::Response).isOk());
-    TEST_ASSERT_TRUE(go.asBool());
+    TEST_ASSERT_TRUE(go.get<dpt::Switch>().value());
     // ...and still refuses a write, because W is clear.
     TEST_ASSERT_TRUE(go.receiveValue(kOne, GroupObject::ValueSource::Write).isError());
 }
@@ -119,27 +119,27 @@ void test_value_field_type_tracks_dpt_width(void) {
 
     GroupObjectConfig oneBit{};
     oneBit.address = GroupAddress(1, 1, 1);
-    oneBit.dpt = dptids::Switch;  // DPT 1 → 1 bit → code 0
+    oneBit.dpt = dpt::Switch::descriptor;  // DPT 1 → 1 bit → code 0
     oneBit.flags = flags;
     TEST_ASSERT_EQUAL(0u, GroupObject(oneBit).valueFieldType());
 
     GroupObjectConfig dimming{};
     dimming.address = GroupAddress(1, 1, 2);
-    dimming.dpt = dptids::Dimming;  // DPT 3 → 4 bit → code 3
+    dimming.dpt = dpt::Dimming::descriptor;  // DPT 3 → 4 bit → code 3
     dimming.flags = flags;
     TEST_ASSERT_EQUAL(3u, GroupObject(dimming).valueFieldType());
 
     GroupObjectConfig scaling{};
     scaling.address = GroupAddress(1, 1, 3);
-    scaling.dpt = dptids::Unsigned8;  // DPT 5 → 1 octet → code 7
+    scaling.dpt = dpt::Unsigned8::descriptor;  // DPT 5 → 1 octet → code 7
     scaling.flags = flags;
     TEST_ASSERT_EQUAL(7u, GroupObject(scaling).valueFieldType());
 
-    GroupObjectConfig temperature{};
-    temperature.address = GroupAddress(1, 1, 4);
-    temperature.dpt = dptids::Float2Byte;  // DPT 9 → 2 octets → code 8
-    temperature.flags = flags;
-    TEST_ASSERT_EQUAL(8u, GroupObject(temperature).valueFieldType());
+    GroupObjectConfig counter{};
+    counter.address = GroupAddress(1, 1, 4);
+    counter.dpt = dpt::Counter16::descriptor;  // DPT 7 → 2 octets → code 8
+    counter.flags = flags;
+    TEST_ASSERT_EQUAL(8u, GroupObject(counter).valueFieldType());
 }
 
 // --- Descriptor reflects the live flags ------------------------------------
@@ -153,7 +153,7 @@ void test_descriptor_reflects_flags_and_width(void) {
 
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 3);
-    config.dpt = dptids::Float2Byte;  // 2 octets → Value Field Type 8
+    config.dpt = dpt::Counter16::descriptor;  // 2 octets → Value Field Type 8
     config.flags = flags;
     GroupObject go(config);
 
@@ -217,7 +217,7 @@ void test_widest_catalog_dpt_still_fits(void) {
     // DPT 16 (14-octet string) is the widest entry; it must round-trip.
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 3);
-    config.dpt = dptids::Label;
+    config.dpt = DptDescriptor{DptId{16, 1}, DptFormat{112}};
     config.flags.communication = true;
     config.flags.write = true;
     GroupObject go(config);

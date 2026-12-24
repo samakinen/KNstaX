@@ -413,21 +413,23 @@ public:
         refreshWorkAvailabilityState();
     }
 
+    /// Send the value of a port (before start(): queue it). The value is encoded
+    /// here, with the port's codec: InvalidParameter when its type cannot carry it.
     template <auto LogicalId, typename ValueT>
         requires std::same_as<std::remove_cvref_t<ValueT>, port_value_t<definition_type, LogicalId>>
-    util::Result<void> publish(ValueT value)
+    util::Result<void> publish(const ValueT& value)
     {
-        // The slot is a compile-time constant: the call site is one load, one
-        // value construction and one call into the core.
-        return publishSlot(slotOfId<LogicalId>(), application::DptValue(value));
+        return publishAs<port_dpt_t<definition_type, LogicalId>>(slotOfId<LogicalId>(), value);
     }
 
+    /// The same for a port chosen at run time. InvalidParameter when there is no
+    /// such port or its value is of another type than @p ValueT. Prefer the form
+    /// above: this one is a comparison per port with that value type.
     template <typename ValueT>
-        requires std::constructible_from<application::DptValue, std::remove_cvref_t<ValueT>>
-    util::Result<void> publish(port_id_type logicalId,
-                               ValueT value)
+        requires(port_table_has_value_type<definition_type, std::remove_cvref_t<ValueT>>)
+    util::Result<void> publish(port_id_type logicalId, const ValueT& value)
     {
-        return publishSlot(slotOfLogicalId(logicalId), application::DptValue(value));
+        return publishMatching(logicalId, value, static_cast<typename definition_type::ports_tuple*>(nullptr));
     }
 
     template <auto LogicalId>
@@ -444,7 +446,13 @@ public:
     template <auto LogicalId>
     util::Result<void> handleIncomingWrite(port_value_t<definition_type, LogicalId> value)
     {
-        return _core.dispatchValue(slotOfId<LogicalId>(), application::DptValue(value));
+        using dpt_type = port_dpt_t<definition_type, LogicalId>;
+        std::array<uint8_t, dpt_type::format.octets()> octets{};
+        const auto written = dpt_type::encode(value, octets);
+        if (written.isError()) {
+            return written.error();
+        }
+        return _core.dispatchValue(slotOfId<LogicalId>(), std::span<const uint8_t>(octets).first(written.value()));
     }
 
     /// Programming mode on or off; a no-op when it already is. Before start()
@@ -987,13 +995,41 @@ private:
     }
 
     /// Send, or queue before start; wakes the owner when the queue gained an entry.
-    util::Result<void> publishSlot(uint16_t slot, const application::DptValue& value)
+    util::Result<void> publishSlot(uint16_t slot, std::span<const uint8_t> value)
     {
         const size_t queued = _core.pendingActionCount();
         const auto result = _core.publish(slot, value);
         if (_core.pendingActionCount() != queued) {
             notifyWorkAvailableIfTransitioned();
         }
+        return result;
+    }
+
+    template <typename DptT>
+    util::Result<void> publishAs(uint16_t slot, const typename DptT::value_type& value)
+    {
+        std::array<uint8_t, DptT::format.octets()> octets{};
+        const auto written = DptT::encode(value, octets);
+        if (written.isError()) {
+            return written.error();
+        }
+        return publishSlot(slot, std::span<const uint8_t>(octets).first(written.value()));
+    }
+
+    template <typename ValueT, typename... Ports>
+    util::Result<void> publishMatching(port_id_type logicalId, const ValueT& value, std::tuple<Ports...>*)
+    {
+        util::Result<void> result = util::ErrorCode::InvalidParameter;
+        const auto tryPort = [&]<typename Port>(std::type_identity<Port>) {
+            if constexpr (std::same_as<typename Port::value_type, ValueT>) {
+                if (Port::logicalId == logicalId) {
+                    result = publishAs<typename Port::dpt_type>(slotOfId<Port::logicalId>(), value);
+                    return true;
+                }
+            }
+            return false;
+        };
+        (void)(tryPort(std::type_identity<Ports>{}) || ...);
         return result;
     }
 

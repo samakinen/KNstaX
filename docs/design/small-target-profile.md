@@ -120,7 +120,7 @@ gate decides the final `tp1-small` values.
 | `KNX_ENABLE_NETWORK_PARAMETER` | `A_NetworkParameter_*` | n | y | y |
 | `KNX_ENABLE_REFERENCE_OBJECTS` | The interface objects beyond the core ones (`GenericInterfaceObject` and its property tables). Selected by KNXnet/IP and the coupler. | n | n | y |
 | `KNX_ENABLE_FUNCTION_PROPERTIES` | Function property services; GO diagnostics and the router need them | y | y | y |
-| `KNX_DPT_FLOAT`, `KNX_DPT_TIME`, `KNX_DPT_STRING`, `KNX_DPT_COLOUR`, `KNX_DPT_ACCESS` | DPT codec families: float (9, 14), time and date (10, 11, 19), character and string (4, 16), colour (232, 242-244), access (15). Integer, boolean, scene, dimming and HVAC mode types are always in. A port that uses a family that is off fails to compile and names the symbol. | n (or from the product, §5) | y | y |
+| `KNX_DPT_FLOAT`, `KNX_DPT_TIME`, `KNX_DPT_STRING`, `KNX_DPT_COLOUR`, `KNX_DPT_ACCESS` | DPT codec families: float (9, 14, 222, 255), time and date (10, 11, 19), character and string (4, 16), colour (232, 242-244, 249-254), access (15). Integer, boolean, scene, dimming and HVAC mode types are always in. A port that uses a family that is off fails to compile and names the symbol. | n (or from the product, §5) | y | y |
 | `KNX_ENABLE_DPT_CATALOGUE` | The runtime catalogue of every known DPT. The exporter has its own copy. | n | n | y |
 | `KNX_ENABLE_ETS_TOOLING`, `KNX_ENABLE_VIRTUAL_BUS`, `KNX_ENABLE_TEST_HOOKS` | Host-only groups (exist as CMake options) | n | n | host only |
 | `KNX_LOG_LEVEL` | Compile-time logging (exists) | 0 | 1 | 3 |
@@ -182,9 +182,8 @@ the source and the profile only sets a ceiling:
 | Maximum APDU | `ProductIdentity::maxApduLength` | Must not exceed `CONFIG_KNX_MAX_APDU_LENGTH` |
 | Parameter memory | Parameter schema | Sizes the application segment held in RAM |
 
-The DPT selection works by giving each port its codec at compile time (§6.1), so the dynamic
-`encodeDptValue` / `decodeDptValue` dispatch over the whole catalogue is not linked on
-`tp1-small` at all.
+A port names its datapoint type, a C++ type with its codec, so only the codecs a product names
+are linked (open-extension-points.md §3).
 
 ## 6. Structural changes
 
@@ -203,12 +202,12 @@ a pending-action queue of twice the port count (4.8 KB).
 **Implemented** (S1 status, §9, has the measurements):
 
 - **Port table.** The endpoint definition compiles to one `static constexpr` table,
-  `kPortTable<Definition>`, of 14-byte `PortDescriptor`s: logical id, DPT, value type, flags
+  `kPortTable<Definition>`, of 14-byte `PortDescriptor`s: logical id, DPT number and format, flags
   (readable, writable, transmit, receivable, persisted, read-on-init), priority, direction, and two
   ranks. The slot of a port is its index and its group-object index. The table is rodata and has no
   strings and no `GroupObject` types. Keys and display names are a separate `kPortNames` table that
-  only the exporter and the tests read. Encoding and decoding stay the existing dynamic
-  `encodeDptValue` / `decodeDptValue` keyed by value type; there is no codec table.
+  only the exporter and the tests read. Values are encoded and decoded by the codec of the port's
+  type, in the publish call and in the binding's thunk; there is no codec table.
 - **Descriptors on demand.** `compiledDefinition()` (and `compiledEndpoint()`) build the runtime and
   export descriptors from the two tables and return them by value; the runtime keeps a copy of the
   small definition (identity, persistence and security policy), not the descriptors. The exporter's
@@ -225,7 +224,7 @@ a pending-action queue of twice the port count (4.8 KB).
   `isPortLinked`, seeding of readable state, the write and read callbacks, `dispatchWrite(slot)`,
   publish and read-response start, and the pending-action queue. `EndpointRuntime<Def, Cap>` is a shell:
   the core plus the storage sized from the type, and the typed API as inline wrappers that pass the
-  slot as a compile-time constant (`publish<Id>(v)` is one `DptValue` construction and one call). The
+  slot as a compile-time constant (`publish<Id>(v)` is one encode and one call). The
   core reaches group objects only through `setGroupObjectValue`, `sendGroupValueForObject` /
   `respondGroupValueForObject`, `groupObject()` and `isGroupObjectLinked`, so S2 replaces the body of
   its registration loop and those calls.
@@ -608,7 +607,7 @@ reasoned about.
 | `KNX_ENABLE_FUNCTION_PROPERTIES`, `KNX_ENABLE_PROPERTY_EXT` | `function_property_services.cpp`, `property_ext_services.cpp` and their members, handlers, callbacks and dispatch cases in `ManagementServer`; the stack port setters |
 | `KNX_ENABLE_MEMORY_EXT`, `KNX_ENABLE_NETWORK_PARAMETER` | The `A_MemoryExtended_*` and `A_NetworkParameter_*` handlers, response callbacks and dispatch cases. Their classes stay compiled: `memory_service.cpp` also holds `A_Memory_*`, and `network_parameter_service.cpp` also holds the serial number and domain address services that ETS needs. |
 | `KNX_ENABLE_REFERENCE_OBJECTS` (added 24 December 2026) | `generic_interface_object.cpp`, `reference_object_registry.cpp`; their instances and persisted properties in `DeviceModel` and `InterfaceObjectManager` (`kMaxInterfaceObjects` is then the core objects). `ManagementControl::setReferenceInterfaceObjectTypes()` stays declared, to fail with the name of this symbol. |
-| `KNX_DPT_*`, `KNX_ENABLE_DPT_CATALOGUE` | The codecs of each family, their `DptTraits`, the dispatch cases, the catalogue table and its strings. Character DPT 4 is in `KNX_DPT_STRING`: nothing but its own catalogue entry uses it. |
+| `KNX_DPT_*`, `KNX_ENABLE_DPT_CATALOGUE` | The codecs of each family; the catalogue table and its strings. Character DPT 4 is in `KNX_DPT_STRING`: nothing but its own catalogue entry uses it. |
 
 Dependencies: Secure selects property-ext, memory-ext, function properties and GO diagnostics; KNXnet/IP and the
 coupler select the optional interface objects; the coupler and GO diagnostics depend on function properties. A profile that asks for the impossible fails in `knx_genconfig.py`.
@@ -652,9 +651,8 @@ checked against the ELF's symbols with `nm -C`) passes: no `FilterTable`, `TwoPo
 **Deviations and limits.**
 
 - The change threshold is a `double` in `GroupObjectTransmitPolicy`. Without `KNX_DPT_FLOAT` it is a
-  `uint32_t` in units of the integer value and compares integers (`dptValueAsInteger`); with it,
-  behaviour is as before. `DptValue` still holds a `float` and a `std::string` in its variant; removing
-  them belongs to the group object redesign (S2).
+  `uint32_t` in units of the integer value and compares integers; with it,
+  behaviour is as before.
 - Without the catalogue the dynamic encode and decode take the value type from `dptValueTypeFor()` (one
   definition, shared with the product compiler) instead of from the table. The two agree for every
   catalogue entry and differ only for an id the catalogue does not list (an unknown DPT 21 or 22 sub-type).
@@ -753,7 +751,7 @@ configurations: Cortex-M0+ flash 114058 to 82683 B; `tp1-standard`, Cortex-M4 fl
   `EndpointRuntime` inside it is 2088 B, the core 36 B). What is
   left is the 1344 B of binding entries, the 320 B queue, the configured group addresses, the copy of
   the definition (about 120 B) and the parameter state.
-- **Call-site cost.** `publish<Id>(v)` builds a `DptValue` and calls the core with the slot. Six extra
+- **Call-site cost.** `publish<Id>(v)` built a `DptValue` and called the core with the slot. Six extra
   `publish<…>(bool)` call sites in the gate device cost 196 B (33 B each), so a scalar fast path would
   save a few hundred bytes for a product with dozens of sites. Not worth a second code path; not done.
 - **Ports that cannot use a binding.** `onCommand` and `onStateWrite` on a port that accepts no bus
@@ -766,9 +764,8 @@ configurations: Cortex-M0+ flash 114058 to 82683 B; `tp1-standard`, Cortex-M4 fl
   each port family. At the commit before the port table those strings are in the ELF, so the check does
   fail when they come back. The product's own identity strings (`productKey`, display name, order
   number) are still reachable through the definition copy the runtime keeps, a few tens of bytes.
-- **`DptValue` for state providers and writes.** The decode on a bus write and the encode of a provider
-  still build a `DptValue`, which holds a `float` and a `std::string` in its variant (32 B on a
-  32-bit target). Removing that is S2.
+- **`DptValue`** is gone since (open-extension-points.md §3): providers and writes pass the octets of the
+  bus, and the codec is in the binding's thunk.
 - **Out of scope, noted.** The parameter state was a per-parameter template and cost code per
   parameter. It has since been replaced by the parameter layout
   ([parameter-model.md](parameter-model.md)), which costs none. Runtime persistence semantics were not touched

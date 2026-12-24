@@ -56,8 +56,8 @@ constexpr StaticExportDescriptor<2> kTestDescriptor{
                 .key = "switch.output",
                 .displayName = "Switch Output",
                 .defaultAddress = GroupAddress{1, 0, 1},
-                .dpt = application::makeDptId(1, 1),
-                .valueType = application::DptValue::Type::Boolean,
+                .dpt = application::dpt::Switch::id,
+                .payloadBits = 1,
                 .readable = false,
                 .writable = true,
                 .transmit = true,
@@ -70,8 +70,8 @@ constexpr StaticExportDescriptor<2> kTestDescriptor{
                 .key = "dimmer.output",
                 .displayName = "Dimmer Output",
                 .defaultAddress = GroupAddress{1, 0, 2},
-                .dpt = application::makeDptId(5, 1),
-                .valueType = application::DptValue::Type::Unsigned8,
+                .dpt = application::dpt::Percent::id,
+                .payloadBits = 8,
                 .readable = true,
                 .writable = true,
                 .transmit = true,
@@ -109,8 +109,8 @@ std::string boolText(bool value)
 std::string formattedDpt(const application::DptId& dpt)
 {
     std::ostringstream stream;
-    stream << dpt.mainNumber();
-    if (dpt.hasSubtype()) {
+    stream << dpt.main;
+    if (dpt.sub != 0u) {
         stream << "." << dpt.sub;
     }
     return stream.str();

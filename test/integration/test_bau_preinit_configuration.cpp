@@ -109,7 +109,7 @@ struct Device {
 void commissionWithDownloadedKeys() {
     Device device;
     device.init();
-    TEST_ASSERT_TRUE(device.bau->addGroupObject(kDownloadedGroup, application::dptids::Bool,
+    TEST_ASSERT_TRUE(device.bau->addGroupObject(kDownloadedGroup, application::dpt::Bool::descriptor,
                                                 true, true, true, true).isValid());
     std::vector<uint8_t> table{0x00, 0x01};  // GA_Index 1
     table.insert(table.end(), kDownloadedGroupKey.begin(), kDownloadedGroupKey.end());
@@ -187,7 +187,7 @@ void test_firmware_group_key_survives_key_table_rebuilds(void) {
     TEST_ASSERT_TRUE(device.groupKeyIs(kFirmwareOnlyGroup, kFirmwareGroupKey));
 
     // A downloaded table takes over; emptying it hands back to the firmware key.
-    TEST_ASSERT_TRUE(device.bau->addGroupObject(kDownloadedGroup, application::dptids::Bool,
+    TEST_ASSERT_TRUE(device.bau->addGroupObject(kDownloadedGroup, application::dpt::Bool::descriptor,
                                                 true, true, true, true).isValid());
     const uint16_t index = device.bau->addressTable().findIndex(kDownloadedGroup).value();
     std::vector<uint8_t> table{static_cast<uint8_t>(index >> 8), static_cast<uint8_t>(index & 0xFFu)};

@@ -46,9 +46,12 @@ FUNCTION_OPTIONS = {'id': 0, 'sizeInBit': 8,
                                 {'value': 2, 'label': 'Shutter'}, {'value': 3, 'label': 'Value'}]}
 
 
+BITS = {1: 1, 2: 2, 3: 4, 5: 8, 16: 112, 17: 8, 232: 24, 251: 48, 60001: 40}
+
+
 def _co(number, key, main, sub, writable=False):
     return {'exportNumber': number, 'logicalId': number, 'key': key, 'displayName': key.upper(),
-            'defaultAddress': 0, 'dpt_main': main, 'dpt_sub': sub, 'valueType': 1,
+            'defaultAddress': 0, 'dpt_main': main, 'dpt_sub': sub, 'payloadBits': BITS[main],
             'readable': True, 'writable': writable, 'transmit': True, 'receivable': False,
             'readOnInit': False, 'communication': True, 'persisted': False}
 
@@ -111,9 +114,9 @@ def _dynamic_refrefs(root):
 
 
 SWITCH_VIEWS = [
-    {'logicalId': 0, 'instance': 1, 'function': 'Switch', 'dpt_main': 1, 'dpt_sub': 1, 'visible': _when([1])},
-    {'logicalId': 0, 'instance': 1, 'function': 'Move', 'dpt_main': 1, 'dpt_sub': 8, 'visible': _when([2])},
-    {'logicalId': 1, 'instance': 1, 'text': 'Value', 'dpt_main': 17, 'dpt_sub': 1, 'visible': _when([3])},
+    {'logicalId': 0, 'instance': 1, 'function': 'Switch', 'dpt_main': 1, 'dpt_sub': 1, 'payloadBits': BITS[1], 'visible': _when([1])},
+    {'logicalId': 0, 'instance': 1, 'function': 'Move', 'dpt_main': 1, 'dpt_sub': 8, 'payloadBits': BITS[1], 'visible': _when([2])},
+    {'logicalId': 1, 'instance': 1, 'text': 'Value', 'dpt_main': 17, 'dpt_sub': 1, 'payloadBits': BITS[17], 'visible': _when([3])},
 ]
 
 
@@ -160,7 +163,7 @@ def test_a_port_without_views_is_exported_as_before():
 
 
 def test_a_view_without_condition_is_always_shown():
-    root = _root([{'logicalId': 1, 'instance': 0, 'function': 'Level', 'dpt_main': 5, 'dpt_sub': 1}])
+    root = _root([{'logicalId': 1, 'instance': 0, 'function': 'Level', 'dpt_main': 5, 'dpt_sub': 1, 'payloadBits': BITS[5]}])
     d_ref = [r for r in root.findall('.//k:ComObjectRef', NS) if r.get('RefId').endswith('_O-1')][0]
     assert dict(_dynamic_refrefs(root))[d_ref.get('Id')] == []
     assert d_ref.get('DatapointType') == 'DPST-5-1'
@@ -177,7 +180,7 @@ def test_not_equal_and_range_conditions_are_written_as_ets_tests():
 
 def test_a_view_of_another_size_is_refused():
     with _refused('not the size'):
-        _root([{'logicalId': 0, 'instance': 0, 'dpt_main': 5, 'dpt_sub': 1, 'visible': _when([1])}])
+        _root([{'logicalId': 0, 'instance': 0, 'dpt_main': 5, 'dpt_sub': 1, 'payloadBits': BITS[5], 'visible': _when([1])}])
 
 
 def test_views_that_can_show_at_once_are_refused():
@@ -206,6 +209,20 @@ def test_objects_below_an_octet_use_the_schemas_spelling():
     sizes = {int(co.get('Number')): co.get('ObjectSize') for co in root.findall('.//k:ComObject', NS)}
     assert sizes[3] == '2 Bit' and sizes[4] == '4 Bit'
     _validate_against_the_knx_schema(export_product_json_to_knxprod(doc))
+
+
+def test_the_object_size_is_the_width_the_product_exports():
+    # Whatever the type: text, colour, or one of the manufacturer's own.
+    doc = _doc([])
+    doc['communicationObjects'] += [_co(3, 'text', 16, 1), _co(4, 'rgb', 232, 600), _co(5, 'rgbw', 251, 600),
+                                    _co(6, 'own', 60001, 1)]
+    text = export_product_json_to_knxprod(doc)
+    root = ET.fromstring(text)
+    sizes = {int(co.get('Number')): co.get('ObjectSize') for co in root.findall('.//k:ComObject', NS)}
+    assert [sizes[n] for n in (3, 4, 5, 6)] == ['14 Bytes', '3 Bytes', '6 Bytes', '5 Bytes']
+    widths = {t.get('Id'): t.get('SizeInBit') for t in root.findall('.//k:DatapointType', NS)}
+    assert widths['DPT-16'] == '112' and widths['DPT-60001'] == '40'
+    _validate_against_the_knx_schema(text)
 
 
 def test_a_view_of_an_unknown_port_or_instance_is_refused():

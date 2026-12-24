@@ -44,8 +44,7 @@ struct RuntimeCommunicationObjectDescriptor {
     PortIdEnum logicalId{};
     uint16_t exportNumber{0};
     GroupAddress defaultAddress{};
-    application::DptId dpt{};
-    application::DptValue::Type valueType{application::DptValue::Type::Unsupported};
+    application::DptDescriptor dpt{};
     PortDirection direction{PortDirection::CommandIn};
     bool readable{false};
     bool writable{false};
@@ -111,13 +110,6 @@ struct CompiledEndpointDefinition {
 
 namespace detail {
 
-/// The runtime value type a port of datapoint type @p dpt carries (see
-/// application::dptValueTypeFor, the one definition of it).
-constexpr application::DptValue::Type valueTypeForDpt(application::DptId dpt) noexcept
-{
-    return application::dptValueTypeFor(dpt);
-}
-
 /// The runtime descriptor of one port, built on demand from its table entry.
 template <typename PortIdEnum>
 constexpr auto makeRuntimeCommunicationObjectDescriptor(uint16_t slot, const PortDescriptor& port)
@@ -129,7 +121,6 @@ constexpr auto makeRuntimeCommunicationObjectDescriptor(uint16_t slot, const Por
         .exportNumber = slot,
         .defaultAddress = GroupAddress{},
         .dpt = port.dpt,
-        .valueType = port.valueType,
         .direction = port.direction,
         .readable = port.readable(),
         .writable = port.writable(),
@@ -137,7 +128,7 @@ constexpr auto makeRuntimeCommunicationObjectDescriptor(uint16_t slot, const Por
         .receivable = port.receivable(),
         .persisted = port.persisted(),
         .readOnInit = port.readOnInit(),
-        .priority = port.priority,
+        .priority = port.priority(),
     };
 }
 
@@ -153,8 +144,8 @@ constexpr auto makeExportCommunicationObjectDescriptorForPort(uint16_t exportNum
         names.key,
         names.displayName,
         GroupAddress{},
-        port.dpt,
-        port.valueType,
+        port.dpt.id,
+        port.dpt.format.bits(),
         port.readable(),
         port.writable(),
         port.transmit(),

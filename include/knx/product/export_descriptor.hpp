@@ -103,7 +103,8 @@ struct ExportCommunicationObjectDescriptor {
     std::string_view displayName;
     GroupAddress defaultAddress;
     application::DptId dpt;
-    application::DptValue::Type valueType;
+    /// Width of the value on the bus in bits: the ETS ObjectSize.
+    uint16_t payloadBits;
     bool readable;
     bool writable;
     bool transmit;
@@ -192,7 +193,7 @@ constexpr ExportCommunicationObjectDescriptor makeExportCommunicationObjectDescr
     std::string_view displayName,
     GroupAddress defaultAddress,
     application::DptId dpt,
-    application::DptValue::Type valueType,
+    uint16_t payloadBits,
     bool readable,
     bool writable,
     bool transmit,
@@ -208,7 +209,7 @@ constexpr ExportCommunicationObjectDescriptor makeExportCommunicationObjectDescr
         displayName,
         defaultAddress,
         dpt,
-        valueType,
+        payloadBits,
         readable,
         writable,
         transmit,
@@ -266,8 +267,8 @@ constexpr auto makeStaticExportDescriptorFromDefinition()
             datapoint.metadata.key,
             datapoint.metadata.displayName,
             datapoint.primaryAddress,
-            datapoint.dpt,
-            datapoint.valueType,
+            datapoint.dpt.id,
+            datapoint.dpt.format.bits(),
             datapoint.readable,
             datapoint.writable,
             datapoint.transmit,

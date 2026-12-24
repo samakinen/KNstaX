@@ -32,6 +32,13 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - Fuzz targets for everything that decodes received or stored octets
   (`fuzz/`), and ThreadSanitizer, fuzzing and ESP-IDF builds in CI.
 - `SECURITY.md`: how to report a vulnerability.
+- **A product can define its own datapoint types**, without a change to the
+  stack: a codec and a number make one, `DptType<Codec, 60001, 1>`, and it
+  works in ports, transmit policies and the ETS product like the standard's.
+- The datapoint catalogue has every sub-type of 03/07/02 whose layout the
+  stack knows, over 300, and new codecs: DPT 23, 25, 26, 27, 29 (64-bit
+  energy), 30, 206, 217, 219, 221, 222, 225, 235, 238, 249 to 254 (tunable
+  white, RGBW, relative colour control) and 255.
 
 ### Changed
 
@@ -42,6 +49,17 @@ change the API, and **Changed** and **Removed** say what to do about it.
   `CONFIG_ESP_MAIN_TASK_STACK_SIZE` (the examples use 12288) when `app_main`
   calls `loop()`.
 - One error type, `util::ErrorCode`, in every `Result`.
+- **Datapoint types are C++ types**, `application::dpt::Temperature`. A port
+  names only that, and its value type follows: drop the value type argument of
+  `CommandPort`, `StatePort` and `StateInOutPort`, and write `dpt::X` for
+  `dptids::X`. `dpttags`, `DptTraits`, `DptMainType`, `DptValue` and
+  `encodeDptValue()` / `decodeDptValue()` are gone. `DptId` is two plain
+  numbers. A group object of its own takes `dpt::X::descriptor` and is read and
+  written with `get<dpt::X>()` and `set<dpt::X>(value)`. In object views, `dpt`
+  is a descriptor too. `dpt::HvacMode` is 20.102, `dpt::TimeOfDay` 10.001,
+  `dpt::Date` 11.001 and so on: the names that meant a main type with one
+  sub-type now mean that sub-type, which ETS shows.
+- The export JSON has `payloadBits` instead of `valueType`.
 - **A received frame is passed up without a wrapper and without a second
   queue.** `network::NDataFrame` is gone: the network layer's interface uses
   `datalink::LDataFrame`, whose `hopCount` is the only one. The transport
@@ -92,6 +110,9 @@ change the API, and **Changed** and **Removed** say what to do about it.
   follows the log is not blank.
 - Closing a tunnel could hang for a keepalive interval.
 - Several DPT codecs encoded or decoded values wrongly.
+- The ETS product gave text and colour objects (DPT 16, 19, 232 and others)
+  the size of one byte. The size is now that of the datapoint type.
+- With a change threshold, a DPT 9 value that became "invalid data" was not sent.
 - The stack did not compile with Clang or with ESP-IDF 5.3, both documented as
   supported.
 

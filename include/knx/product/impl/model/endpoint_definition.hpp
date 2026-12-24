@@ -157,11 +157,13 @@ enum class PortDirection : uint8_t {
     Parameter,
 };
 
+/// A port: a group object with a name and a direction. @p DptT is the datapoint
+/// type (knx/application/dpt.hpp): one of the catalogue, application::dpt::*,
+/// or the product's own. The value the product sees is the type's value_type.
 template <auto LogicalId,
-          typename ValueT,
           FixedString Key,
           FixedString DisplayName,
-          application::DptId Dpt,
+          application::DatapointType DptT,
           PortDirection Direction,
           bool Readable,
           bool Writable,
@@ -175,32 +177,17 @@ template <auto LogicalId,
           bool ReadOnInit = false,
           Priority TxPriority = Priority::Low>
 struct PortSpec {
-    // A port's datapoint type must have its codec in this build. The families a
-    // build can drop are Kconfig symbols (see small-target-profile.md 4.1); a
-    // port that uses one of them stops the build here and names the symbol.
-    static_assert(KNX_FEATURE_DPT_FLOAT || !application::dptIsFloatFamily(Dpt),
-                  "this port uses DPT 9 or 14 (floating point), which is configured out of this build: "
-                  "enable KNX_DPT_FLOAT (CONFIG_KNX_DPT_FLOAT=y) or use an integer datapoint type");
-    static_assert(KNX_FEATURE_DPT_TIME || !application::dptIsTimeFamily(Dpt),
-                  "this port uses DPT 10, 11 or 19 (time and date), which is configured out of this build: "
-                  "enable KNX_DPT_TIME (CONFIG_KNX_DPT_TIME=y)");
-    static_assert(KNX_FEATURE_DPT_STRING || !application::dptIsStringFamily(Dpt),
-                  "this port uses DPT 4 or 16 (character or string), which is configured out of this build: "
-                  "enable KNX_DPT_STRING (CONFIG_KNX_DPT_STRING=y)");
-    static_assert(KNX_FEATURE_DPT_COLOUR || !application::dptIsColourFamily(Dpt),
-                  "this port uses DPT 232 or 242-244 (colour), which is configured out of this build: "
-                  "enable KNX_DPT_COLOUR (CONFIG_KNX_DPT_COLOUR=y)");
-    static_assert(KNX_FEATURE_DPT_ACCESS || !application::dptIsAccessFamily(Dpt),
-                  "this port uses DPT 15 (access identification), which is configured out of this build: "
-                  "enable KNX_DPT_ACCESS (CONFIG_KNX_DPT_ACCESS=y)");
+    static_assert(DptT::format.octets() <= config::MAX_GROUP_OBJECT_PAYLOAD_BYTES,
+                  "this port's datapoint type is wider than CONFIG_KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES");
 
     using logical_id_type = std::remove_cv_t<decltype(LogicalId)>;
-    using value_type = ValueT;
+    using dpt_type = DptT;
+    using value_type = typename DptT::value_type;
 
     static constexpr auto logicalId = LogicalId;
     static constexpr auto key = Key;
     static constexpr auto displayName = DisplayName;
-    static constexpr auto dpt = Dpt;
+    static constexpr application::DptDescriptor dpt = DptT::descriptor;
     static constexpr auto direction = Direction;
     static constexpr bool readable = Readable;
     static constexpr bool writable = Writable;
@@ -217,7 +204,7 @@ struct PortSpec {
 // minority of ports want, so they are trailing defaults on PortSpec rather than
 // parameters on every semantic alias.  These transformers make them reachable
 // without forcing every alias to grow two more arguments, and without asking a
-// product author to spell out a thirteen-parameter PortSpec by hand:
+// product author to spell out a twelve-parameter PortSpec by hand:
 //
 //     semantics::ReadOnInit<semantics::TemperatureStateInOut<Port::Setpoint, "setpoint">>
 //     semantics::WithPriority<semantics::AlarmState<Port::Alarm, "alarm">, Priority::Urgent>
@@ -229,15 +216,15 @@ namespace detail {
 template <typename PortSpecT, bool NewReadOnInit>
 struct OverrideReadOnInit;
 
-template <auto LogicalId, typename ValueT, FixedString Key, FixedString DisplayName,
-          application::DptId Dpt, PortDirection Direction, bool Readable, bool Writable,
+template <auto LogicalId, FixedString Key, FixedString DisplayName,
+          typename DptT, PortDirection Direction, bool Readable, bool Writable,
           bool Transmit, bool Receivable, bool Persisted, bool ReadOnInit,
           Priority TxPriority, bool NewReadOnInit>
-struct OverrideReadOnInit<PortSpec<LogicalId, ValueT, Key, DisplayName, Dpt, Direction,
+struct OverrideReadOnInit<PortSpec<LogicalId, Key, DisplayName, DptT, Direction,
                                    Readable, Writable, Transmit, Receivable, Persisted,
                                    ReadOnInit, TxPriority>,
                           NewReadOnInit> {
-    using type = PortSpec<LogicalId, ValueT, Key, DisplayName, Dpt, Direction,
+    using type = PortSpec<LogicalId, Key, DisplayName, DptT, Direction,
                           Readable, Writable, Transmit, Receivable, Persisted,
                           NewReadOnInit, TxPriority>;
 };
@@ -245,15 +232,15 @@ struct OverrideReadOnInit<PortSpec<LogicalId, ValueT, Key, DisplayName, Dpt, Dir
 template <typename PortSpecT, Priority NewPriority>
 struct OverridePriority;
 
-template <auto LogicalId, typename ValueT, FixedString Key, FixedString DisplayName,
-          application::DptId Dpt, PortDirection Direction, bool Readable, bool Writable,
+template <auto LogicalId, FixedString Key, FixedString DisplayName,
+          typename DptT, PortDirection Direction, bool Readable, bool Writable,
           bool Transmit, bool Receivable, bool Persisted, bool ReadOnInit,
           Priority TxPriority, Priority NewPriority>
-struct OverridePriority<PortSpec<LogicalId, ValueT, Key, DisplayName, Dpt, Direction,
+struct OverridePriority<PortSpec<LogicalId, Key, DisplayName, DptT, Direction,
                                  Readable, Writable, Transmit, Receivable, Persisted,
                                  ReadOnInit, TxPriority>,
                         NewPriority> {
-    using type = PortSpec<LogicalId, ValueT, Key, DisplayName, Dpt, Direction,
+    using type = PortSpec<LogicalId, Key, DisplayName, DptT, Direction,
                           Readable, Writable, Transmit, Receivable, Persisted,
                           ReadOnInit, NewPriority>;
 };
@@ -284,16 +271,14 @@ template <typename PortSpecT, Priority TxPriority>
 using WithPriority = typename detail::OverridePriority<PortSpecT, TxPriority>::type;
 
 template <auto LogicalId,
-          typename ValueT,
           FixedString Key,
           FixedString DisplayName,
-          application::DptId Dpt,
+          application::DatapointType DptT,
           bool Persisted = false>
 using CommandPort = PortSpec<LogicalId,
-                             ValueT,
                              Key,
                              DisplayName,
-                             Dpt,
+                             DptT,
                              PortDirection::CommandIn,
                              false,
                              true,
@@ -302,16 +287,14 @@ using CommandPort = PortSpec<LogicalId,
                              Persisted>;
 
 template <auto LogicalId,
-          typename ValueT,
           FixedString Key,
           FixedString DisplayName,
-          application::DptId Dpt,
+          application::DatapointType DptT,
           bool Persisted = true>
 using StatePort = PortSpec<LogicalId,
-                           ValueT,
                            Key,
                            DisplayName,
-                           Dpt,
+                           DptT,
                            PortDirection::StateOut,
                            true,
                            false,
@@ -320,16 +303,14 @@ using StatePort = PortSpec<LogicalId,
                            Persisted>;
 
 template <auto LogicalId,
-          typename ValueT,
           FixedString Key,
           FixedString DisplayName,
-          application::DptId Dpt,
+          application::DatapointType DptT,
           bool Persisted = true>
 using StateInOutPort = PortSpec<LogicalId,
-                                ValueT,
                                 Key,
                                 DisplayName,
-                                Dpt,
+                                DptT,
                                 PortDirection::StateInOut,
                                 true,
                                 true,
@@ -452,7 +433,23 @@ template <typename DefinitionT, auto LogicalId>
 using port_spec_t = typename PortSpecFor<std::remove_cvref_t<DefinitionT>, LogicalId>::type;
 
 template <typename DefinitionT, auto LogicalId>
+using port_dpt_t = typename port_spec_t<DefinitionT, LogicalId>::dpt_type;
+
+template <typename DefinitionT, auto LogicalId>
 using port_value_t = typename port_spec_t<DefinitionT, LogicalId>::value_type;
+
+namespace detail {
+template <typename ValueT, typename PortsTuple>
+inline constexpr bool kAnyPortOfValueType = false;
+template <typename ValueT, typename... Ports>
+inline constexpr bool kAnyPortOfValueType<ValueT, std::tuple<Ports...>> =
+    (std::same_as<typename Ports::value_type, ValueT> || ...);
+} // namespace detail
+
+/// Whether any port of the definition carries a @p ValueT.
+template <typename DefinitionT, typename ValueT>
+inline constexpr bool port_table_has_value_type =
+    detail::kAnyPortOfValueType<ValueT, typename std::remove_cvref_t<DefinitionT>::ports_tuple>;
 
 template <typename DefinitionT, auto LogicalId>
 inline constexpr size_t port_index_v = PortSpecFor<std::remove_cvref_t<DefinitionT>, LogicalId>::index;

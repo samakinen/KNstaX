@@ -14,6 +14,7 @@
 #include "knx/util/fixed_vector.hpp"
 #include "knx/util/inplace_function.hpp"
 #include "knx/util/result.hpp"
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -62,18 +63,11 @@ enum class PublishDecision {
     Suppress,  ///< Sub-threshold change — drop this publish.
 };
 
-/**
- * @brief Payload storage for one group object value.
- *
- * Bounded by config::MAX_GROUP_OBJECT_PAYLOAD_BYTES rather than the maximum
- * APDU: each object holds two of these, so the difference is ~500 bytes per
- * object of RAM that a typical 1- or 2-byte datapoint never uses.
- */
+/// Octets of one group object value on their way between tasks.
 using RawValueBuffer = util::FixedVector<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES>;
 
-// The bound is derived from the datapoint catalog, not guessed. Adding a DPT
-// wider than the buffer breaks the build here instead of failing at runtime
-// with BufferTooSmall on a value the device is supposed to support.
+// The bound covers the catalogue. A product's own wider type is refused where
+// the product names it (PortSpec).
 static_assert(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES >= maxCatalogPayloadOctets(),
               "MAX_GROUP_OBJECT_PAYLOAD_BYTES is too small for the widest catalog DPT");
 
@@ -123,7 +117,7 @@ struct GroupObjectFlags {
  */
 struct GroupObjectConfig {
     GroupAddress address;      // Group address
-    DptId dpt;                 // KNX datapoint type identifier
+    DptDescriptor dpt{};       // Datapoint type: number and format, e.g. dpt::Switch::descriptor
     GroupObjectFlags flags{};  // KNX communication flags (C/R/W/T/U/I + priority)
     GroupObjectTransmitPolicy transmitPolicy{}; // Send-on-change / cyclic / min-interval
 };
@@ -209,15 +203,12 @@ constexpr GroupObjectFlags decodeGroupObjectDescriptor(uint16_t descriptor,
 
 
 /**
- * @brief Value bytes a group object of this datapoint type reserves in its table's value pool.
+ * @brief Value bytes a group object of this format reserves in its table's value pool.
  *
- * The canonical payload width rounded up to whole octets; a datapoint the
- * stack does not know gets the general bound, so a raw-payload object still
- * has room.
+ * An object of unknown width gets the general bound, so raw octets still have room.
  */
-constexpr uint8_t groupObjectValueBytes(DptId dpt) noexcept {
-    const uint16_t octets = dptPayloadOctets(dpt);
-    return static_cast<uint8_t>(octets == 0u ? config::MAX_GROUP_OBJECT_PAYLOAD_BYTES : octets);
+constexpr uint8_t groupObjectValueBytes(DptFormat format) noexcept {
+    return format.octets() == 0u ? static_cast<uint8_t>(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES) : format.octets();
 }
 
 /**
@@ -268,7 +259,9 @@ public:
     GroupObject(const GroupObject&) = delete;
     GroupObject& operator=(const GroupObject&) = delete;
 
-    DptId dptId() const noexcept;
+    /// Datapoint type: number and format.
+    DptDescriptor dpt() const noexcept;
+    DptId dptId() const noexcept { return dpt().id; }
 
     /// Full KNX communication-flag set (C/R/W/T/U/I + priority).
     GroupObjectFlags flags() const noexcept {
@@ -310,52 +303,46 @@ public:
     GroupAddress getAddress() const noexcept { return _address; }
 
     /**
-     * @brief Get current value as bool
+     * @brief The current value as @p DptT, e.g. `object.get<dpt::Temperature>()`.
+     *
+     * NotInitialized before the object has a value, InvalidParameter when the
+     * object is of another main type (sub-types share a codec, so any of the
+     * same main number will do).
+     *
      * @thread_safety Owner-context only; do not call concurrently with mutation.
      */
-    bool asBool() const;
+    template <DatapointType DptT>
+    util::Result<typename DptT::value_type> get() const
+    {
+        if (dptId().main != DptT::id.main) {
+            return util::ErrorCode::InvalidParameter;
+        }
+        if (!isValid()) {
+            return util::ErrorCode::NotInitialized;
+        }
+        return DptT::decode(getRawValue());
+    }
 
-    /**
-     * @brief Get current value as uint8
-     * @thread_safety Owner-context only; do not call concurrently with mutation.
-     */
-    uint8_t asUint8() const;
+    /// Set the value as @p DptT; the counterpart of get().
+    /// @thread_safety Owner-context only.
+    template <DatapointType DptT>
+    util::Result<void> set(const typename DptT::value_type& value)
+    {
+        if (dptId().main != DptT::id.main) {
+            return util::ErrorCode::InvalidParameter;
+        }
+        std::array<uint8_t, DptT::format.octets()> octets{};
+        const auto encoded = DptT::encode(value, octets);
+        if (encoded.isError()) {
+            return encoded.error();
+        }
+        return setRawValue(std::span<const uint8_t>(octets).first(encoded.value()));
+    }
 
-    /**
-     * @brief Get current value as float
-     * @thread_safety Owner-context only; do not call concurrently with mutation.
-     */
-    float asFloat() const;
-
-    /**
-     * @brief Set value from bool
-     * @thread_safety Owner-context only.
-     */
-    util::Result<void> setValue(bool value);
-
-    /**
-     * @brief Set value from uint8
-     * @thread_safety Owner-context only.
-     */
-    util::Result<void> setValue(uint8_t value);
-
-    /**
-     * @brief Set value from float
-     * @thread_safety Owner-context only.
-     */
-    util::Result<void> setValue(float value);
-
-    /**
-     * @brief Set value from runtime DPT value
-     * @thread_safety Owner-context only.
-     */
-    util::Result<void> setValue(const DptValue& value);
-
-    /**
-     * @brief Get current value decoded according to the configured DPT
-     * @thread_safety Owner-context only; do not call concurrently with mutation.
-     */
-    util::Result<DptValue> value() const;
+    /// Set the value as it goes on the bus. BufferTooSmall when it is longer
+    /// than the datapoint type's width.
+    /// @thread_safety Owner-context only.
+    util::Result<void> setRawValue(std::span<const uint8_t> octets) { return storeValue(octets); }
 
     /**
      * @brief Which inbound service delivered a value.
@@ -513,7 +500,7 @@ public:
      * table is erased) keeps its type in the store, as without a table. Only
      * for an empty store; ignored otherwise.
      */
-    void setStaticDpts(const DptId* first, size_t stride, uint16_t count) noexcept;
+    void setStaticDpts(const DptDescriptor* first, size_t stride, uint16_t count) noexcept;
 
     /// Append an object; nullptr when `maxObjects` are present.
     GroupObject* append(const GroupObjectConfig& config);
@@ -538,10 +525,10 @@ private:
     uint16_t allocateValue(size_t bytes);
     uint8_t policySlot(GroupObject& object);
     uint16_t indexOf(const GroupObject* object) const noexcept;
-    DptId dptOf(const GroupObject* object) const noexcept;
-    DptId staticDpt(uint16_t index) const noexcept;
+    DptDescriptor dptOf(const GroupObject* object) const noexcept;
+    DptDescriptor staticDpt(uint16_t index) const noexcept;
     /// The type of the object about to be appended at index _count.
-    void recordDpt(DptId dpt);
+    void recordDpt(DptDescriptor dpt);
     /// Every object's type in _dpts; the static table is no longer used.
     void detachStaticDpts();
 
@@ -554,7 +541,7 @@ private:
     uint16_t _staticStride{0};
     uint16_t _staticTableCount{0};
     uint16_t _staticCount{0};
-    std::vector<DptId> _dpts;
+    std::vector<DptDescriptor> _dpts;
     std::vector<uint8_t> _pool;
     std::vector<PolicyState> _policies;
     GroupObjectCallback _onValue;

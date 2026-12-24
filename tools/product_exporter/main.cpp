@@ -31,8 +31,6 @@ namespace {
 
 using knx::GroupAddress;
 using knx::ManufacturerId;
-using knx::application::DptValue;
-using knx::application::makeDptId;
 using knx::product::ExportCommunicationObjectDescriptor;
 using knx::product::Medium;
 using knx::product::StaticExportDescriptor;
@@ -70,8 +68,8 @@ constexpr StaticExportDescriptor<2> kPilotA{
                 .key = "command",
                 .displayName = "Command",
                 .defaultAddress = GroupAddress{1, 1, 1},
-                .dpt = makeDptId(1, 1),
-                .valueType = DptValue::Type::Boolean,
+                .dpt = knx::application::dpt::Switch::id,
+                .payloadBits = 1,
                 .readable = true,
                 .writable = true,
                 .transmit = false,
@@ -84,8 +82,8 @@ constexpr StaticExportDescriptor<2> kPilotA{
                 .key = "status",
                 .displayName = "Status",
                 .defaultAddress = GroupAddress{1, 1, 2},
-                .dpt = makeDptId(1, 1),
-                .valueType = DptValue::Type::Boolean,
+                .dpt = knx::application::dpt::Switch::id,
+                .payloadBits = 1,
                 .readable = true,
                 .writable = true,
                 .transmit = true,
@@ -130,8 +128,8 @@ constexpr StaticExportDescriptor<2> kPilotB{
                 .key = "command",
                 .displayName = "Command",
                 .defaultAddress = GroupAddress{1, 2, 10},
-                .dpt = makeDptId(1, 0),
-                .valueType = DptValue::Type::Boolean,
+                .dpt = knx::application::dpt::Bool::id,
+                .payloadBits = 1,
                 .readable = true,
                 .writable = true,
                 .transmit = false,
@@ -144,8 +142,8 @@ constexpr StaticExportDescriptor<2> kPilotB{
                 .key = "state",
                 .displayName = "State",
                 .defaultAddress = GroupAddress{1, 2, 11},
-                .dpt = makeDptId(1, 0),
-                .valueType = DptValue::Type::Boolean,
+                .dpt = knx::application::dpt::Bool::id,
+                .payloadBits = 1,
                 .readable = true,
                 .writable = true,
                 .transmit = true,

@@ -3,12 +3,10 @@
 
 #include "knx/product/impl/runtime/product_port_core.hpp"
 
-#include <memory>
-#include <utility>
+#include <algorithm>
 
 namespace knx::product {
 
-using application::DptValue;
 using util::ErrorCode;
 using util::Result;
 
@@ -108,7 +106,7 @@ Result<void> ProductPortCore::registerGroupObjects()
     // are appended in slot order with the ports' types, so none keeps its own.
     size_t valueBytes = 0;
     for (uint16_t slot = 0; slot < _portCount; ++slot) {
-        valueBytes += application::groupObjectValueBytes(_ports[slot].dpt);
+        valueBytes += application::groupObjectValueBytes(_ports[slot].dpt.format);
     }
     _bau->groupObjectTable().store().setStaticDpts(&_ports[0].dpt, sizeof(PortDescriptor), _portCount);
     _bau->groupObjectTable().reserve(_portCount, valueBytes);
@@ -125,7 +123,7 @@ Result<void> ProductPortCore::registerGroupObjects()
         config.flags.transmit = port.transmit();
         config.flags.update = port.receivable();
         config.flags.readOnInit = port.readOnInit();
-        config.flags.priority = port.priority;
+        config.flags.priority = port.priority();
 
         const GroupObjectIndex index = _bau->groupObjectTable().addGroupObject(config);
         if (!index.isValid() || index.value() != slot) {
@@ -173,7 +171,7 @@ void ProductPortCore::seedReadableState()
 
 // ── Outbound ─────────────────────────────────────────────────────────────────
 
-Result<void> ProductPortCore::publish(uint16_t slot, const DptValue& value)
+Result<void> ProductPortCore::publish(uint16_t slot, std::span<const uint8_t> value)
 {
     if (slot >= _portCount) {
         return ErrorCode::InvalidParameter;
@@ -204,8 +202,9 @@ Result<void> ProductPortCore::respond(uint16_t slot)
         return ErrorCode::OperationNotReady;
     }
 
-    DptValue state;
-    if (!readState(port, state)) {
+    std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> buffer;
+    const auto state = readState(port, buffer);
+    if (state.empty()) {
         return ErrorCode::OperationNotReady;
     }
 
@@ -215,7 +214,7 @@ Result<void> ProductPortCore::respond(uint16_t slot)
     return enqueue(PendingBusActionKind::ReadResponse, slot, state);
 }
 
-Result<void> ProductPortCore::publishStarted(uint16_t slot, const DptValue& value)
+Result<void> ProductPortCore::publishStarted(uint16_t slot, std::span<const uint8_t> value)
 {
     if (isInitialIndividualAddress(individualAddress())) {
         return ErrorCode::OperationNotReady;
@@ -227,15 +226,10 @@ Result<void> ProductPortCore::publishStarted(uint16_t slot, const DptValue& valu
         return setValue.error();
     }
 
-    const auto* object = _bau->groupObject(index);
-    if (object == nullptr) {
-        return ErrorCode::InvalidAddress;
-    }
-
-    return _bau->sendGroupValueForObject(index, object->getRawValue());
+    return _bau->sendGroupValueForObject(index, value);
 }
 
-Result<void> ProductPortCore::respondStarted(uint16_t slot, const DptValue& value)
+Result<void> ProductPortCore::respondStarted(uint16_t slot, std::span<const uint8_t> value)
 {
     if (isInitialIndividualAddress(individualAddress())) {
         return ErrorCode::OperationNotReady;
@@ -247,12 +241,7 @@ Result<void> ProductPortCore::respondStarted(uint16_t slot, const DptValue& valu
         return setValue.error();
     }
 
-    const auto* object = _bau->groupObject(index);
-    if (object == nullptr) {
-        return ErrorCode::InvalidAddress;
-    }
-
-    return _bau->respondGroupValueForObject(index, object->getRawValue());
+    return _bau->respondGroupValueForObject(index, value);
 }
 
 void ProductPortCore::drainPendingActions()
@@ -269,14 +258,14 @@ void ProductPortCore::drainPendingActions()
         --_pendingCount;
 
         if (action.kind == PendingBusActionKind::Publish) {
-            (void)publishStarted(action.slot, action.value);
+            (void)publishStarted(action.slot, action.value());
         } else {
-            (void)respondStarted(action.slot, action.value);
+            (void)respondStarted(action.slot, action.value());
         }
     }
 }
 
-Result<void> ProductPortCore::enqueue(PendingBusActionKind kind, uint16_t slot, const DptValue& value)
+Result<void> ProductPortCore::enqueue(PendingBusActionKind kind, uint16_t slot, std::span<const uint8_t> value)
 {
     // A capacity is a promise: a full queue refuses the request, it never drops an older one.
     if (_pendingCount >= _pendingCapacity) {
@@ -284,10 +273,14 @@ Result<void> ProductPortCore::enqueue(PendingBusActionKind kind, uint16_t slot, 
     }
 
     PendingPortAction& action = _pending[_pendingCount];
+    if (value.size() > action.octets.size()) {
+        return ErrorCode::BufferTooSmall;
+    }
     action.kind = kind;
     action.logicalId = _ports[slot].logicalId;
     action.slot = slot;
-    action.value = value;
+    std::copy(value.begin(), value.end(), action.octets.begin());
+    action.length = static_cast<uint8_t>(value.size());
     ++_pendingCount;
     return Result<void>::ok();
 }
@@ -305,15 +298,18 @@ Result<void> ProductPortCore::dispatchWrite(GroupObjectIndex slot)
         return ErrorCode::InvalidAddress;
     }
 
-    const auto value = _bau->groupObjectValue(slot);
-    if (value.isError()) {
-        return value.error();
+    const auto* object = _bau->groupObject(slot);
+    if (object == nullptr) {
+        return ErrorCode::InvalidAddress;
     }
-
-    return dispatchValue(slot.value(), value.value());
+    // A copy: a handler that publishes to the same port changes the object's value.
+    std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> octets;
+    const auto value = object->getRawValue();
+    std::copy(value.begin(), value.end(), octets.begin());
+    return dispatchValue(slot.value(), std::span<const uint8_t>(octets).first(value.size()));
 }
 
-Result<void> ProductPortCore::dispatchValue(uint16_t slot, const DptValue& value)
+Result<void> ProductPortCore::dispatchValue(uint16_t slot, std::span<const uint8_t> value)
 {
     if (slot >= _portCount) {
         return ErrorCode::InvalidParameter;
@@ -335,7 +331,7 @@ Result<void> ProductPortCore::dispatchValue(uint16_t slot, const DptValue& value
         if (entry == nullptr || !*entry) {
             continue;
         }
-        if (!entry->invoke(entry->self(), &value)) {
+        if (value.empty() || !entry->invoke(entry->self(), value)) {
             return ErrorCode::DecodeFailed;
         }
         handled = true;
@@ -347,10 +343,10 @@ Result<void> ProductPortCore::dispatchValue(uint16_t slot, const DptValue& value
     return Result<void>::ok();
 }
 
-bool ProductPortCore::readState(const PortDescriptor& port, DptValue& out) const
+std::span<const uint8_t> ProductPortCore::readState(const PortDescriptor& port, std::span<uint8_t> out) const
 {
     const detail::StateBinding& entry = _bindings.providers[port.stateRank];
-    return entry && entry.invoke(entry.self(), &out);
+    return out.first(entry ? entry.invoke(entry.self(), out.first(port.dpt.format.octets())) : 0u);
 }
 
 Result<void> ProductPortCore::prepareRead(GroupObjectIndex slot)
@@ -364,8 +360,9 @@ Result<void> ProductPortCore::prepareRead(GroupObjectIndex slot)
         return Result<void>::ok();
     }
 
-    DptValue state;
-    if (!readState(port, state)) {
+    std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> buffer;
+    const auto state = readState(port, buffer);
+    if (state.empty()) {
         return ErrorCode::OperationNotReady;
     }
 

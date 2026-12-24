@@ -5,6 +5,7 @@
 
 #include "knx/product/endpoint.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace knx;
@@ -17,15 +18,13 @@ enum class RuntimeSwitchPort : uint16_t {
 };
 
 using RuntimeRelayCommandPort = CommandPort<RuntimeSwitchPort::RelayCommand,
-                                            bool,
                                             "relay_command",
                                             "Relay command",
-                                            dptids::Switch>;
+                                            dpt::Switch>;
 using RuntimeRelayStatePort = StatePort<RuntimeSwitchPort::RelayState,
-                                        bool,
                                         "relay_state",
                                         "Relay state",
-                                        dptids::Switch,
+                                        dpt::Switch,
                                         true>;
 
 constexpr auto kRuntimeSwitchDefinition =
@@ -53,22 +52,19 @@ enum class RuntimeThermostatPort : uint16_t {
 };
 
 using RuntimeSetpointPort = StateInOutPort<RuntimeThermostatPort::Setpoint,
-                                           float,
                                            "setpoint_temperature",
                                            "Setpoint temperature",
-                                           dptids::Temperature,
+                                           dpt::Temperature,
                                            true>;
 using RuntimeMeasuredTemperaturePort = StatePort<RuntimeThermostatPort::MeasuredTemperature,
-                                                 float,
                                                  "measured_temperature",
                                                  "Measured temperature",
-                                                 dptids::Temperature,
+                                                 dpt::Temperature,
                                                  false>;
 using RuntimeHvacModePort = StateInOutPort<RuntimeThermostatPort::HvacMode,
-                                           Dpt20Mode,
                                            "hvac_mode",
                                            "HVAC mode",
-                                           dptids::HvacMode,
+                                           dpt::HvacMode,
                                            true>;
 
 constexpr auto kRuntimeThermostatDefinition =
@@ -91,6 +87,57 @@ constexpr auto kRuntimeThermostatDefinition =
             .schemaVersion = 2,
             .persistKnxState = true,
         });
+
+// A datapoint type the stack knows nothing of: the product brings its codec.
+// Main number 60 001 is in the manufacturer's range (03/07/02 §1.2).
+struct PumpStatus {
+    uint8_t mode{0};  ///< 0…3
+    uint32_t litres{0};
+    bool operator==(const PumpStatus&) const = default;
+};
+
+struct PumpStatusCodec {
+    using Value = PumpStatus;
+    static constexpr DptFormat kFormat{40};
+    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data)
+    {
+        if (value.mode > 3u) {
+            return util::ErrorCode::InvalidParameter;
+        }
+        if (data.size() < 5u) {
+            return util::ErrorCode::BufferTooSmall;
+        }
+        data[0] = value.mode;
+        for (unsigned i = 0; i < 4u; ++i) {
+            data[1u + i] = static_cast<uint8_t>(value.litres >> (24u - 8u * i));
+        }
+        return size_t{5};
+    }
+    static util::Result<void> decode(std::span<const uint8_t> data, Value& value)
+    {
+        if (data.size() != 5u || data[0] > 3u) {
+            return util::ErrorCode::DecodeFailed;
+        }
+        value.mode = data[0];
+        value.litres = 0u;
+        for (unsigned i = 0; i < 4u; ++i) {
+            value.litres = (value.litres << 8) | data[1u + i];
+        }
+        return util::Result<void>::ok();
+    }
+};
+
+using PumpStatusDpt = DptType<PumpStatusCodec, 60001, 1>;
+
+enum class PumpPort : uint16_t { Status = 1, Running = 2, Speed = 3 };
+
+constexpr auto kPumpDefinition =
+    makeEndpointDefinition<PumpPort,
+                           StateInOutPort<PumpPort::Status, "status", "Status", PumpStatusDpt>,
+                           StatePort<PumpPort::Running, "running", "Running", dpt::State>,
+                           CommandPort<PumpPort::Speed, "speed", "Speed", dpt::Percent>>(
+        ProductIdentity{.productKey = "pump", .manufacturerId = ManufacturerId(0x00FA)},
+        PersistencePolicy{.namespacePrefix = "pump"});
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -143,14 +190,14 @@ void test_product_runtime_core_mediates_incoming_writes_and_outgoing_updates(voi
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PendingBusActionKind::Publish),
                            static_cast<unsigned int>(publishAction->kind));
     TEST_ASSERT_EQUAL_UINT16(1u, publishAction->slot);
-    TEST_ASSERT_TRUE(publishAction->value.asBool());
+    TEST_ASSERT_TRUE(dpt::Switch::decode(publishAction->value()).value());
 
     const auto* readResponseAction = runtime.pendingActionAt(1u);
     TEST_ASSERT_NOT_NULL(readResponseAction);
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PendingBusActionKind::ReadResponse),
                            static_cast<unsigned int>(readResponseAction->kind));
     TEST_ASSERT_EQUAL_UINT16(1u, readResponseAction->slot);
-    TEST_ASSERT_TRUE(readResponseAction->value.asBool());
+    TEST_ASSERT_TRUE(dpt::Switch::decode(readResponseAction->value()).value());
 
     runtime.setProgrammingMode(true);
     TEST_ASSERT_TRUE(runtime.isProgrammingModeActive());
@@ -196,7 +243,7 @@ void test_product_runtime_core_derives_read_response_and_state_writes_from_bindi
     const auto* readResponseAction = runtime.pendingActionAt(0u);
     TEST_ASSERT_NOT_NULL(readResponseAction);
     TEST_ASSERT_EQUAL_UINT16(1u, readResponseAction->slot);
-    TEST_ASSERT_TRUE(std::fabs(readResponseAction->value.asFloat() - measuredTemperature) < 0.001f);
+    TEST_ASSERT_TRUE(std::fabs(dpt::Temperature::decode(readResponseAction->value()).value() - measuredTemperature) < 0.001f);
 
     const auto publishSetpoint = runtime.publish<RuntimeThermostatPort::Setpoint>(setpoint);
     TEST_ASSERT_TRUE(publishSetpoint.isOk());
@@ -206,7 +253,7 @@ void test_product_runtime_core_derives_read_response_and_state_writes_from_bindi
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PendingBusActionKind::Publish),
                            static_cast<unsigned int>(publishAction->kind));
     TEST_ASSERT_EQUAL_UINT16(0u, publishAction->slot);
-    TEST_ASSERT_TRUE(std::fabs(publishAction->value.asFloat() - setpoint) < 0.001f);
+    TEST_ASSERT_TRUE(std::fabs(dpt::Temperature::decode(publishAction->value()).value() - setpoint) < 0.001f);
 }
 
 void test_product_runtime_core_reports_missing_state_provider_as_not_ready(void)
@@ -322,16 +369,77 @@ void test_product_runtime_core_pending_queue_refuses_when_full_and_keeps_its_ent
     // The oldest entry is still the first one queued.
     const auto* first = runtime.pendingActionAt(0u);
     TEST_ASSERT_NOT_NULL(first);
-    TEST_ASSERT_TRUE(first->value.asBool());
+    TEST_ASSERT_TRUE(dpt::Switch::decode(first->value()).value());
     TEST_ASSERT_NULL(runtime.pendingActionAt(kCapacity));
 
     runtime.clearPendingActions();
     TEST_ASSERT_TRUE(runtime.publish<RuntimeSwitchPort::RelayState>(true).isOk());
 }
 
+namespace {
+
+EndpointInstanceConfig pumpConfig()
+{
+    return EndpointInstanceConfig{.defaultIndividualAddress = IndividualAddress(1, 1, 12),
+                                  .persistenceNamespace = "pump_0"};
+}
+
+} // namespace
+
+void test_a_products_own_datapoint_type_works_like_a_standard_one(void)
+{
+    const PumpStatus sent{2, 0x01020304};
+    PumpStatus received{};
+    using Pump = std::remove_cvref_t<decltype(kPumpDefinition)>;
+    EndpointRuntime<Pump> runtime(kPumpDefinition,
+                                  EndpointBindings<Pump>{}
+                                      .onCommand<PumpPort::Status>([&](const PumpStatus& status) { received = status; })
+                                      .provideState<PumpPort::Status>([&] { return received; }),
+                                  pumpConfig());
+
+    TEST_ASSERT_EQUAL_UINT16(40u, kPortTable<Pump>[0].dpt.format.bits());
+    TEST_ASSERT_EQUAL_UINT16(60001u, kPortTable<Pump>[0].dpt.id.main);
+
+    TEST_ASSERT_TRUE(runtime.handleIncomingWrite<PumpPort::Status>(sent).isOk());
+    TEST_ASSERT_TRUE(received == sent);
+    TEST_ASSERT_TRUE(runtime.publish<PumpPort::Status>(sent).isOk());
+    TEST_ASSERT_TRUE(runtime.requestReadResponse<PumpPort::Status>().isOk());
+    const uint8_t wire[] = {2, 1, 2, 3, 4};
+    for (size_t i = 0; i < 2u; ++i) {
+        const auto octets = runtime.pendingActionAt(i)->value();
+        TEST_ASSERT_EQUAL_UINT32(sizeof(wire), static_cast<uint32_t>(octets.size()));
+        TEST_ASSERT_TRUE(std::equal(octets.begin(), octets.end(), wire));
+    }
+
+    // What the codec refuses is reported and goes nowhere.
+    TEST_ASSERT_TRUE(runtime.publish<PumpPort::Status>(PumpStatus{4, 0}).error() == util::ErrorCode::InvalidParameter);
+    received.mode = 9;
+    TEST_ASSERT_TRUE(runtime.requestReadResponse<PumpPort::Status>().error() == util::ErrorCode::OperationNotReady);
+    TEST_ASSERT_EQUAL_UINT32(2u, static_cast<uint32_t>(runtime.pendingActionCount()));
+}
+
+void test_publish_by_run_time_id_wants_the_ports_value_type(void)
+{
+    using Pump = std::remove_cvref_t<decltype(kPumpDefinition)>;
+    EndpointRuntime<Pump> runtime(kPumpDefinition, EndpointBindings<Pump>{}, pumpConfig());
+
+    TEST_ASSERT_TRUE(runtime.publish(PumpPort::Running, true).isOk());
+    TEST_ASSERT_TRUE(runtime.publish(PumpPort::Status, PumpStatus{1, 5}).isOk());
+    TEST_ASSERT_EQUAL_UINT16(0u, runtime.pendingActionAt(1)->slot);
+    TEST_ASSERT_EQUAL_HEX8(1, runtime.pendingActionAt(0)->value()[0]);
+    // A type of another port, and an id that is no port.
+    TEST_ASSERT_TRUE(runtime.publish(PumpPort::Status, true).error() == util::ErrorCode::InvalidParameter);
+    TEST_ASSERT_TRUE(runtime.publish(static_cast<PumpPort>(99), true).error() == util::ErrorCode::InvalidParameter);
+    // The port exists but does not send.
+    TEST_ASSERT_TRUE(runtime.publish(PumpPort::Speed, uint8_t{1}).error() == util::ErrorCode::AccessDenied);
+    TEST_ASSERT_EQUAL_UINT32(2u, static_cast<uint32_t>(runtime.pendingActionCount()));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_a_products_own_datapoint_type_works_like_a_standard_one);
+    RUN_TEST(test_publish_by_run_time_id_wants_the_ports_value_type);
     RUN_TEST(test_product_runtime_core_pending_queue_refuses_when_full_and_keeps_its_entries);
     RUN_TEST(test_product_runtime_core_mediates_incoming_writes_and_outgoing_updates);
     RUN_TEST(test_product_runtime_core_derives_read_response_and_state_writes_from_bindings);

@@ -84,11 +84,11 @@ void test_product_endpoint_semantics_compose_common_ports_without_device_factori
                            static_cast<unsigned int>(kCompiledDimmer.runtime.communicationObjects[0].direction));
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PortDirection::StateOut),
                            static_cast<unsigned int>(kCompiledDimmer.runtime.communicationObjects[3].direction));
-    TEST_ASSERT_TRUE(kCompiledDimmer.runtime.communicationObjects[2].dpt == dptids::Dimming);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[0].dpt == dptids::Temperature);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[1].dpt == dptids::Humidity);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[2].dpt == dptids::CO2);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[3].dpt == dptids::Illuminance);
+    TEST_ASSERT_TRUE(kCompiledDimmer.runtime.communicationObjects[2].dpt == dpt::Dimming::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[0].dpt == dpt::Temperature::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[1].dpt == dpt::Humidity::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[2].dpt == dpt::CO2::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[3].dpt == dpt::Illuminance::descriptor);
 }
 
 void test_product_endpoint_helpers_bind_and_publish_by_logical_port(void)
@@ -126,7 +126,7 @@ void test_product_endpoint_helpers_bind_and_publish_by_logical_port(void)
                            static_cast<unsigned int>(action->logicalId));
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PendingBusActionKind::Publish),
                            static_cast<unsigned int>(action->kind));
-    TEST_ASSERT_EQUAL_UINT(42u, action->value.asUInt8());
+    TEST_ASSERT_EQUAL_UINT(42u, dpt::Percent::decode(action->value()).value());
 }
 
 int main(void)

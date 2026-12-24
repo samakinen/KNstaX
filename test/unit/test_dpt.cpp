@@ -14,8 +14,10 @@
 #include "unity.h"
 #include "knx/application/dpt.hpp"
 #include "knx/constants.hpp"
+#include <algorithm>
 #include <array>
 #include <span>
+#include <string>
 #include <vector>
 #include <cmath>
 
@@ -302,109 +304,208 @@ void test_dpt9_mantissa_boundaries(void) {
 }
 
 void test_dpt_lookup_prefers_exact_subtype_and_falls_back_to_main_type(void) {
-    const auto* exact = lookupDptInfo(dptids::Switch);
+    const auto* exact = lookupDptInfo(dpt::Switch::id);
     TEST_ASSERT_NOT_NULL(exact);
-    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(DptMainType::Boolean), exact->id.mainNumber());
-    TEST_ASSERT_EQUAL_UINT16(1u, exact->id.sub);
+    TEST_ASSERT_TRUE(exact->dpt == dpt::Switch::descriptor);
 
-    const auto* fallback = lookupDptInfo(makeDptId(1, 99));
+    const auto* fallback = lookupDptInfo(DptId{1, 99});
     TEST_ASSERT_NOT_NULL(fallback);
-    TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(DptMainType::Boolean), fallback->id.mainNumber());
-    TEST_ASSERT_EQUAL_UINT16(0u, fallback->id.sub);
+    TEST_ASSERT_TRUE(fallback->dpt == dpt::Bool::descriptor);
+
+    TEST_ASSERT_NULL(lookupDptInfo(DptId{60001, 1}));
 }
 
-void test_dpt_traits_switch_encode_decode_and_dynamic_dispatch(void) {
-    auto data = encodePayload([](std::span<uint8_t> out) { return DptTraits<dpttags::Switch>::encode(true, out); });
-    TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(data.size()));
-
-    auto decodedTyped = DptTraits<dpttags::Switch>::decode(data);
-    TEST_ASSERT_TRUE(decodedTyped.isOk());
-    TEST_ASSERT_TRUE(decodedTyped.value());
-
-    data = encodePayload([](std::span<uint8_t> out) { return encodeDptValue(dptids::Switch, DptValue(true), out); });
-    auto decodedDynamic = decodeDptValue(dptids::Switch, data);
-    TEST_ASSERT_TRUE(decodedDynamic.isOk());
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(DptValue::Type::Boolean), static_cast<int>(decodedDynamic.value().type()));
-    TEST_ASSERT_TRUE(decodedDynamic.value().asBool());
-}
-
-void test_dpt_registry_exposes_full_runtime_catalog(void) {
-    const DptInfo* entries = dptRegistryEntries();
-    TEST_ASSERT_NOT_NULL(entries);
-
-    uint32_t computed = 0u;
-    for (size_t i = 0; i < dptRegistrySize(); ++i) {
-        if (entries[i].runtimeSupported) {
-            ++computed;
+void test_dpt_catalogue_numbers_are_unique(void) {
+    const auto entries = dptCatalogue();
+    TEST_ASSERT_TRUE(entries.size() > 300u);
+    for (size_t i = 0; i < entries.size(); ++i) {
+        for (size_t j = i + 1; j < entries.size(); ++j) {
+            TEST_ASSERT_FALSE(entries[i].dpt.id == entries[j].dpt.id);
         }
     }
-
-    // Require at least 25 datapoint types to be registered at runtime.
-    TEST_ASSERT_TRUE(computed >= 25u);
-    // Require that all DPTs supported at runtime are present in the registry
-    TEST_ASSERT_TRUE(dptRegistrySize() == computed);
-    
-    TEST_ASSERT_TRUE(supportsDpt(dptids::TimeOfDay));
-    TEST_ASSERT_TRUE(supportsDpt(dptids::String));
-    TEST_ASSERT_TRUE(supportsDpt(dptids::RgbColor));
-    TEST_ASSERT_TRUE(supportsDpt(dptids::Float4Byte));
 }
 
-void test_dynamic_dpt10_roundtrip(void) {
-    Dpt10Value expected{};
-    expected.dayOfWeek = 2;
-    expected.hour = 14;
-    expected.minute = 37;
-    expected.second = 42;
-
-    auto data = encodePayload([&](std::span<uint8_t> out) { return encodeDptValue(dptids::TimeOfDay, DptValue(expected), out); });
-
-    auto decoded = decodeDptValue(dptids::TimeOfDay, data);
-    TEST_ASSERT_TRUE(decoded.isOk());
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(DptValue::Type::TimeOfDay), static_cast<int>(decoded.value().type()));
-
-    const auto& actual = decoded.value().asTimeOfDay();
-    TEST_ASSERT_EQUAL_UINT8(expected.dayOfWeek, actual.dayOfWeek);
-    TEST_ASSERT_EQUAL_UINT8(expected.hour, actual.hour);
-    TEST_ASSERT_EQUAL_UINT8(expected.minute, actual.minute);
-    TEST_ASSERT_EQUAL_UINT8(expected.second, actual.second);
+void test_dpt_format_holds_every_width(void) {
+    TEST_ASSERT_EQUAL_UINT16(0u, DptFormat{}.bits());
+    for (uint16_t bits = 1; bits < 8; ++bits) {
+        TEST_ASSERT_EQUAL_UINT16(bits, DptFormat(bits).bits());
+        TEST_ASSERT_EQUAL_UINT8(1u, DptFormat(bits).octets());
+    }
+    TEST_ASSERT_EQUAL_UINT16(112u, DptFormat(112).bits());
+    TEST_ASSERT_EQUAL_UINT8(14u, DptFormat(112).octets());
+    TEST_ASSERT_TRUE(DptFormat(64, DptNumeric::Signed).numeric() == DptNumeric::Signed);
+    TEST_ASSERT_EQUAL_UINT16(64u, DptFormat(64, DptNumeric::Signed).bits());
 }
 
-void test_dynamic_dpt16_roundtrip(void) {
-    const std::string expected = "KNX test";
-    auto data = encodePayload([&](std::span<uint8_t> out) { return encodeDptValue(dptids::String, DptValue(expected), out); });
-
-    auto decoded = decodeDptValue(dptids::String, data);
+// Encoding gives exactly the octets, decoding them the value again, a shorter
+// buffer or payload is refused.
+template <typename DptT, size_t N>
+static typename DptT::value_type roundTrip(const typename DptT::value_type& value, const uint8_t (&wire)[N])
+{
+    static_assert(N == DptT::format.octets());
+    const auto data = encodePayload([&](std::span<uint8_t> out) { return DptT::encode(value, out); });
+    TEST_ASSERT_EQUAL_UINT32(N, static_cast<uint32_t>(data.size()));
+    TEST_ASSERT_TRUE(std::equal(data.begin(), data.end(), wire));
+    std::array<uint8_t, N> small{};
+    TEST_ASSERT_TRUE(DptT::encode(value, std::span<uint8_t>(small).first(N - 1)).isError());
+    TEST_ASSERT_TRUE(DptT::decode(std::span<const uint8_t>(wire).first(N - 1)).isError());
+    const auto decoded = DptT::decode(wire);
     TEST_ASSERT_TRUE(decoded.isOk());
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(DptValue::Type::String), static_cast<int>(decoded.value().type()));
-    TEST_ASSERT_EQUAL_STRING(expected.c_str(), decoded.value().asString().c_str());
+    const auto again = encodePayload([&](std::span<uint8_t> out) { return DptT::encode(decoded.value(), out); });
+    TEST_ASSERT_TRUE(std::equal(again.begin(), again.end(), wire));
+    return decoded.value();
 }
 
-void test_dynamic_dpt14_roundtrip_preserves_float4byte_type(void) {
-    auto data = encodePayload([](std::span<uint8_t> out) { return encodeDptValue(dptids::Float4Byte, DptValue(42.5f, DptValue::Type::Float4Byte), out); });
-
-    auto decoded = decodeDptValue(dptids::Float4Byte, data);
-    TEST_ASSERT_TRUE(decoded.isOk());
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(DptValue::Type::Float4Byte), static_cast<int>(decoded.value().type()));
-    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 42.5f, decoded.value().asFloat());
+// Every codec of the catalogue takes exactly the octets its format says. All
+// zeros is a value of each but the dates, which have no day 0 and, for DPT 19,
+// reserved bits at the end.
+template <typename Codec>
+static void checkCodec()
+{
+    std::array<uint8_t, 32> zeros{};
+    typename Codec::Value value{};
+    const size_t octets = Codec::kFormat.octets();
+    std::array<uint8_t, 32> ones{};
+    ones.fill(1);
+    if (octets > 1) { ones[octets - 1] = 0; }
+    if (Codec::kFormat.bits() == Dpt11::kFormat.bits()) { ones[2] = 1; }
+    TEST_ASSERT_TRUE(Codec::decode(std::span<const uint8_t>(zeros).first(octets), value).isOk()
+                     || Codec::decode(std::span<const uint8_t>(ones).first(octets), value).isOk());
+    TEST_ASSERT_TRUE(Codec::decode(std::span<const uint8_t>(ones).first(octets - 1), value).isError());
+    std::array<uint8_t, 32> out{};
+    TEST_ASSERT_TRUE(Codec::encode(value, std::span<uint8_t>(out).first(octets - 1)).isError());
+    const auto written = Codec::encode(value, out);
+    TEST_ASSERT_TRUE(written.isOk());
+    TEST_ASSERT_EQUAL_UINT32(static_cast<uint32_t>(octets), static_cast<uint32_t>(written.value()));
 }
 
-void test_dynamic_dpt232_roundtrip(void) {
-    Dpt232Value expected{};
-    expected.red = 10;
-    expected.green = 20;
-    expected.blue = 30;
+void test_every_catalogue_codec_has_the_width_of_its_format(void) {
+#define KNX_DPT_CATALOG_ENTRY(symbol, mainNumber, subNumber, codecType, shortName, description) \
+    if constexpr (dptCodecEnabled<codecType>) { checkCodec<codecType>(); }
+#include "knx/application/dpt_catalog.inc"
+#undef KNX_DPT_CATALOG_ENTRY
+}
 
-    auto data = encodePayload([&](std::span<uint8_t> out) { return encodeDptValue(dptids::RgbColor, DptValue(expected), out); });
+void test_typed_dpt1_and_dpt14(void) {
+    TEST_ASSERT_TRUE(roundTrip<dpt::Switch>(true, {0x01}));
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 42.5f, roundTrip<dpt::Float4Byte>(42.5f, {0x42, 0x2A, 0x00, 0x00}));
+}
 
-    auto decoded = decodeDptValue(dptids::RgbColor, data);
-    TEST_ASSERT_TRUE(decoded.isOk());
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(DptValue::Type::RgbColor), static_cast<int>(decoded.value().type()));
+void test_typed_dpt10(void) {
+    Dpt10Value value{};
+    value.dayOfWeek = 2;
+    value.hour = 14;
+    value.minute = 37;
+    value.second = 42;
+    roundTrip<dpt::TimeOfDay>(value, {0x4E, 0x25, 0x2A});
+}
 
-    const auto& actual = decoded.value().asRgbColor();
-    TEST_ASSERT_EQUAL_UINT8(expected.red, actual.red);
-    TEST_ASSERT_EQUAL_UINT8(expected.green, actual.green);
-    TEST_ASSERT_EQUAL_UINT8(expected.blue, actual.blue);
+void test_typed_dpt16(void) {
+    const std::string text =
+        roundTrip<dpt::Label>("KNX test", {'K', 'N', 'X', ' ', 't', 'e', 's', 't', 0, 0, 0, 0, 0, 0});
+    TEST_ASSERT_EQUAL_STRING("KNX test", text.c_str());
+}
+
+// The octets below are written out from the format drawings of 03/07/02.
+void test_enumerations_and_bit_sets(void) {
+    TEST_ASSERT_EQUAL_UINT8(3u, roundTrip<dpt::UpDownAction>(3, {0x03}));
+    uint8_t octet = 0;
+    TEST_ASSERT_TRUE(dpt::UpDownAction::encode(4, std::span<uint8_t>(&octet, 1)).isError());
+    TEST_ASSERT_EQUAL_UINT8(5u, roundTrip<dpt::OccMode>(5, {0x05}));
+    TEST_ASSERT_EQUAL_HEX8(0x81, roundTrip<dpt::StatusGen>(0x81, {0x81}));
+    TEST_ASSERT_EQUAL_HEX16(0x8001, roundTrip<dpt::StatusRHCC>(0x8001, {0x80, 0x01}));
+    TEST_ASSERT_EQUAL_HEX32(0x80010003, roundTrip<dpt::CombinedInfoOnOff>(0x80010003, {0x80, 0x01, 0x00, 0x03}));
+    TEST_ASSERT_EQUAL_HEX32(0x800001, roundTrip<dpt::ChannelActivation24>(0x800001, {0x80, 0x00, 0x01}));
+    std::array<uint8_t, 3> three{};
+    TEST_ASSERT_TRUE(dpt::ChannelActivation24::encode(0x1000000u, three).isError());
+}
+
+void test_dpt29_energy_64_bit(void) {
+    TEST_ASSERT_TRUE(roundTrip<dpt::ActiveEnergyV64>(-2, {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE}) == -2);
+    TEST_ASSERT_TRUE(roundTrip<dpt::ActiveEnergyV64>(0x0102030405060708, {1, 2, 3, 4, 5, 6, 7, 8}) == 0x0102030405060708);
+}
+
+void test_scene_info_and_configuration(void) {
+    const auto info = roundTrip<dpt::SceneInfo>({.sceneNumber = 5, .inactive = true}, {0x45});
+    TEST_ASSERT_EQUAL_UINT8(5u, info.sceneNumber);
+    TEST_ASSERT_TRUE(info.inactive);
+    const auto config = roundTrip<dpt::SceneConfig>({.number = 63, .bit6 = false, .bit7 = true}, {0xBF});
+    TEST_ASSERT_EQUAL_UINT8(63u, config.number);
+    TEST_ASSERT_TRUE(config.bit7);
+    uint8_t octet = 0;
+    TEST_ASSERT_TRUE(dpt::SceneConfig::encode({.number = 64}, std::span<uint8_t>(&octet, 1)).isError());
+    TEST_ASSERT_TRUE(dpt::SceneInfo::encode({.sceneNumber = 64}, std::span<uint8_t>(&octet, 1)).isError());
+}
+
+void test_compound_system_types(void) {
+    const auto next = roundTrip<dpt::HVACModeNext>({.delayMinutes = 0x0102, .mode = 3}, {0x01, 0x02, 0x03});
+    TEST_ASSERT_EQUAL_UINT16(0x0102, next.delayMinutes);
+    const auto version = roundTrip<dpt::Version>({.magic = 1, .version = 2, .revision = 3}, {0x08, 0x83});
+    TEST_ASSERT_EQUAL_UINT8(2u, version.version);
+    std::array<uint8_t, 2> two{};
+    TEST_ASSERT_TRUE(dpt::Version::encode({.magic = 32}, two).isError());
+    const auto serial = roundTrip<dpt::SerNum>({.manufacturer = 0x00FA, .number = 0x01020304},
+                                               {0x00, 0xFA, 0x01, 0x02, 0x03, 0x04});
+    TEST_ASSERT_EQUAL_HEX32(0x01020304, serial.number);
+    const auto speed = roundTrip<dpt::ScalingSpeed>({.time = 0x0100, .value = 0xFF}, {0x01, 0x00, 0xFF});
+    TEST_ASSERT_EQUAL_UINT8(0xFF, speed.value);
+
+    Dpt219Value alarm{};
+    alarm.logNumber = 1;
+    alarm.alarmPriority = 2;
+    alarm.applicationArea = 10;
+    alarm.errorClass = 4;
+    alarm.timeStampSupported = true;
+    alarm.errorCodeSupported = true;
+    alarm.inAlarm = true;
+    alarm.locked = true;
+    TEST_ASSERT_TRUE(roundTrip<dpt::AlarmInfo>(alarm, {0x01, 0x02, 0x0A, 0x04, 0x0A, 0x05}).locked);
+
+    // T is bit 0 and E bit 1, both 1 for "not valid".
+    const auto tariff = roundTrip<dpt::TariffActiveEnergy>(
+        {.energyWh = -1, .tariff = 7, .energyValid = false, .tariffValid = true}, {0xFF, 0xFF, 0xFF, 0xFF, 0x07, 0x02});
+    TEST_ASSERT_FALSE(tariff.energyValid);
+    TEST_ASSERT_TRUE(tariff.tariffValid);
+}
+
+void test_compound_float_types(void) {
+    const auto setpoints = roundTrip<dpt::TempRoomSetpSetF16>({.comfort = 21.0f, .standby = 19.0f, .economy = -1.0f},
+                                                              {0x0C, 0x1A, 0x07, 0x6C, 0x87, 0x9C});
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 19.0f, setpoints.standby);
+    // 7FFFh is "invalid data" in each field on its own.
+    const uint8_t noStandby[] = {0x0C, 0x1A, 0x7F, 0xFF, 0x87, 0x9C};
+    const auto partial = dpt::TempRoomSetpSetF16::decode(noStandby);
+    TEST_ASSERT_TRUE(partial.isOk());
+    TEST_ASSERT_TRUE(std::isnan(partial.value().standby));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 21.0f, partial.value().comfort);
+
+    const auto place = roundTrip<dpt::GeographicalLocation>({.longitude = 25.0f, .latitude = -0.5f},
+                                                            {0x41, 0xC8, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x00});
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, -0.5f, place.latitude);
+}
+
+void test_colour_types(void) {
+    TEST_ASSERT_EQUAL_UINT8(20u, roundTrip<dpt::RgbColor>({10, 20, 30}, {10, 20, 30}).green);
+
+    Dpt251Value rgbw{.red = 1, .green = 2, .blue = 3, .white = 4, .redValid = true, .whiteValid = true};
+    TEST_ASSERT_TRUE(roundTrip<dpt::ColourRGBW>(rgbw, {1, 2, 3, 4, 0x00, 0x09}).redValid);
+
+    Dpt249Value transition{.timePeriod = 0x0102, .colourTemperature = 0x0BB8, .brightness = 0x80,
+                           .timePeriodValid = true, .brightnessValid = true};
+    TEST_ASSERT_FALSE(roundTrip<dpt::BrightnessColourTemperatureTransition>(
+        transition, {0x01, 0x02, 0x0B, 0xB8, 0x80, 0x05}).colourTemperatureValid);
+
+    const Dpt3Value up{true, 1};
+    const Dpt3Value down{false, 7};
+    TEST_ASSERT_TRUE(roundTrip<dpt::BrightnessColourTemperatureControl>(
+        {.colourTemperature = up, .brightness = down, .colourTemperatureValid = true}, {0x09, 0x07, 0x02})
+                         .colourTemperatureValid);
+    TEST_ASSERT_TRUE(roundTrip<dpt::RelativeControlRGBW>(
+        {.red = up, .green = down, .redValid = true, .whiteValid = true}, {0x09, 0x07, 0x00, 0x00, 0x09}).redValid);
+    TEST_ASSERT_TRUE(roundTrip<dpt::RelativeControlXyY>(
+        {.saturation = up, .brightness = down, .saturationValid = true}, {0x09, 0x00, 0x07, 0x04}).saturationValid);
+    TEST_ASSERT_EQUAL_UINT8(7u, roundTrip<dpt::RelativeControlRGB>({.red = up, .blue = down}, {0x09, 0x00, 0x07})
+                                    .blue.stepCode);
 }
 
 // Test runner
@@ -442,12 +543,18 @@ int run_all_dpt_tests(void) {
     RUN_TEST(test_dpt9_invalid_data_size);
     RUN_TEST(test_dpt9_mantissa_boundaries);
     RUN_TEST(test_dpt_lookup_prefers_exact_subtype_and_falls_back_to_main_type);
-    RUN_TEST(test_dpt_traits_switch_encode_decode_and_dynamic_dispatch);
-    RUN_TEST(test_dpt_registry_exposes_full_runtime_catalog);
-    RUN_TEST(test_dynamic_dpt10_roundtrip);
-    RUN_TEST(test_dynamic_dpt16_roundtrip);
-    RUN_TEST(test_dynamic_dpt14_roundtrip_preserves_float4byte_type);
-    RUN_TEST(test_dynamic_dpt232_roundtrip);
+    RUN_TEST(test_dpt_catalogue_numbers_are_unique);
+    RUN_TEST(test_dpt_format_holds_every_width);
+    RUN_TEST(test_every_catalogue_codec_has_the_width_of_its_format);
+    RUN_TEST(test_typed_dpt1_and_dpt14);
+    RUN_TEST(test_typed_dpt10);
+    RUN_TEST(test_typed_dpt16);
+    RUN_TEST(test_enumerations_and_bit_sets);
+    RUN_TEST(test_dpt29_energy_64_bit);
+    RUN_TEST(test_scene_info_and_configuration);
+    RUN_TEST(test_compound_system_types);
+    RUN_TEST(test_compound_float_types);
+    RUN_TEST(test_colour_types);
     
     return UNITY_END();
 }

@@ -464,7 +464,7 @@ inline constexpr auto kObjectViews = std::array{
     views::view<TestPort::A>({.instance = 3,
                               .visible = params::when<In::Function>(Function::Switch),
                               .function = "Switch",
-                              .dpt = {1, 1}}),
+                              .dpt = knx::application::dpt::Switch::descriptor}),
     views::view<TestPort::A>({.instance = 3,
                               .visible = params::whenNot<In::Function>(Function::Switch),
                               .text = "Other \"input\""}),
@@ -479,7 +479,7 @@ void test_object_views_reach_the_export(void)
     // gives it (input is block 1), and the instance separately.
     TEST_ASSERT_EQUAL_STRING(
         "\"objectViews\":["
-        "{\"logicalId\":5,\"instance\":3,\"function\":\"Switch\",\"dpt_main\":1,\"dpt_sub\":1,"
+        "{\"logicalId\":5,\"instance\":3,\"function\":\"Switch\",\"dpt_main\":1,\"dpt_sub\":1,\"payloadBits\":1,"
         "\"visible\":{\"block\":1,\"parameter\":4,\"op\":\"anyOf\",\"values\":[1]}},"
         "{\"logicalId\":5,\"instance\":3,\"text\":\"Other \\\"input\\\"\","
         "\"visible\":{\"block\":1,\"parameter\":4,\"op\":\"notEqual\",\"values\":[1]}},"

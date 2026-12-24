@@ -350,13 +350,13 @@ const application::GroupObject* BusAccessUnit::groupObject(GroupObjectIndex inde
 }
 
 GroupObjectIndex BusAccessUnit::addGroupObject(const GroupAddress& address,
-                                               application::DptId dpt,
+                                               application::DptDescriptor dpt,
                                                const application::GroupObjectFlags& flags) {
     return _groups->addGroupObject(address, dpt, flags);
 }
 
 GroupObjectIndex BusAccessUnit::addGroupObject(const GroupAddress& address,
-                                               application::DptId dpt,
+                                               application::DptDescriptor dpt,
                                                bool readable,
                                                bool writable,
                                                bool transmit,
@@ -388,11 +388,7 @@ bool BusAccessUnit::isGroupObjectLinked(GroupObjectIndex index) const {
     return _groups->isGroupObjectLinked(index);
 }
 
-util::Result<application::DptValue> BusAccessUnit::groupObjectValue(GroupObjectIndex index) const {
-    return _groups->groupObjectValue(index);
-}
-
-util::Result<void> BusAccessUnit::setGroupObjectValue(GroupObjectIndex index, const application::DptValue& value) {
+util::Result<void> BusAccessUnit::setGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value) {
     return _groups->setGroupObjectValue(index, value);
 }
 

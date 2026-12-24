@@ -52,7 +52,7 @@ A C++ type, not a number looked up at run time:
 ```cpp
 struct BoilerCodec {
     using Value = BoilerState;                                   // what handlers see
-    static constexpr DptFormat kFormat{.bits = 24};              // width on the bus
+    static constexpr DptFormat kFormat{24};                      // width on the bus
     static Result<size_t> encode(const Value&, std::span<uint8_t>);
     static Result<void> decode(std::span<const uint8_t>, Value&);
 };
@@ -95,16 +95,20 @@ and the Group Object Descriptor; the number kind serves the send-on-change
 threshold. Both are in the port table in flash, next to the DPT number, so they
 work for a type the stack has never seen.
 
-A number of up to 64 bits is compared without loss when the threshold is an
-integer build's; with floating point enabled the threshold is a `double`, exact
-to 2^53.
+The difference of two integers of up to 64 bits is taken without loss. With
+floating point enabled the threshold is a `double`, so the comparison itself is
+exact to 2^53. A DPT 9 value that becomes "invalid data", or valid again, always
+counts as a change; before, such a publish was suppressed.
 
 ### 3.4 Types added to the catalogue
 
-DPT 23, 25, 26, 27, 29 (64-bit energy), 30, 206, 217, 219, 221, 222, 225, 235,
+Every sub-type in the standard's index (03/07/02 §2) whose main type has a
+codec, over 300 in all, and codecs for DPT 23, 25, 26, 27, 29 (64-bit energy), 30, 206, 217, 219, 221, 222, 225, 235,
 238, 249, 250, 251 (RGBW), 252, 253, 254 and 255. A codec that no port uses is
 not linked, so they cost a product nothing. DPT 24 and 28 (strings of any
-length) are left to the product, which has to choose the length.
+length) are left to the product, which has to choose the length. The types with a mode
+or status octet of their own (DPT 200 to 216 and similar, for HVAC systems) can
+be added in the same way when a product needs one.
 
 ## 4. Interface objects
 
@@ -185,6 +189,6 @@ and firmware checks pass.
 | Step | Contents | Status |
 |---|---|---|
 | 1 | Section 2 | done |
-| 2 | Section 3 | planned |
+| 2 | Section 3 | done |
 | 3 | Section 4 | planned |
 | 4 | Section 5 | planned |

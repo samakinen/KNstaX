@@ -45,6 +45,7 @@
 #include <functional>
 #include <new>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -61,16 +62,21 @@ static constexpr size_t kDefaultBindingCapacity = 0;
 
 namespace detail {
 
-/// Handles a bus write; false when the value is not of the port's type.
-/// Called with nullptr, it releases the callable instead (see BindingEntry).
-using ReceiveThunk = bool (*)(void* self, const application::DptValue* value);
-/// Produces the port's current state; false when it cannot.
-/// Called with nullptr, it releases the callable instead (see BindingEntry).
-using ProvideThunk = bool (*)(void* self, application::DptValue* out);
+// Values cross the type erasure as the octets of the bus, so the runtime needs
+// no value type of its own: the codec is in the thunk, linked with the binding
+// that names it.
+
+/// Handles a bus write; false when the octets are not a value of the port's
+/// type. Called without octets, it releases the callable instead (see BindingEntry).
+using ReceiveThunk = bool (*)(void* self, std::span<const uint8_t> octets);
+/// Writes the port's current state to @p out and returns its length; 0 when
+/// the value cannot be encoded. Called without room, it releases the callable
+/// instead (see BindingEntry).
+using ProvideThunk = size_t (*)(void* self, std::span<uint8_t> out);
 
 /// One type-erased binding. `self` for every thunk is `&ctx`: an inline
 /// callable lives in `ctx` itself (so a mutable lambda keeps its state), a
-/// heap callable is the pointer stored there. The thunk called without a value
+/// heap callable is the pointer stored there. The thunk called without octets
 /// releases the callable: it deletes a heap callable and does nothing for an
 /// inline one, which is trivially copyable. That keeps an entry at two words.
 template <typename ThunkT>
@@ -90,7 +96,7 @@ template <typename EntryT>
 void releaseBinding(EntryT& entry)
 {
     if (entry.invoke != nullptr) {
-        (void)entry.invoke(entry.self(), nullptr);
+        (void)entry.invoke(entry.self(), {});
     }
     entry = EntryT{};
 }
@@ -121,42 +127,45 @@ F& heapCallable(void* self)
     return **static_cast<F**>(self);
 }
 
-template <typename F, typename ValueT, bool Inline>
-bool receiveThunk(void* self, const application::DptValue* value)
+template <typename F, bool Inline>
+F& boundCallable(void* self)
 {
-    if (value == nullptr) {
+    if constexpr (Inline) {
+        return inlineCallable<F>(self);
+    } else {
+        return heapCallable<F>(self);
+    }
+}
+
+template <typename F, typename DptT, bool Inline>
+bool receiveThunk(void* self, std::span<const uint8_t> octets)
+{
+    if (octets.empty()) {
         if constexpr (!Inline) {
             delete *static_cast<F**>(self);
         }
         return false;
     }
-    const ValueT* typed = value->template tryGet<ValueT>();
-    if (typed == nullptr) {
+    const auto value = DptT::decode(octets);
+    if (value.isError()) {
         return false;
     }
-    if constexpr (Inline) {
-        std::invoke(inlineCallable<F>(self), *typed);
-    } else {
-        std::invoke(heapCallable<F>(self), *typed);
-    }
+    std::invoke(boundCallable<F, Inline>(self), value.value());
     return true;
 }
 
-template <typename F, typename ValueT, bool Inline>
-bool provideThunk(void* self, application::DptValue* out)
+template <typename F, typename DptT, bool Inline>
+size_t provideThunk(void* self, std::span<uint8_t> out)
 {
-    if (out == nullptr) {
+    if (out.empty()) {
         if constexpr (!Inline) {
             delete *static_cast<F**>(self);
         }
-        return false;
+        return 0u;
     }
-    if constexpr (Inline) {
-        *out = application::DptValue(static_cast<ValueT>(std::invoke(inlineCallable<F>(self))));
-    } else {
-        *out = application::DptValue(static_cast<ValueT>(std::invoke(heapCallable<F>(self))));
-    }
-    return true;
+    const auto written =
+        DptT::encode(static_cast<typename DptT::value_type>(std::invoke(boundCallable<F, Inline>(self))), out);
+    return written.isOk() ? written.value() : 0u;
 }
 
 } // namespace detail
@@ -212,7 +221,7 @@ public:
         constexpr uint16_t rank = receiveRank<LogicalId>();
         static_assert(rank != kNoBindingRank,
                       "onCommand: this port cannot receive a write from the bus (it is neither writable nor receivable)");
-        assignReceive<port_value_t<definition_type, LogicalId>>(_commands[rank], std::forward<Fn>(fn));
+        assignReceive<port_dpt_t<definition_type, LogicalId>>(_commands[rank], std::forward<Fn>(fn));
         return *this;
     }
 
@@ -223,7 +232,7 @@ public:
         constexpr uint16_t rank = stateRank<LogicalId>();
         static_assert(rank != kNoBindingRank,
                       "provideState: this port is not readable, so a state provider would never be asked");
-        assignProvider<port_value_t<definition_type, LogicalId>>(_providers[rank], std::forward<Fn>(fn));
+        assignProvider<port_dpt_t<definition_type, LogicalId>>(_providers[rank], std::forward<Fn>(fn));
         return *this;
     }
 
@@ -235,7 +244,7 @@ public:
         static_assert(rank != kNoBindingRank,
                       "onStateWrite: this port has no state a bus write could change (it is not readable, or it is "
                       "neither writable nor receivable); a write to a command port is bound with onCommand");
-        assignReceive<port_value_t<definition_type, LogicalId>>(_stateWrites[rank], std::forward<Fn>(fn));
+        assignReceive<port_dpt_t<definition_type, LogicalId>>(_stateWrites[rank], std::forward<Fn>(fn));
         return *this;
     }
 
@@ -349,7 +358,7 @@ public:
         if constexpr (rank == kNoBindingRank) {
             return false;
         } else {
-            return dispatchEntry(_commands[rank], value);
+            return dispatchEntry<port_dpt_t<definition_type, LogicalId>>(_commands[rank], value);
         }
     }
 
@@ -360,27 +369,29 @@ public:
         if constexpr (rank == kNoBindingRank) {
             return false;
         } else {
-            return dispatchEntry(_stateWrites[rank], value);
+            return dispatchEntry<port_dpt_t<definition_type, LogicalId>>(_stateWrites[rank], value);
         }
     }
 
     template <auto LogicalId>
     std::optional<port_value_t<definition_type, LogicalId>> readState() const
     {
-        using value_type = port_value_t<definition_type, LogicalId>;
         constexpr uint16_t rank = stateRank<LogicalId>();
         if constexpr (rank == kNoBindingRank) {
             return std::nullopt;
         } else {
+            using dpt_type = port_dpt_t<definition_type, LogicalId>;
             const auto& entry = _providers[rank];
-            application::DptValue produced;
-            if (!entry || !entry.invoke(entry.self(), &produced)) {
+            std::array<uint8_t, dpt_type::format.octets()> octets{};
+            const size_t length = entry ? entry.invoke(entry.self(), octets) : 0u;
+            if (length == 0u) {
                 return std::nullopt;
             }
-            if (const auto* typed = produced.template tryGet<value_type>(); typed != nullptr) {
-                return *typed;
+            const auto value = dpt_type::decode(std::span<const uint8_t>(octets).first(length));
+            if (value.isError()) {
+                return std::nullopt;
             }
-            return std::nullopt;
+            return value.value();
         }
     }
 
@@ -433,7 +444,7 @@ private:
         return kPortTable<definition_type>[port_index_v<definition_type, LogicalId>].stateRank;
     }
 
-    template <typename ValueT, typename Fn>
+    template <typename DptT, typename Fn>
     static void assignReceive(detail::ReceiveBinding& entry, Fn&& fn)
     {
         using F = std::decay_t<Fn>;
@@ -442,18 +453,18 @@ private:
             static_assert(BindingCapacity == 0 || sizeof(F) <= BindingCapacity,
                           "binding capture is larger than BindingCapacity bytes");
             ::new (static_cast<void*>(&entry.ctx)) F(std::forward<Fn>(fn));
-            entry.invoke = &detail::receiveThunk<F, ValueT, true>;
+            entry.invoke = &detail::receiveThunk<F, DptT, true>;
         } else {
             static_assert(BindingCapacity == 0,
                           "binding capture does not fit inline (a trivially copyable callable of at most "
                           "sizeof(void*) bytes) and BindingCapacity > 0 forbids the heap: capture a pointer "
                           "to your state, or use the default BindingCapacity of 0");
             entry.ctx = new F(std::forward<Fn>(fn));
-            entry.invoke = &detail::receiveThunk<F, ValueT, false>;
+            entry.invoke = &detail::receiveThunk<F, DptT, false>;
         }
     }
 
-    template <typename ValueT, typename Fn>
+    template <typename DptT, typename Fn>
     static void assignProvider(detail::StateBinding& entry, Fn&& fn)
     {
         using F = std::decay_t<Fn>;
@@ -462,22 +473,24 @@ private:
             static_assert(BindingCapacity == 0 || sizeof(F) <= BindingCapacity,
                           "binding capture is larger than BindingCapacity bytes");
             ::new (static_cast<void*>(&entry.ctx)) F(std::forward<Fn>(fn));
-            entry.invoke = &detail::provideThunk<F, ValueT, true>;
+            entry.invoke = &detail::provideThunk<F, DptT, true>;
         } else {
             static_assert(BindingCapacity == 0,
                           "binding capture does not fit inline (a trivially copyable callable of at most "
                           "sizeof(void*) bytes) and BindingCapacity > 0 forbids the heap: capture a pointer "
                           "to your state, or use the default BindingCapacity of 0");
             entry.ctx = new F(std::forward<Fn>(fn));
-            entry.invoke = &detail::provideThunk<F, ValueT, false>;
+            entry.invoke = &detail::provideThunk<F, DptT, false>;
         }
     }
 
-    template <typename ValueT>
-    static bool dispatchEntry(detail::ReceiveBinding& entry, const ValueT& value)
+    template <typename DptT>
+    static bool dispatchEntry(detail::ReceiveBinding& entry, const typename DptT::value_type& value)
     {
-        const application::DptValue boxed(value);
-        return entry && entry.invoke(entry.self(), &boxed);
+        std::array<uint8_t, DptT::format.octets()> octets{};
+        const auto written = DptT::encode(value, octets);
+        return entry && written.isOk() && written.value() != 0u
+            && entry.invoke(entry.self(), std::span<const uint8_t>(octets).first(written.value()));
     }
 
     void releaseAll()

@@ -986,6 +986,14 @@ else()
             set_tests_properties(test_reference_objects_off_is_a_clear_build_error PROPERTIES
                 PASS_REGULAR_EXPRESSION "needs CONFIG_KNX_ENABLE_REFERENCE_OBJECTS=y")
         endif()
+        if(NOT CONFIG_KNX_DPT_FLOAT)
+            add_library(knx_compile_fail_dpt_family OBJECT EXCLUDE_FROM_ALL test/compile_fail/dpt_family_off.cpp)
+            target_link_libraries(knx_compile_fail_dpt_family PRIVATE knx_core)
+            knx_add_test(test_dpt_family_off_is_a_clear_build_error LABELS unit RUN_SERIAL
+                COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target knx_compile_fail_dpt_family)
+            set_tests_properties(test_dpt_family_off_is_a_clear_build_error PROPERTIES
+                PASS_REGULAR_EXPRESSION "enable KNX_DPT_FLOAT")
+        endif()
         knx_add_test(test_memory_service SOURCES test/unit/test_memory_service.cpp)
         knx_add_test(test_authorization_service SOURCES test/unit/test_authorization_service.cpp)
         knx_add_test(test_restart_service SOURCES test/unit/test_restart_service.cpp LIBS pthread)

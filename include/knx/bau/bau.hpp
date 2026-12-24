@@ -345,10 +345,10 @@ public:
     // R/W/T/U case and leaves Communication enabled, read-on-init off and
     // priority Low.
     GroupObjectIndex addGroupObject(const GroupAddress& address,
-                                    application::DptId dpt,
+                                    application::DptDescriptor dpt,
                                     const application::GroupObjectFlags& flags);
     GroupObjectIndex addGroupObject(const GroupAddress& address,
-                                    application::DptId dpt,
+                                    application::DptDescriptor dpt,
                                     bool readable,
                                     bool writable,
                                     bool transmit,
@@ -364,8 +364,11 @@ public:
     /// on an unlinked object succeeds as a no-op, so use this to tell "sent"
     /// from "nothing to send" (e.g. to report unused datapoints at startup).
     bool isGroupObjectLinked(GroupObjectIndex index) const;
-    util::Result<application::DptValue> groupObjectValue(GroupObjectIndex index) const;
-    util::Result<void> setGroupObjectValue(GroupObjectIndex index, const application::DptValue& value);
+
+    /// Set an object's value, as the octets of the bus. Sends nothing (see
+    /// sendGroupValueForObject). For a value of a datapoint type:
+    /// `groupObject(index)->set<dpt::Temperature>(21.5f)`, and get<>() to read it.
+    util::Result<void> setGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value);
     util::Result<void> requestGroupObjectValue(GroupObjectIndex index);
 
     // Callbacks (communication-object-index-based, preferred for ETS-commissioned devices)

@@ -15,10 +15,10 @@
  *   inline constexpr auto kObjectViews = std::array{
  *       views::view<Port::In1A>({.instance = 0,
  *                                .visible = params::when<In::Function>(InputFunction::Switch),
- *                                .function = "Switch", .dpt = {1, 1}}),
+ *                                .function = "Switch", .dpt = dpt::Switch::descriptor}),
  *       views::view<Port::In1A>({.instance = 0,
  *                                .visible = params::when<In::Function>(InputFunction::Shutter),
- *                                .function = "Move", .dpt = {1, 8}}),
+ *                                .function = "Move", .dpt = dpt::UpDown::descriptor}),
  *   };
  *   // tools: exportCommissionedProductToJson(kProduct, kObjectViews)
  *   // CMake: knx_commissioned_product(... VIEWS kObjectViews)
@@ -39,6 +39,7 @@
 
 #pragma once
 
+#include "knx/application/dpt.hpp"
 #include "knx/product/parameter_layout.hpp"
 
 #include <cstdint>
@@ -46,12 +47,6 @@
 #include <type_traits>
 
 namespace knx::product::views {
-
-/// A datapoint type as ETS names it. main 0 means "the port's own".
-struct DatapointType {
-    uint16_t main{0};
-    uint16_t sub{0};
-};
 
 struct ViewSpec {
     /// Instance of the repeated block that holds the condition's parameter.
@@ -62,8 +57,9 @@ struct ViewSpec {
     std::string_view text{};
     /// ComObjectRef/@FunctionText. Empty: the text.
     std::string_view function{};
-    /// ComObjectRef/@DatapointType. main 0: the port's.
-    DatapointType dpt{};
+    /// ComObjectRef/@DatapointType, of the same width as the port's, e.g.
+    /// application::dpt::UpDown::descriptor. Default: the port's own.
+    application::DptDescriptor dpt{};
 };
 
 struct ObjectView {

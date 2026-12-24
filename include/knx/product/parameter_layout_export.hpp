@@ -95,8 +95,9 @@ std::string objectViewsToJson(const params::ParameterLayout<Rs...>& layout,
         if (!view.spec.function.empty()) {
             o << ",\"function\":\"" << jsonEscape(view.spec.function) << "\"";
         }
-        if (view.spec.dpt.main != 0u) {
-            o << ",\"dpt_main\":" << view.spec.dpt.main << ",\"dpt_sub\":" << view.spec.dpt.sub;
+        if (view.spec.dpt.id.main != 0u) {
+            o << ",\"dpt_main\":" << view.spec.dpt.id.main << ",\"dpt_sub\":" << view.spec.dpt.id.sub
+              << ",\"payloadBits\":" << view.spec.dpt.format.bits();
         }
         if (view.spec.visible.op != params::ConditionOp::Always) {
             o << ",\"visible\":";
