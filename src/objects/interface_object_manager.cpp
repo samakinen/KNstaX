@@ -1433,13 +1433,11 @@ util::Result<void> InterfaceObjectManager::describeObject(const InterfaceObject&
 #if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
     if (asProductObject(object) != nullptr) {
         const auto* handler = findHandler(binding.handlers, binding.handlerCount, description.id);
-        levels.read = handler->levels.read;
-        // Like the stack's own: what cannot be written reports level 0.
-        levels.write = canWrite(description.capability) ? handler->levels.write : uint8_t{0};
+        levels = canWrite(description.capability) ? handler->levels : handler->levels.withoutWrite();
     }
 #endif
-    description.readLevel = levels.read;
-    description.writeLevel = levels.write;
+    description.readLevel = levels.read();
+    description.writeLevel = levels.write();
     return util::Result<void>::ok();
 }
 

@@ -49,8 +49,12 @@ struct PropertyContext {
 /// Access levels of a property (03/03/07 §3.5.7): 0 is the most privileged,
 /// 3 the runtime level everybody has.
 struct PropertyAccessLevels {
-    uint8_t read : 4 {3};
-    uint8_t write : 4 {3};
+    uint8_t packed{0x33};  ///< read << 4 | write
+
+    constexpr uint8_t read() const { return static_cast<uint8_t>(packed >> 4); }
+    constexpr uint8_t write() const { return static_cast<uint8_t>(packed & 0x0Fu); }
+    /// What cannot be written reports write level 0.
+    constexpr PropertyAccessLevels withoutWrite() const { return {static_cast<uint8_t>(packed & 0xF0u)}; }
 };
 static_assert(sizeof(PropertyAccessLevels) == 1);
 

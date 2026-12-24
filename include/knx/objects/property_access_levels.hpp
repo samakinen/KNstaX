@@ -118,14 +118,11 @@ constexpr PropertyAccessLevels propertyAccessLevels(InterfaceObjectType objectTy
             continue;
         }
         if (entry.pid == pid || (entry.pid == 0 && !exact)) {
-            levels = {static_cast<uint8_t>(entry.levels >> 4), static_cast<uint8_t>(entry.levels & 0x0Fu)};
+            levels.packed = entry.levels;
             exact = entry.pid == pid;
         }
     }
-    if (!writeable) {
-        levels.write = 0;
-    }
-    return levels;
+    return writeable ? levels : levels.withoutWrite();
 }
 
 } // namespace objects

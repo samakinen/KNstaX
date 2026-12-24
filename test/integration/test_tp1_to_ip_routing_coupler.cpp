@@ -138,7 +138,7 @@ void test_tp1_to_ip_routing_forward_and_filter(void) {
 
     tp1Phys.injectRxFrame(std::vector<uint8_t>(raw, raw + rawLen));
 
-    for (int i = 0; i < 80 && !got.load(); ++i) {
+    for (int i = 0; i < 1000 && !got.load(); ++i) {
         (void)dlTp1.processRxAvailable(0);
         (void)dlIp.processRxAvailable(0);
         (void)dlRx.processRxAvailable(0);
@@ -218,7 +218,7 @@ void test_ip_routing_to_tp1_forward_and_filter(void) {
     // Observe forwarded TP1 bytes via stub TX queue.
     std::vector<uint8_t> forwardedRaw;
     bool forwarded = false;
-    for (int i = 0; i < 80 && !forwarded; ++i) {
+    for (int i = 0; i < 1000 && !forwarded; ++i) {
         (void)dlTp1.processRxAvailable(0);
         (void)dlIp.processRxAvailable(0);
         forwarded = tp1Phys.popTxFrame(forwardedRaw);

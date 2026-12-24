@@ -295,13 +295,13 @@ void test_PropertyExt_AccessLevelsOfProgModeAreEnforced(void) {
 
 // The description carries the levels the services enforce.
 void test_PropertyExt_DescriptionReportsAccessLevels(void) {
-    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(), kProgMode, true).read == 3);
-    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(), kProgMode, true).write == 2);
+    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(), kProgMode, true).read() == 3);
+    static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(), kProgMode, true).write() == 2);
     // Not listed: the runtime level. Not writeable: write level 0.
     static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::addressTable(),
-                                                     static_cast<PropertyID>(23), true).write == 3);
+                                                     static_cast<PropertyID>(23), true).write() == 3);
     static_assert(knx::objects::propertyAccessLevels(InterfaceObjectType::device(),
-                                                     static_cast<PropertyID>(1), false).write == 0);
+                                                     static_cast<PropertyID>(1), false).write() == 0);
     Fixture f;
     knx::objects::PropertyDescription description;
     TEST_ASSERT_TRUE(f.manager.describeProperty(InterfaceObjectType::device(), InterfaceObjectInstance(1),

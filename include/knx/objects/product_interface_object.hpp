@@ -52,8 +52,7 @@ constexpr PropertyHandler persistedProperty(PropertyHandler handler,
 /// privileged, which on a device without A_Authorize keys everybody has.
 constexpr PropertyHandler withAccessLevels(PropertyHandler handler, uint8_t read, uint8_t write)
 {
-    handler.levels.read = static_cast<uint8_t>(read & 0x0Fu);
-    handler.levels.write = static_cast<uint8_t>(write & 0x0Fu);
+    handler.levels.packed = static_cast<uint8_t>(((read & 0x0Fu) << 4) | (write & 0x0Fu));
     return handler;
 }
 
