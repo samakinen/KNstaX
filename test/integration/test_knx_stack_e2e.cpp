@@ -988,6 +988,72 @@ void test_e2e_group_object_table_table_through_both_families(void) {
     TEST_ASSERT_EQUAL_UINT8(0x00, written[8]);  // E_SUCCESS, was E_ACCESS_READ_ONLY
 }
 
+#if KNX_FEATURE_PROPERTY_EXT
+// A_PropertyExtValue_InfoReport, received: the requests of System Conformance
+// Testing, KNX Data Security Tests v1.11, 4.4.1 to 4.4.10. Each must go
+// unanswered and change nothing. (4.4.11 needs the test's own user object.)
+void test_e2e_property_ext_info_report_is_ignored_without_an_answer(void) {
+    using application::APCIService;
+    const auto progMode = [] {
+        const auto r = requestResponse(APCIService::PropertyExtValueRead, {0x00, 0x00, 0x00, 0x10, 0x36, 1, 0x00, 0x01},
+                                       APCIService::PropertyExtValueResponse);
+        TEST_ASSERT_EQUAL(9, static_cast<int>(r.size()));
+        return r[8];
+    };
+    const auto serialNumber = [] {
+        return requestResponse(APCIService::PropertyExtValueRead, {0x00, 0x00, 0x00, 0x10, 0x0B, 1, 0x00, 0x01},
+                               APCIService::PropertyExtValueResponse);
+    };
+
+    // Object type (2), instance and PID (12 bits each), count, start index (2), data.
+    const std::vector<std::vector<uint8_t>> reports{
+        {0x00, 0x00, 0x00, 0x10, 0x36, 0x01, 0x00, 0x01, 0x01},              // 4.4.1 a correct one
+        {0x00, 0x0F, 0x00, 0x10, 0x36, 0x01, 0x00, 0x01, 0x01},              // 4.4.2 no such object type
+        {0x80, 0x00, 0x00, 0x10, 0x36, 0x01, 0x00, 0x01, 0x01},
+        {0x00, 0x00, 0x00, 0x00, 0x36, 0x01, 0x00, 0x01, 0x01},              // 4.4.3 no such instance
+        {0x00, 0x00, 0x00, 0x20, 0x36, 0x01, 0x00, 0x01, 0x01},
+        {0x00, 0x00, 0x80, 0x00, 0x36, 0x01, 0x00, 0x01, 0x01},
+        {0x00, 0x00, 0x00, 0x18, 0x0C, 0x01, 0x00, 0x01, 0x01},              // 4.4.4 no such PID
+        {0x00, 0x00, 0x00, 0x10, 0x03, 0x01, 0x00, 0x01, 0x01},
+        {0x00, 0x00, 0x00, 0x18, 0x00, 0x01, 0x00, 0x01, 0x01},
+        {0x00, 0x00, 0x00, 0x10, 0x36, 0x00, 0x00, 0x01, 0x01},              // 4.4.5 no elements
+        {0x00, 0x00, 0x00, 0x10, 0x36, 0x02, 0x00, 0x01, 0x01, 0x01},        // 4.4.6 too many elements
+        {0x00, 0x00, 0x00, 0x10, 0x36, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01},  // 4.4.7 index 0, 3 octets
+        {0x00, 0x00, 0x00, 0x10, 0x36, 0x01, 0x00, 0x02, 0x01},              // 4.4.8 start index too big
+        {0x00, 0x00, 0x00, 0x10, 0x0B, 0x01, 0x00, 0x01, 1, 2, 3, 4, 5, 6},  // 4.4.9 read-only property
+        {0x00, 0x00, 0x00, 0x10, 0x36, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01},  // 4.4.10 wrong length
+    };
+
+    TEST_ASSERT_EQUAL_UINT8(0x00, progMode());
+    const auto serial = serialNumber();
+    TEST_ASSERT_EQUAL(14, static_cast<int>(serial.size()));
+    for (const auto& report : reports) {
+        drainSentFrames();
+        datalink::LDataFrame tx;
+        tx.source = IndividualAddress(1, 1, 20);
+        tx.destination = GroupAddress();
+        tx.destination.raw = IndividualAddress(1, 1, 10).raw;
+        tx.destinationType = AddressType::Individual;
+        tx.priority = Priority::Low;
+        tx.hopCount = 6;
+        setTpdu(tx, knx::protocol::TPCI::UnnumberedData, APCIService::PropertyExtValueInfoReport, report);
+        std::vector<uint8_t> raw;
+        TEST_ASSERT_TRUE(bauUnit->link().sendFrame(tx).isOk());
+        TEST_ASSERT_TRUE(waitForSentFrame(raw));
+        physicalLayer->injectFrame(raw);
+
+        // Nothing but a data link acknowledge may follow.
+        std::vector<uint8_t> answer;
+        while (waitForSentFrame(answer)) {
+            datalink::LDataFrame decoded;
+            TEST_ASSERT_FALSE(datalink::FrameCodec::decodeFrame(std::span<const uint8_t>(answer), decoded).isOk());
+        }
+        TEST_ASSERT_EQUAL_UINT8(0x00, progMode());
+        TEST_ASSERT_TRUE(serial == serialNumber());
+    }
+}
+#endif
+
 // 13) Property services: indexed Address Table TableData write + indexed read
 void test_e2e_property_value_indexed_address_table_table_data(void) {
     drainSentFrames();
@@ -1421,6 +1487,9 @@ int run_all_knx_stack_e2e_tests(void) {
     RUN_TEST(test_e2e_property_description_read_by_index_device_object);
     RUN_TEST(test_e2e_classic_and_extended_descriptions_agree);
     RUN_TEST(test_e2e_group_object_table_table_through_both_families);
+#if KNX_FEATURE_PROPERTY_EXT
+    RUN_TEST(test_e2e_property_ext_info_report_is_ignored_without_an_answer);
+#endif
     RUN_TEST(test_e2e_property_value_indexed_address_table_table_data);
     RUN_TEST(test_e2e_property_value_indexed_association_table_table_data);
     RUN_TEST(test_e2e_bau_send_group_value);

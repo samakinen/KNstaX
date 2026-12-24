@@ -101,9 +101,26 @@ as `M` (mandatory) for the **KNX Data Security** profile. That requirement is
 about the Secure profile, not the base mask profile — mask 07B0 on its own does
 use the non-extended services.
 
-§9.1.2.3.2 names the seven mandatory services. Six are handled as a server;
-`A_PropertyExtValue_InfoReport` is a device-initiated notification with no
-request to answer, and no call site currently emits one.
+§9.1.2.3.2 names the seven mandatory services. Six are answered (or, for
+`_WriteUnCon`, carried out). The seventh, `A_PropertyExtValue_InfoReport`, is
+received and ignored without an answer, which is what is required of a
+device:
+
+- 03/03/07 §3.4.5.4: "The remote application process shall not respond", and
+  the application "ignores the data if the device is not a consumer of the
+  Property". It names no event on which a device has to send one.
+- The conformance tests for it (System Conformance Testing, KNX Data Security
+  Tests v1.11, §4.4.1–4.4.11) only send reports *to* the device, and accept it
+  when it does not respond and the property is unaltered. None expects a
+  device to send one.
+- 03/04/01 §4.3.1 lists the service as optional even for Extended Interface
+  Objects.
+
+`test_e2e_property_ext_info_report_is_ignored_without_an_answer` sends the
+frames of 4.4.1 to 4.4.10; 4.4.11 needs the tester's own user object with
+raised access levels. A product that consumes such reports gets them through
+the application layer's receive callback, with the frame's security, like any
+service the stack does not handle itself.
 
 What differs from the classic property services, and why they could not simply
 be widened:
@@ -289,14 +306,7 @@ device:
    `MaxSecurity*Entries` table sizes, `SupportsExtendedMemoryServices` /
    `SupportsExtendedPropertyServices`) and the extended memory and property
    services that carry the key tables.
-3. **`A_PropertyExtValue_InfoReport` is never sent.** Listed `M` in Profiles
-   §9.1.2.3.2, whose test column reads "To be completed". 03/03/07 defines it
-   as an unconfirmed point-to-point report of a property value and says the
-   receiver "shall not respond" and ignores a property it does not consume; it
-   names no sender, trigger, destination or property. A received one is not
-   answered. There is nothing a server could be tested against until the
-   profile says what should report.
-4. **Coupler profile is implemented, untested, and not complete.** None of the
+3. **Coupler profile is implemented, untested, and not complete.** None of the
    routing actions below has been exercised against real hardware or a real
    two-line installation; what follows describes implemented code and host
    tests. The routing algorithm of
@@ -334,6 +344,6 @@ device:
      declared in `configureRouterRole()`. The filter table applies live
      through `PID_ROUTETABLE_CONTROL`, and its memory window accepts
      `A_Memory_Write` only while its load state is Loading (§5.3.1.5).
-5. **HIL coverage is thin.** Hardware validation is manual, on two products; there is no automated hardware-in-the-loop test. Virtual TP1
+4. **HIL coverage is thin.** Hardware validation is manual, on two products; there is no automated hardware-in-the-loop test. Virtual TP1
    simulation does not substitute for electrical/timing compliance testing on
    real transceivers.
