@@ -139,8 +139,9 @@ util::Result<void> decodeCemiLData(std::span<const uint8_t> buffer,
     }
     uint8_t addInfoLen = buffer[idx++];
 
-    // Skip additional info if present
-    if (buffer.size() < idx + addInfoLen + 1) {
+    // Skip additional info if present. What follows it is at least eight
+    // octets: two control fields, source, destination, length and the TPCI.
+    if (buffer.size() < idx + addInfoLen + 8u) {
         return util::ErrorCode::InvalidFrameSize;
     }
     idx += addInfoLen;
@@ -167,9 +168,6 @@ util::Result<void> decodeCemiLData(std::span<const uint8_t> buffer,
     }
 
     // Source address
-    if (buffer.size() < idx + 6) { // src(2)+dst(2)+len(1)+tpci(1) minimal
-        return util::ErrorCode::InvalidFrameSize;
-    }
     uint16_t src = static_cast<uint16_t>((buffer[idx] << 8) | buffer[idx + 1]);
     frame.source = IndividualAddress(src);
     idx += 2;

@@ -165,6 +165,22 @@ void test_cemi_decode_random_inputs_does_not_crash(void) {
     }
 }
 
+// Found by fuzz_cemi: additional information pushed the control fields past the
+// end of the frame, and the decoder read them there.
+void test_cemi_decode_refuses_a_frame_cut_after_its_additional_info(void) {
+    // Enough additional information to pass the check of the shortest frame.
+    const std::vector<uint8_t> whole = {0x29, 0x0A, 0x01, 0x08, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                                        0x09, 0xBC, 0xE0, 0x11, 0x01, 0x08, 0x01, 0x01, 0x00, 0x81};
+    for (size_t length = 0; length <= whole.size(); ++length) {
+        // Its own allocation, so that AddressSanitizer sees a read past the end.
+        const std::vector<uint8_t> bytes(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(length));
+        LDataFrame frame;
+        uint8_t messageCode = 0;
+        const auto result = knx::netip::decodeCemiLData(bytes, frame, messageCode);
+        TEST_ASSERT_TRUE(result.isOk() == (length == whole.size()));
+    }
+}
+
 #if KNX_IP_TUNNELING
 void test_knxnetip_gateway_parsers_random_inputs_does_not_crash(void) {
     for (const auto& bytes : knxnetipCorpus()) {
@@ -248,6 +264,7 @@ int main(int argc, char** argv) {
     UNITY_BEGIN();
     RUN_TEST(test_tp1_framecodec_decode_random_inputs_does_not_crash);
     RUN_TEST(test_cemi_decode_random_inputs_does_not_crash);
+    RUN_TEST(test_cemi_decode_refuses_a_frame_cut_after_its_additional_info);
 #if KNX_IP_TUNNELING
     RUN_TEST(test_knxnetip_gateway_parsers_random_inputs_does_not_crash);
     RUN_TEST(test_knxnetip_gateway_parsers_reject_length_mismatches);
