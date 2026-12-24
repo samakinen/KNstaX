@@ -890,21 +890,29 @@ else()
         )
         # A commissionable device behind that interface, for commissioning
         # tools to download over a tunnel (knstax_device_peer_ets_knxprod
-        # builds its product file from the same header).
-        add_executable(knstax_device_peer
-            interop/knstax_peer/knstax_device_peer.cpp
-        )
-        target_link_libraries(knstax_device_peer PRIVATE
-            knx_core
-        )
-        knx_commissioned_product(knstax_device_peer_ets
-            DEFINITION  ${CMAKE_CURRENT_SOURCE_DIR}/interop/knstax_peer/device_peer_product.hpp
-            SYMBOL      device_peer::kProduct
-        )
+        # builds its product file from the same header). Its product has a 55
+        # octet APDU and a DPT 9 object, which the small profiles leave out.
+        set(_knx_device_peer OFF)
+        if(CONFIG_KNX_DPT_FLOAT AND CONFIG_KNX_MAX_APDU_LENGTH GREATER_EQUAL 55)
+            set(_knx_device_peer ON)
+            add_executable(knstax_device_peer
+                interop/knstax_peer/knstax_device_peer.cpp
+            )
+            target_link_libraries(knstax_device_peer PRIVATE
+                knx_core
+            )
+            knx_commissioned_product(knstax_device_peer_ets
+                DEFINITION  ${CMAKE_CURRENT_SOURCE_DIR}/interop/knstax_peer/device_peer_product.hpp
+                SYMBOL      device_peer::kProduct
+            )
+        endif()
 
         option(ENABLE_INTEROP_TESTS "Build and register the interop Python harness tests" OFF)
         if(ENABLE_INTEROP_TESTS AND NOT KNX_FEATURE_TUNNELING)
             message(FATAL_ERROR "ENABLE_INTEROP_TESTS needs KNX_FEATURE_TUNNELING: the harness drives knstax_tunnel_peer")
+        endif()
+        if(ENABLE_INTEROP_TESTS AND NOT _knx_device_peer)
+            message(FATAL_ERROR "ENABLE_INTEROP_TESTS needs CONFIG_KNX_DPT_FLOAT and CONFIG_KNX_MAX_APDU_LENGTH of at least 55: the harness drives knstax_device_peer")
         endif()
         if(ENABLE_INTEROP_TESTS)
             set(INTEROP_BIN_DIR ${CMAKE_CURRENT_BINARY_DIR}/interop/bin)
