@@ -96,6 +96,37 @@ jobs:
           ctest --test-dir build_${{ matrix.profile }} --output-on-failure -j"$(nproc)"
           ${{ matrix.ctest_args }}
 
+  # The stack has one owner, the task that calls loop(); the receive tasks only
+  # fetch frames for it. ThreadSanitizer fails the run when anything else
+  # touches the stack's state from a second thread.
+  thread-sanitizer:
+    name: Host CTest under ThreadSanitizer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build libmbedtls-dev zlib1g-dev python3-xmlschema
+
+      # -Wno-tsan: std::atomic_thread_fence is not modelled, and GCC says so.
+      - name: Configure
+        run: >
+          cmake -S . -B build_tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON
+          "-DCMAKE_CXX_FLAGS=-fsanitize=thread -O1 -g -Wno-tsan"
+          "-DCMAKE_C_FLAGS=-fsanitize=thread -O1 -g"
+          -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread
+
+      - name: Build
+        run: cmake --build build_tsan -j"$(nproc)"
+
+      - name: Test
+        env:
+          TSAN_OPTIONS: exitcode=66
+        run: ctest --test-dir build_tsan --output-on-failure -j"$(nproc)"
+
   # Bare-metal size gate, one reference device per profile and core, and the
   # tp1-small device with Data Secure (variant secure: software AES, no crypto
   # library); docs/design/small-target-profile.md section 7. Each run links the
