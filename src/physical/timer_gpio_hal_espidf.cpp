@@ -15,9 +15,11 @@
 #include "driver/gpio.h"
 #include "driver/gptimer.h"
 #include "esp_intr_alloc.h"
+#include "soc/gpio_struct.h"
+#if KNX_TP1_BITBANG_TIMER_DIRECT
 #include "esp_private/gptimer.h"
 #include "hal/timer_periph.h"
-#include "soc/gpio_struct.h"
+#endif
 
 #include <new>
 

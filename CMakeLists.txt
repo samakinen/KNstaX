@@ -118,7 +118,9 @@ if(DEFINED IDF_PATH OR COMMAND idf_component_register)
     set_target_properties(${COMPONENT_LIB} PROPERTIES
         CXX_STANDARD 23
         CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
+        # GNU dialect, as ESP-IDF builds every component: its HAL headers use
+        # typeof (timer_ll.h on the ESP32 up to ESP-IDF 5.x).
+        CXX_EXTENSIONS ON
     )
     
     # KNX_FEATURE_NETIP is PUBLIC: application code includes bau.hpp and must

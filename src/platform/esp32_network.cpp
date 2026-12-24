@@ -8,6 +8,7 @@
 
 #include "esp32_network.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include "knx/util/log.hpp"
 #include "esp_log.h"
