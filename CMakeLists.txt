@@ -945,7 +945,7 @@ else()
         knx_add_test(test_interface_object_manager_instances SOURCES test/unit/test_interface_object_manager_instances.cpp)
         knx_add_test(test_memory_service SOURCES test/unit/test_memory_service.cpp)
         knx_add_test(test_authorization_service SOURCES test/unit/test_authorization_service.cpp)
-        knx_add_test(test_restart_service SOURCES test/unit/test_restart_service.cpp)
+        knx_add_test(test_restart_service SOURCES test/unit/test_restart_service.cpp LIBS pthread)
         knx_add_test(test_application_layer SOURCES test/unit/test_application_layer.cpp)
         knx_add_test(test_application_integration SOURCES test/integration/test_application_integration.cpp)
         knx_add_test(test_application_virtual_lifecycle SOURCES test/integration/test_application_virtual_lifecycle.cpp

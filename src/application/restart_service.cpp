@@ -44,10 +44,10 @@ util::Result<void> RestartService::handleRequest(const IndividualAddress& source
         return util::Result<void>::err(util::ErrorCode::OperationNotReady);
     }
     
-    // Mark restart as pending
-    _restartPending = true;
+    // Mark restart as pending: what to do first, then that it is to be done.
     _pendingRestartType = type;
     _pendingEraseCode = EraseCode::ConfirmedRestart;
+    _restartPending.store(true, std::memory_order_release);
 
     KNX_LOGI(TAG, "Restart requested by %d.%d.%d, type=%s",
              source.area(), source.line(), source.device(),
@@ -100,9 +100,9 @@ RestartErrorCode RestartService::handleMasterResetRequest(const IndividualAddres
         return RestartErrorCode::NotReady;
     }
 
-    _restartPending = true;
     _pendingRestartType = RestartType::MasterReset;
     _pendingEraseCode = static_cast<EraseCode>(eraseCode);
+    _restartPending.store(true, std::memory_order_release);
 
     KNX_LOGI(TAG, "Master reset requested by %d.%d.%d, erase code 0x%02X",
              source.area(), source.line(), source.device(), eraseCode);
@@ -110,13 +110,18 @@ RestartErrorCode RestartService::handleMasterResetRequest(const IndividualAddres
 }
 
 void RestartService::executePendingRestart() {
-    if (!_restartPending) {
+    // Claim the restart before anything else: a second caller (the receive
+    // path and the owner loop both get here) finds nothing to do.
+    if (!_restartPending.exchange(false, std::memory_order_acq_rel)) {
         return;
     }
+    const RestartType type = _pendingRestartType;
+    const EraseCode eraseCode = _pendingEraseCode;
+    _pendingEraseCode = EraseCode::ConfirmedRestart;
 
     KNX_LOGI(TAG, "Executing restart, type=%s, erase code 0x%02X",
-             _pendingRestartType == RestartType::Basic ? "Basic" : "MasterReset",
-             static_cast<unsigned>(_pendingEraseCode));
+             type == RestartType::Basic ? "Basic" : "MasterReset",
+             static_cast<unsigned>(eraseCode));
 
     // Execute cleanup callback if set
     if (_cleanupCallback) {
@@ -124,16 +129,11 @@ void RestartService::executePendingRestart() {
         _cleanupCallback();
     }
 
-    // Clear restart pending flag
-    _restartPending = false;
-    const EraseCode eraseCode = _pendingEraseCode;
-    _pendingEraseCode = EraseCode::ConfirmedRestart;
-
     // The Resources go before the restart, so that the device comes back up
     // already in the state the client asked for. A failed reset still
     // restarts: the response promised a restart, and the client is now
     // waiting for the device to come back.
-    if (_pendingRestartType == RestartType::MasterReset
+    if (type == RestartType::MasterReset
         && eraseCode != EraseCode::ConfirmedRestart
         && _masterResetCallback) {
         auto resetRes = _masterResetCallback(eraseCode);
@@ -145,7 +145,7 @@ void RestartService::executePendingRestart() {
 
     // Execute restart
     if (_restartCallback) {
-        auto restartRes = _restartCallback(_pendingRestartType);
+        auto restartRes = _restartCallback(type);
         if (restartRes.isError()) {
             KNX_LOGE(TAG, "Restart callback failed");
         }

@@ -15,6 +15,7 @@
 #include "knx/application/apci_services.hpp"
 #include "knx/types.hpp"
 #include "knx/util/result.hpp"
+#include <atomic>
 #include <cstdint>
 #include "knx/util/inplace_function.hpp"
 #include <span>
@@ -163,7 +164,7 @@ public:
      * @brief Check if restart is pending
      * @return true if restart has been requested and is pending
      */
-    bool isRestartPending() const { return _restartPending; }
+    bool isRestartPending() const { return _restartPending.load(std::memory_order_acquire); }
     
     /**
      * @brief Get pending restart type
@@ -179,23 +180,33 @@ public:
 
     /**
      * @brief Execute pending restart
-     * 
+     *
      * This should be called from main loop when restart is pending.
      * It performs cleanup and executes the restart callback.
+     *
+     * A pending restart runs exactly once, whichever thread gets to it: the
+     * management server calls this from the receive path right after the
+     * request, and the owner loop calls it on every pass. Two callers running
+     * one restart twice ran its callback (persistence flush, then
+     * Platform::restart()) twice at once, two saves into the same bank, and
+     * the device came back with nothing restored.
      */
     void executePendingRestart();
-    
+
     /**
      * @brief Cancel pending restart
      */
-    void cancelRestart() { _restartPending = false; }
+    void cancelRestart() { _restartPending.store(false, std::memory_order_release); }
     
 private:
     RestartCallback _restartCallback;
     AuthorizationCallback _authorizationCallback;
     CleanupCallback _cleanupCallback;
     MasterResetCallback _masterResetCallback;
-    bool _restartPending;
+    // Set last by the request handlers (release), claimed by exchange in
+    // executePendingRestart() (acquire): the type and erase code below are
+    // complete when the claim succeeds.
+    std::atomic<bool> _restartPending;
     RestartType _pendingRestartType;
     EraseCode _pendingEraseCode{EraseCode::ConfirmedRestart};
 };

@@ -8,6 +8,9 @@
 
 #include "knx/application/restart_service.hpp"
 #include <unity.h>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <vector>
 
 using namespace knx::application;
@@ -259,8 +262,55 @@ void test_RestartService_MasterResetRunsEraseBeforeRestart(void) {
     TEST_ASSERT_EQUAL_INT(2, order[0]);
 }
 
+// The management server runs a Basic Restart from the receive path right
+// after the request, and the owner loop runs any pending restart on every
+// pass: on a threaded platform both can reach one restart. It must run once.
+// Seen when downloading knstax_device_peer over a tunnel: the restart ran twice
+// at once, two persistence saves went into the same bank, and the device came
+// back with none of the download.
+namespace concurrent {
+std::atomic<int> restarts{0};
+std::atomic<int> erases{0};
+}
+
+void test_RestartService_PendingRestartRunsOnceForTwoCallers(void) {
+    for (const bool masterReset : {false, true}) {
+        RestartService service;
+        concurrent::restarts = 0;
+        concurrent::erases = 0;
+        service.setRestartCallback([](RestartType) {
+            concurrent::restarts.fetch_add(1);
+            return knx::util::Result<void>::ok();
+        });
+        service.setMasterResetCallback([](EraseCode) {
+            concurrent::erases.fetch_add(1);
+            return knx::util::Result<void>::ok();
+        });
+        // Holds the first caller inside the restart long enough for the
+        // second to arrive, as a persistence save would.
+        service.setCleanupCallback([] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
+
+        const knx::IndividualAddress source(1, 2, 3);
+        if (masterReset) {
+            TEST_ASSERT_EQUAL_HEX8(0x00, static_cast<uint8_t>(service.handleMasterResetRequest(source, 0x03, 0)));
+        } else {
+            TEST_ASSERT_TRUE(service.handleRequest(source, RestartType::Basic).isOk());
+        }
+
+        std::thread receivePath([&service] { service.executePendingRestart(); });
+        std::thread ownerLoop([&service] { service.executePendingRestart(); });
+        receivePath.join();
+        ownerLoop.join();
+
+        TEST_ASSERT_EQUAL_INT(1, concurrent::restarts.load());
+        TEST_ASSERT_EQUAL_INT(masterReset ? 1 : 0, concurrent::erases.load());
+        TEST_ASSERT_FALSE(service.isRestartPending());
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_RestartService_PendingRestartRunsOnceForTwoCallers);
     RUN_TEST(test_RestartService_MasterResetWithoutHandlerSupportsOnlyConfirmedRestart);
     RUN_TEST(test_RestartService_MasterResetErrorCodes);
     RUN_TEST(test_RestartService_MasterResetRunsEraseBeforeRestart);
