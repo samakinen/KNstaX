@@ -202,12 +202,12 @@ void test_GroupValueReceiveCallback() {
 void test_IndividualAddressReadResponseBroadcast() {
     appLayer->setProgrammingModeEnabled(true);
 
-    knx::network::NDataFrame requestFrame;
-    requestFrame.dlFrame.source = knx::initialIndividualAddress();
-    requestFrame.dlFrame.destination = GroupAddress(0);
-    requestFrame.dlFrame.destinationType = knx::AddressType::Group;
-    requestFrame.dlFrame.hopCount = 6;
-    requestFrame.dlFrame.setTpdu(
+    knx::datalink::LDataFrame requestFrame;
+    requestFrame.source = knx::initialIndividualAddress();
+    requestFrame.destination = GroupAddress(0);
+    requestFrame.destinationType = knx::AddressType::Group;
+    requestFrame.hopCount = 6;
+    requestFrame.setTpdu(
         knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
         knx::application::APCIField::create(APCIService::IndividualAddressRead),
         std::span<const uint8_t>{});
@@ -238,17 +238,17 @@ void test_IndividualAddressReadResponseBroadcast() {
 // actually puts on the wire.
 namespace {
 
-knx::network::NDataFrame makeProgrammingModeScanFrame() {
+knx::datalink::LDataFrame makeProgrammingModeScanFrame() {
     // parameter_type: object_type=0x0000 (Device Object), PID=11 (12 bits,
     // left-aligned) + 4 reserved bits, then test_info operand 0x01.
     static const std::array<uint8_t, 5> payload = {0x00, 0x00, 0x00, 0xB0, 0x01};
 
-    knx::network::NDataFrame requestFrame;
-    requestFrame.dlFrame.source = IndividualAddress(1, 1, 254);
-    requestFrame.dlFrame.destination = GroupAddress(0);
-    requestFrame.dlFrame.destinationType = knx::AddressType::Group;
-    requestFrame.dlFrame.hopCount = 6;
-    requestFrame.dlFrame.setTpdu(
+    knx::datalink::LDataFrame requestFrame;
+    requestFrame.source = IndividualAddress(1, 1, 254);
+    requestFrame.destination = GroupAddress(0);
+    requestFrame.destinationType = knx::AddressType::Group;
+    requestFrame.hopCount = 6;
+    requestFrame.setTpdu(
         knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
         knx::application::APCIField::create(APCIService::SystemNetworkParameterRead),
         std::span<const uint8_t>(payload));
@@ -316,12 +316,12 @@ void test_SystemNetworkParameterReadIgnoresUnsupportedParameterType() {
     // PID 12 (manufacturer id) instead of 11: not a procedure this device
     // implements, so it must stay silent rather than answer FFFFh/FFh.
     const std::array<uint8_t, 5> payload = {0x00, 0x00, 0x00, 0xC0, 0x01};
-    knx::network::NDataFrame requestFrame;
-    requestFrame.dlFrame.source = IndividualAddress(1, 1, 254);
-    requestFrame.dlFrame.destination = GroupAddress(0);
-    requestFrame.dlFrame.destinationType = knx::AddressType::Group;
-    requestFrame.dlFrame.hopCount = 6;
-    requestFrame.dlFrame.setTpdu(
+    knx::datalink::LDataFrame requestFrame;
+    requestFrame.source = IndividualAddress(1, 1, 254);
+    requestFrame.destination = GroupAddress(0);
+    requestFrame.destinationType = knx::AddressType::Group;
+    requestFrame.hopCount = 6;
+    requestFrame.setTpdu(
         knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
         knx::application::APCIField::create(APCIService::SystemNetworkParameterRead),
         std::span<const uint8_t>(payload));
@@ -338,14 +338,14 @@ void test_SystemNetworkParameterReadIgnoresUnsupportedParameterType() {
 // respond"), and with a non-zero error code it reports "ConfirmedRestart failed".
 namespace {
 
-knx::network::NDataFrame makeMasterResetFrame(uint8_t eraseCode) {
+knx::datalink::LDataFrame makeMasterResetFrame(uint8_t eraseCode) {
     const std::array<uint8_t, 2> payload = {eraseCode, 0x00};
-    knx::network::NDataFrame requestFrame;
-    requestFrame.dlFrame.source = IndividualAddress(1, 1, 254);
-    requestFrame.dlFrame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
-    requestFrame.dlFrame.destinationType = knx::AddressType::Individual;
-    requestFrame.dlFrame.hopCount = 6;
-    requestFrame.dlFrame.setTpdu(
+    knx::datalink::LDataFrame requestFrame;
+    requestFrame.source = IndividualAddress(1, 1, 254);
+    requestFrame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
+    requestFrame.destinationType = knx::AddressType::Individual;
+    requestFrame.hopCount = 6;
+    requestFrame.setTpdu(
         knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
         knx::application::APCIField::create(APCIService::Restart, 0x01),
         std::span<const uint8_t>(payload));
@@ -414,16 +414,16 @@ void test_IndividualAddressWriteUpdatesOwnAddressWithoutSendingImmediateResponse
         updatedAddress = address;
     });
 
-    knx::network::NDataFrame requestFrame;
-    requestFrame.dlFrame.source = knx::initialIndividualAddress();
-    requestFrame.dlFrame.destination = GroupAddress(0);
-    requestFrame.dlFrame.destinationType = knx::AddressType::Group;
-    requestFrame.dlFrame.hopCount = 6;
+    knx::datalink::LDataFrame requestFrame;
+    requestFrame.source = knx::initialIndividualAddress();
+    requestFrame.destination = GroupAddress(0);
+    requestFrame.destinationType = knx::AddressType::Group;
+    requestFrame.hopCount = 6;
     const std::array<uint8_t, 2> newAddressBytes = {
         static_cast<uint8_t>((newAddress.raw >> 8) & 0xFF),
         static_cast<uint8_t>(newAddress.raw & 0xFF)
     };
-    requestFrame.dlFrame.setTpdu(
+    requestFrame.setTpdu(
         knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
         knx::application::APCIField::create(APCIService::IndividualAddressWrite),
         std::span<const uint8_t>(newAddressBytes));
@@ -1040,26 +1040,26 @@ namespace {
 
 const knx::IndividualAddress kManagementClient(1, 1, 254);
 
-knx::network::NDataFrame makeInboundFrame(const knx::protocol::TPCIField& tpci,
+knx::datalink::LDataFrame makeInboundFrame(const knx::protocol::TPCIField& tpci,
                                           const knx::application::APCIField& apci) {
-    knx::network::NDataFrame frame;
-    frame.dlFrame.source = kManagementClient;
-    frame.dlFrame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
-    frame.dlFrame.destinationType = knx::AddressType::Individual;
-    frame.dlFrame.hopCount = 6;
-    frame.dlFrame.priority = knx::Priority::System;
-    frame.dlFrame.setTpdu(tpci, apci, std::span<const uint8_t>{});
+    knx::datalink::LDataFrame frame;
+    frame.source = kManagementClient;
+    frame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
+    frame.destinationType = knx::AddressType::Individual;
+    frame.hopCount = 6;
+    frame.priority = knx::Priority::System;
+    frame.setTpdu(tpci, apci, std::span<const uint8_t>{});
     return frame;
 }
 
 void openManagementConnection() {
-    knx::network::NDataFrame connect;
-    connect.dlFrame.source = kManagementClient;
-    connect.dlFrame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
-    connect.dlFrame.destinationType = knx::AddressType::Individual;
-    connect.dlFrame.hopCount = 6;
-    connect.dlFrame.priority = knx::Priority::System;
-    connect.dlFrame.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCIControl::Connect),
+    knx::datalink::LDataFrame connect;
+    connect.source = kManagementClient;
+    connect.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
+    connect.destinationType = knx::AddressType::Individual;
+    connect.hopCount = 6;
+    connect.priority = knx::Priority::System;
+    connect.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCIControl::Connect),
                             knx::application::APCIField(0),
                             std::span<const uint8_t>{});
     tpLayer->handleNetworkRx(connect);
@@ -1068,13 +1068,13 @@ void openManagementConnection() {
 /// The peer acknowledging our connection-oriented response; without it the
 /// device's SeqNoSend never advances.
 void injectAck(uint8_t seqNum) {
-    knx::network::NDataFrame ack;
-    ack.dlFrame.source = kManagementClient;
-    ack.dlFrame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
-    ack.dlFrame.destinationType = knx::AddressType::Individual;
-    ack.dlFrame.hopCount = 6;
-    ack.dlFrame.priority = knx::Priority::System;
-    ack.dlFrame.setTpdu(knx::protocol::TPCIField::ack(seqNum),
+    knx::datalink::LDataFrame ack;
+    ack.source = kManagementClient;
+    ack.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
+    ack.destinationType = knx::AddressType::Individual;
+    ack.hopCount = 6;
+    ack.priority = knx::Priority::System;
+    ack.setTpdu(knx::protocol::TPCIField::ack(seqNum),
                         knx::application::APCIField(0),
                         std::span<const uint8_t>{});
     tpLayer->handleNetworkRx(ack);
@@ -1141,15 +1141,15 @@ namespace {
 /// On a transport connection, the only mode Table 1 defines it on
 /// (DMP_PeiTypeVerify_RCo_ADC is connection-oriented too). These tests used
 /// to send it connectionless, which the communication-mode check now ignores.
-knx::network::NDataFrame makeAdcReadFrame(uint8_t channel, uint8_t readCount, uint8_t seq) {
-    knx::network::NDataFrame frame;
-    frame.dlFrame.source = kManagementClient;
-    frame.dlFrame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
-    frame.dlFrame.destinationType = knx::AddressType::Individual;
-    frame.dlFrame.hopCount = 6;
-    frame.dlFrame.priority = knx::Priority::System;
+knx::datalink::LDataFrame makeAdcReadFrame(uint8_t channel, uint8_t readCount, uint8_t seq) {
+    knx::datalink::LDataFrame frame;
+    frame.source = kManagementClient;
+    frame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
+    frame.destinationType = knx::AddressType::Individual;
+    frame.hopCount = 6;
+    frame.priority = knx::Priority::System;
     const uint8_t payload[] = {readCount};
-    frame.dlFrame.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCI::NumberedData, seq),
+    frame.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCI::NumberedData, seq),
                           knx::application::APCIField::create(APCIService::ADCRead, channel),
                           std::span<const uint8_t>(payload, sizeof(payload)));
     return frame;
@@ -1258,18 +1258,18 @@ void registerTestMemory() {
     TEST_ASSERT_TRUE(appLayer->registerMemoryRegion(region, gMemory).isOk());
 }
 
-knx::network::NDataFrame makeRequest(uint16_t destination,
+knx::datalink::LDataFrame makeRequest(uint16_t destination,
                                      knx::AddressType destinationType,
                                      APCIService service,
                                      uint8_t data6,
                                      std::span<const uint8_t> payload) {
-    knx::network::NDataFrame frame;
-    frame.dlFrame.source = IndividualAddress(1, 1, 254);
-    frame.dlFrame.destination = GroupAddress(destination);
-    frame.dlFrame.destinationType = destinationType;
-    frame.dlFrame.hopCount = 6;
-    frame.dlFrame.priority = knx::Priority::System;
-    frame.dlFrame.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
+    knx::datalink::LDataFrame frame;
+    frame.source = IndividualAddress(1, 1, 254);
+    frame.destination = GroupAddress(destination);
+    frame.destinationType = destinationType;
+    frame.hopCount = 6;
+    frame.priority = knx::Priority::System;
+    frame.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
                           knx::application::APCIField::create(service, data6),
                           payload);
     return frame;
@@ -1435,13 +1435,13 @@ void test_AccessLevelEndsWithTheConnection() {
     auth.handleRequest(kManagementClient, {0, 0, 0, 0});
     TEST_ASSERT_EQUAL_UINT8(0, auth.currentAccessLevel(kManagementClient));
 
-    knx::network::NDataFrame disconnect;
-    disconnect.dlFrame.source = kManagementClient;
-    disconnect.dlFrame.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
-    disconnect.dlFrame.destinationType = knx::AddressType::Individual;
-    disconnect.dlFrame.hopCount = 6;
-    disconnect.dlFrame.priority = knx::Priority::System;
-    disconnect.dlFrame.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCIControl::Disconnect),
+    knx::datalink::LDataFrame disconnect;
+    disconnect.source = kManagementClient;
+    disconnect.destination = GroupAddress(IndividualAddress(1, 1, 1).raw);
+    disconnect.destinationType = knx::AddressType::Individual;
+    disconnect.hopCount = 6;
+    disconnect.priority = knx::Priority::System;
+    disconnect.setTpdu(knx::protocol::TPCIField::create(knx::protocol::TPCIControl::Disconnect),
                                knx::application::APCIField(0),
                                std::span<const uint8_t>{});
     tpLayer->handleNetworkRx(disconnect);

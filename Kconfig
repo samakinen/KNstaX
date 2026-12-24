@@ -701,14 +701,6 @@ menu "KNX Stack Configuration"
                 full the device answers new frames with BUSY; if it is full a
                 frame already acknowledged is dropped and counted.
 
-        config KNX_TRANSPORT_RX_QUEUE
-            int "Transport layer receive queue (frames)"
-            default 8
-            range 1 8
-            help
-                Frames the transport layer queues for processing. A frame that
-                arrives while it is full is dropped and counted.
-
         config KNX_ADDRESS_TABLE_ENTRIES
             int "Group address table entries"
             default 256

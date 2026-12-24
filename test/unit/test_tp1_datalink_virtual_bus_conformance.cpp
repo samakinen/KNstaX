@@ -75,7 +75,7 @@ std::unique_ptr<network::NetworkLayer> nwLayer;
 std::unique_ptr<transport::TransportLayer> tpLayer;
 std::unique_ptr<VirtualTp1TestScheduler> scheduler;
 std::vector<LDataFrame> receivedFrames;
-std::optional<network::NDataFrame> capturedNetworkFrame;
+std::optional<datalink::LDataFrame> capturedNetworkFrame;
 
 constexpr IndividualAddress kOwnAddress(1, 1, 10);
 constexpr IndividualAddress kRemoteAddress(1, 1, 20);
@@ -479,7 +479,7 @@ void processRetransmissionsWithLowLevelAck(uint32_t currentTimeMs) {
 
 void captureNextTransportNetworkFrame() {
     capturedNetworkFrame.reset();
-    nwLayer->setReceiveCallback([](const network::NDataFrame& frame) {
+    nwLayer->setReceiveCallback([](const datalink::LDataFrame& frame) {
         capturedNetworkFrame = frame;
     });
 }
@@ -614,9 +614,9 @@ void test_VDLBUS_004_default_address_rx_reaches_network_layer_when_uncommissione
     const size_t delivered = processRxAvailableWithTxOutcome(VirtualTp1PeerResponse::Silent, 0u);
     TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(delivered));
     TEST_ASSERT_TRUE(capturedNetworkFrame.has_value());
-    TEST_ASSERT_EQUAL_UINT16(initialIndividualAddress().raw, capturedNetworkFrame->dlFrame.destination.raw);
-    TEST_ASSERT_TRUE(capturedNetworkFrame->dlFrame.destinationType == AddressType::Individual);
-    TEST_ASSERT_EQUAL_UINT8(0x74u, capturedNetworkFrame->dlFrame.payload()[0]);
+    TEST_ASSERT_EQUAL_UINT16(initialIndividualAddress().raw, capturedNetworkFrame->destination.raw);
+    TEST_ASSERT_TRUE(capturedNetworkFrame->destinationType == AddressType::Individual);
+    TEST_ASSERT_EQUAL_UINT8(0x74u, capturedNetworkFrame->payload()[0]);
     TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(driver->sentFrameCount()));
 
     const auto stats = dlLayer->getStatistics();

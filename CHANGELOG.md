@@ -42,6 +42,12 @@ change the API, and **Changed** and **Removed** say what to do about it.
   `CONFIG_ESP_MAIN_TASK_STACK_SIZE` (the examples use 12288) when `app_main`
   calls `loop()`.
 - One error type, `util::ErrorCode`, in every `Result`.
+- **A received frame is passed up without a wrapper and without a second
+  queue.** `network::NDataFrame` is gone: the network layer's interface uses
+  `datalink::LDataFrame`, whose `hopCount` is the only one. The transport
+  layer no longer queues frames, which only happened without a receive
+  callback, that is never in a running stack: `popReceivedFrame()` and
+  `KNX_TRANSPORT_RX_QUEUE` are gone, and with them up to 2 KB of RAM.
 - **A save writes only what changed**: nothing when the state is as stored,
   and a single changed record in place, so that a parameter written at run
   time no longer rewrites the whole configuration in flash. The storage format

@@ -66,7 +66,7 @@ void NetworkLayer::close() {
     }
 }
 
-util::Result<void> NetworkLayer::sendFrame(const NDataFrame& frame) {
+util::Result<void> NetworkLayer::sendFrame(const datalink::LDataFrame& frame) {
     if (!_initialized) {
         KNX_LOGE(TAG, "Not initialized");
         return util::ErrorCode::NotInitialized;
@@ -78,15 +78,10 @@ util::Result<void> NetworkLayer::sendFrame(const NDataFrame& frame) {
         return util::ErrorCode::InvalidParameter;
     }
     
-    // Create data link frame from network frame
-    datalink::LDataFrame dlFrame = frame.dlFrame;
-    dlFrame.hopCount = frame.hopCount;
-    
-    // Send via data link layer
-    return _datalink.sendFrame(dlFrame);
+    return _datalink.sendFrame(frame);
 }
 
-util::Result<void> NetworkLayer::beginTransmit(const NDataFrame& frame) {
+util::Result<void> NetworkLayer::beginTransmit(const datalink::LDataFrame& frame) {
     if (!_initialized) {
         KNX_LOGE(TAG, "Not initialized");
         return util::ErrorCode::NotInitialized;
@@ -101,8 +96,7 @@ util::Result<void> NetworkLayer::beginTransmit(const NDataFrame& frame) {
 
     _txOperation.active = true;
     _txOperation.started = false;
-    _txOperation.dlFrame = frame.dlFrame;
-    _txOperation.dlFrame.hopCount = frame.hopCount;
+    _txOperation.frame = frame;
     return util::Result<void>::ok();
 }
 
@@ -115,7 +109,7 @@ util::Result<NetworkLayer::TxProgressState> NetworkLayer::pollTransmit() {
     }
 
     if (!_txOperation.started) {
-        auto beginResult = _datalink.beginTransmit(_txOperation.dlFrame);
+        auto beginResult = _datalink.beginTransmit(_txOperation.frame);
         if (beginResult.isError()) {
             finishTxOperation();
             const auto error = beginResult.error();
@@ -181,11 +175,6 @@ void NetworkLayer::handleDlRx(const datalink::LDataFrame& frame) {
     }
 
     // Already logged once by the datalink layer's "RX ..." line.
-    // Convert L_Data to N_Data
-    NDataFrame nFrame;
-    nFrame.dlFrame = frame;
-    nFrame.hopCount = frame.hopCount;
-    
     // Always deliver to local application if addressed to us or broadcast
     bool forLocalDelivery = false;
     if (isGroupAddress(frame.destinationType)) {
@@ -200,7 +189,7 @@ void NetworkLayer::handleDlRx(const datalink::LDataFrame& frame) {
     if (forLocalDelivery) {
         const auto* cb = _rxCallback.load(std::memory_order_acquire);
         if (cb) {
-            (*cb)(nFrame);
+            (*cb)(frame);
         }
     }
 }

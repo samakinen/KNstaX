@@ -70,9 +70,6 @@ namespace config {
 #ifndef CONFIG_KNX_TP1_RX_QUEUE_FRAMES
 #   error "CONFIG_KNX_TP1_RX_QUEUE_FRAMES is not defined: build with the KNstaX configuration (ESP-IDF Kconfig, or knx_configure() in CMake)"
 #endif
-#ifndef CONFIG_KNX_TRANSPORT_RX_QUEUE
-#   error "CONFIG_KNX_TRANSPORT_RX_QUEUE is not defined: build with the KNstaX configuration (ESP-IDF Kconfig, or knx_configure() in CMake)"
-#endif
 #ifndef CONFIG_KNX_ADDRESS_TABLE_ENTRIES
 #   error "CONFIG_KNX_ADDRESS_TABLE_ENTRIES is not defined: build with the KNstaX configuration (ESP-IDF Kconfig, or knx_configure() in CMake)"
 #endif
@@ -123,9 +120,6 @@ constexpr size_t MAX_TPDU_LENGTH = 2u + MAX_APDU_LENGTH;
 /// Frames the TP1 MAC layer queues between the medium and the data link layer.
 constexpr size_t TP1_RX_QUEUE_FRAMES = CONFIG_KNX_TP1_RX_QUEUE_FRAMES;
 static_assert(TP1_RX_QUEUE_FRAMES >= 2, "KNX_TP1_RX_QUEUE_FRAMES must be at least 2");
-/// Frames the transport layer queues for processing.
-constexpr size_t TRANSPORT_RX_QUEUE = CONFIG_KNX_TRANSPORT_RX_QUEUE;
-static_assert(TRANSPORT_RX_QUEUE >= 1, "KNX_TRANSPORT_RX_QUEUE must be at least 1");
 /// Group addresses in the address table and in the data link layer's list.
 constexpr size_t ADDRESS_TABLE_ENTRIES = CONFIG_KNX_ADDRESS_TABLE_ENTRIES;
 static_assert(ADDRESS_TABLE_ENTRIES >= 1, "KNX_ADDRESS_TABLE_ENTRIES must be at least 1");

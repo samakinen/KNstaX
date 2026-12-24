@@ -11,7 +11,7 @@ namespace knx {
 namespace transport {
 
 util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
-                                                       network::NDataFrame& nFrame,
+                                                       datalink::LDataFrame& nFrame,
                                                        ConnectedTxCommit& commit) {
     TDataFrame work = frame;
     commit = ConnectedTxCommit{};
@@ -42,16 +42,16 @@ util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
         }
     }
 
-    nFrame.dlFrame.source = work.source;
-    nFrame.dlFrame.destination = work.destination;
-    nFrame.dlFrame.destinationType = work.destinationType;
-    nFrame.dlFrame.tpdu = work.tpdu;
-    nFrame.dlFrame.standardFrame = work.standardFrame;
-    nFrame.dlFrame.repeated = work.repeated;
-    nFrame.dlFrame.priority = work.priority;
-    nFrame.dlFrame.ackRequested = work.ackRequested;
-    nFrame.dlFrame.confirmation = work.confirmation;
-    nFrame.dlFrame.hopCount = work.hopCount;
+    nFrame.source = work.source;
+    nFrame.destination = work.destination;
+    nFrame.destinationType = work.destinationType;
+    nFrame.tpdu = work.tpdu;
+    nFrame.standardFrame = work.standardFrame;
+    nFrame.repeated = work.repeated;
+    nFrame.priority = work.priority;
+    nFrame.ackRequested = work.ackRequested;
+    nFrame.confirmation = work.confirmation;
+    nFrame.hopCount = work.hopCount;
 
     // T_Data_Connected: the application layer always builds the TPDU with
     // UnnumberedData, so the transport layer rewrites the TPCI to NumberedData
@@ -76,7 +76,7 @@ util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
             protocol::TPCIField::create(protocol::TPCI::NumberedData, conn->sequenceNumber & 0x0Fu),
             header.apci,
             payload,
-            nFrame.dlFrame.tpdu);
+            nFrame.tpdu);
         if (buildResult.isError()) {
             return buildResult.error();
         }
@@ -136,7 +136,7 @@ util::Result<void> TransportLayer::sendFrame(const TDataFrame& frame) {
         return util::ErrorCode::NotInitialized;
     }
 
-    network::NDataFrame nFrame;
+    datalink::LDataFrame nFrame;
     ConnectedTxCommit commit;
     auto buildRes = buildNetworkTxFrame(frame, nFrame, commit);
     if (buildRes.isError()) {
@@ -159,7 +159,7 @@ util::Result<void> TransportLayer::beginTransmit(const TDataFrame& frame) {
         return util::ErrorCode::Busy;
     }
 
-    network::NDataFrame nFrame;
+    datalink::LDataFrame nFrame;
     ConnectedTxCommit commit;
     auto buildRes = buildNetworkTxFrame(frame, nFrame, commit);
     if (buildRes.isError()) {
@@ -295,22 +295,22 @@ util::Result<ConnectionIndex> TransportLayer::beginConnect(const IndividualAddre
         return util::ErrorCode::ResourceUnavailable;
     }
 
-    network::NDataFrame nFrame;
-    nFrame.dlFrame.source = _ownAddress;
-    nFrame.dlFrame.destination = GroupAddress(remoteAddress.raw);
-    nFrame.dlFrame.destinationType = AddressType::Individual;
+    datalink::LDataFrame nFrame;
+    nFrame.source = _ownAddress;
+    nFrame.destination = GroupAddress(remoteAddress.raw);
+    nFrame.destinationType = AddressType::Individual;
     auto buildConnectTpdu = knx::protocol::buildTpduInPlace(protocol::TPCIField::create(protocol::TPCIControl::Connect),
                                                             application::APCIField(0),
                                                             {},
-                                                            nFrame.dlFrame.tpdu);
+                                                            nFrame.tpdu);
     if (buildConnectTpdu.isError()) {
         (void)_connectionTable.removeConnection(connIdx);
         return buildConnectTpdu.error();
     }
-    nFrame.dlFrame.hopCount = 6;
+    nFrame.hopCount = 6;
     // Client-initiated management connection: System priority (as certified
     // devices and ETS use for connection-oriented commissioning traffic).
-    nFrame.dlFrame.priority = Priority::System;
+    nFrame.priority = Priority::System;
 
     auto beginResult = _network.beginTransmit(nFrame);
     if (beginResult.isError()) {
@@ -430,20 +430,20 @@ util::Result<void> TransportLayer::sendConnectedData(ConnectionIndex connectionI
 
     uint8_t seqNum = entry->sequenceNumber & 0x0F;
 
-    network::NDataFrame nFrame;
-    nFrame.dlFrame.source = _ownAddress;
-    nFrame.dlFrame.destination = GroupAddress(entry->remoteAddress.raw);
-    nFrame.dlFrame.destinationType = AddressType::Individual;
+    datalink::LDataFrame nFrame;
+    nFrame.source = _ownAddress;
+    nFrame.destination = GroupAddress(entry->remoteAddress.raw);
+    nFrame.destinationType = AddressType::Individual;
     auto buildDataTpdu = knx::protocol::buildTpduInPlace(protocol::TPCIField::create(protocol::TPCI::NumberedData, seqNum),
                                                          application::APCIField(0),
                                                          data,
-                                                         nFrame.dlFrame.tpdu);
+                                                         nFrame.tpdu);
     if (buildDataTpdu.isError()) {
         return buildDataTpdu.error();
     }
-    nFrame.dlFrame.hopCount = 6;
-    nFrame.dlFrame.priority = entry->priority;
-    nFrame.dlFrame.ackRequested = false;
+    nFrame.hopCount = 6;
+    nFrame.priority = entry->priority;
+    nFrame.ackRequested = false;
 
     if (!entry->pendingData.assign(data)) {
         return util::ErrorCode::InvalidParameter;
@@ -491,20 +491,20 @@ util::Result<void> TransportLayer::beginSendConnectedData(ConnectionIndex connec
     }
 
     const uint8_t seqNum = entry->sequenceNumber & 0x0F;
-    network::NDataFrame nFrame;
-    nFrame.dlFrame.source = _ownAddress;
-    nFrame.dlFrame.destination = GroupAddress(entry->remoteAddress.raw);
-    nFrame.dlFrame.destinationType = AddressType::Individual;
+    datalink::LDataFrame nFrame;
+    nFrame.source = _ownAddress;
+    nFrame.destination = GroupAddress(entry->remoteAddress.raw);
+    nFrame.destinationType = AddressType::Individual;
     auto buildAsyncDataTpdu = knx::protocol::buildTpduInPlace(protocol::TPCIField::create(protocol::TPCI::NumberedData, seqNum),
                                                               application::APCIField(0),
                                                               data,
-                                                              nFrame.dlFrame.tpdu);
+                                                              nFrame.tpdu);
     if (buildAsyncDataTpdu.isError()) {
         return buildAsyncDataTpdu.error();
     }
-    nFrame.dlFrame.hopCount = 6;
-    nFrame.dlFrame.priority = entry->priority;
-    nFrame.dlFrame.ackRequested = false;
+    nFrame.hopCount = 6;
+    nFrame.priority = entry->priority;
+    nFrame.ackRequested = false;
 
     auto beginResult = _network.beginTransmit(nFrame);
     if (beginResult.isError()) {
@@ -605,22 +605,22 @@ void TransportLayer::runConnectionTimers(uint32_t currentTimeMs) {
         }
 
         KNX_LOGD(TAG, "Retransmitting data on connection %d", connIdx.value());
-        network::NDataFrame nFrame;
-        nFrame.dlFrame.source = _ownAddress;
-        nFrame.dlFrame.destination = GroupAddress(entry->remoteAddress.raw);
-        nFrame.dlFrame.destinationType = AddressType::Individual;
+        datalink::LDataFrame nFrame;
+        nFrame.source = _ownAddress;
+        nFrame.destination = GroupAddress(entry->remoteAddress.raw);
+        nFrame.destinationType = AddressType::Individual;
         auto buildRetransmitTpdu = knx::protocol::buildTpduInPlace(
             protocol::TPCIField::create(protocol::TPCI::NumberedData, entry->pendingSeq & 0x0F),
             application::APCIField(entry->pendingApciRaw),
             entry->pendingData,
-            nFrame.dlFrame.tpdu
+            nFrame.tpdu
         );
         if (buildRetransmitTpdu.isError()) {
             continue;
         }
-        nFrame.dlFrame.hopCount = 6;
-        nFrame.dlFrame.priority = entry->pendingPriority;
-        nFrame.dlFrame.ackRequested = false;
+        nFrame.hopCount = 6;
+        nFrame.priority = entry->pendingPriority;
+        nFrame.ackRequested = false;
 
         if (_network.sendFrame(nFrame).isOk()) {
             (void)_connectionTable.markDataSent(connIdx);
@@ -727,22 +727,22 @@ util::Result<TransportLayer::ControlSendProgressState> TransportLayer::pollProce
             continue;
         }
 
-        network::NDataFrame nFrame;
-        nFrame.dlFrame.source = _ownAddress;
-        nFrame.dlFrame.destination = GroupAddress(entry->remoteAddress.raw);
-        nFrame.dlFrame.destinationType = AddressType::Individual;
+        datalink::LDataFrame nFrame;
+        nFrame.source = _ownAddress;
+        nFrame.destination = GroupAddress(entry->remoteAddress.raw);
+        nFrame.destinationType = AddressType::Individual;
         auto buildDeferredRetransmitTpdu = knx::protocol::buildTpduInPlace(
             protocol::TPCIField::create(protocol::TPCI::NumberedData, entry->pendingSeq & 0x0F),
             application::APCIField(entry->pendingApciRaw),
             entry->pendingData,
-            nFrame.dlFrame.tpdu);
+            nFrame.tpdu);
         if (buildDeferredRetransmitTpdu.isError()) {
             finishRetransmissionOperation();
             return ControlSendProgressState::TransmissionFailed;
         }
-        nFrame.dlFrame.hopCount = 6;
-        nFrame.dlFrame.priority = entry->pendingPriority;
-        nFrame.dlFrame.ackRequested = false;
+        nFrame.hopCount = 6;
+        nFrame.priority = entry->pendingPriority;
+        nFrame.ackRequested = false;
 
         auto beginResult = _network.beginTransmit(nFrame);
         if (beginResult.isError()) {

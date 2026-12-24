@@ -31,29 +31,6 @@ TransportLayer::~TransportLayer() {
     close();
 }
 
-void TransportLayer::enqueueReceivedFrame(const TDataFrame& frame) {
-    if (_rxQueueCount >= RX_QUEUE_CAPACITY) {
-        ++_droppedReceiveFrames;
-        KNX_LOGW(TAG, "Dropping transport RX frame: queue full (%zu dropped)", _droppedReceiveFrames);
-        return;
-    }
-
-    const size_t index = (_rxQueueHead + _rxQueueCount) % RX_QUEUE_CAPACITY;
-    _rxQueue[index] = frame;
-    ++_rxQueueCount;
-}
-
-bool TransportLayer::popReceivedFrame(TDataFrame& frame) {
-    if (_rxQueueCount == 0u) {
-        return false;
-    }
-
-    frame = _rxQueue[_rxQueueHead];
-    _rxQueueHead = (_rxQueueHead + 1u) % RX_QUEUE_CAPACITY;
-    --_rxQueueCount;
-    return true;
-}
-
 void TransportLayer::finishConnectedSendOperation() {
     _connectedSendOperation = ConnectedSendOperationState{};
 }
@@ -93,7 +70,7 @@ util::Result<void> TransportLayer::init(const IndividualAddress& ownAddress) {
         return tableInit;
     }
 
-    _network.setReceiveCallback([this](const network::NDataFrame& frame) {
+    _network.setReceiveCallback([this](const datalink::LDataFrame& frame) {
         handleNetworkRx(frame);
     });
     _initialized = true;
@@ -116,9 +93,6 @@ void TransportLayer::close() {
         _network.setReceiveCallback(nullptr);
         _rxCallback.store(nullptr, std::memory_order_release);
 
-        _rxQueueHead = 0u;
-        _rxQueueCount = 0u;
-        _droppedReceiveFrames = 0u;
         finishSendOperation();
         finishConnectedSendOperation();
         finishConnectOperation();
@@ -144,20 +118,20 @@ void TransportLayer::setRxTransform(TDataTransform transform) {
     _rxTransform = std::move(transform);
 }
 
-TDataFrame TransportLayer::convertFromNetwork(const network::NDataFrame& nFrame) {
+TDataFrame TransportLayer::convertFromNetwork(const datalink::LDataFrame& nFrame) {
     TDataFrame tFrame;
     
-    tFrame.source = nFrame.dlFrame.source;
-    tFrame.destination = nFrame.dlFrame.destination;
-    tFrame.destinationType = nFrame.dlFrame.destinationType;
-    tFrame.tpdu = nFrame.dlFrame.tpdu;
+    tFrame.source = nFrame.source;
+    tFrame.destination = nFrame.destination;
+    tFrame.destinationType = nFrame.destinationType;
+    tFrame.tpdu = nFrame.tpdu;
 
-    tFrame.standardFrame = nFrame.dlFrame.standardFrame;
-    tFrame.repeated = nFrame.dlFrame.repeated;
-    tFrame.priority = nFrame.dlFrame.priority;
-    tFrame.ackRequested = nFrame.dlFrame.ackRequested;
-    tFrame.confirmation = nFrame.dlFrame.confirmation;
-    tFrame.hopCount = nFrame.dlFrame.hopCount;
+    tFrame.standardFrame = nFrame.standardFrame;
+    tFrame.repeated = nFrame.repeated;
+    tFrame.priority = nFrame.priority;
+    tFrame.ackRequested = nFrame.ackRequested;
+    tFrame.confirmation = nFrame.confirmation;
+    tFrame.hopCount = nFrame.hopCount;
     
     // Determine service type
     if (isGroupAddress(tFrame.destinationType)) {

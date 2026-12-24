@@ -25,22 +25,22 @@ bool isRepeatOfLastAccepted(const ConnectionEntry& entry, uint8_t seqNum) {
 
 } // namespace
 
-void TransportLayer::handleNetworkRx(const network::NDataFrame& frame) {
+void TransportLayer::handleNetworkRx(const datalink::LDataFrame& frame) {
     if (!_initialized) {
         return;
     }
 
     // Already logged once by the datalink layer's "RX ..." line.
-    IndividualAddress remoteAddr = frame.dlFrame.source;
-    if (frame.dlFrame.tpdu.empty()) {
+    IndividualAddress remoteAddr = frame.source;
+    if (frame.tpdu.empty()) {
         KNX_LOGW(TAG, "Received network frame too short, src=0x%04X dst=0x%04X",
-                 frame.dlFrame.source.raw,
-                 frame.dlFrame.destination.raw);
+                 frame.source.raw,
+                 frame.destination.raw);
         return;
     }
 
-    const uint8_t tpdu0 = frame.dlFrame.tpdu[0];
-    const uint8_t tpdu1 = frame.dlFrame.tpdu.size() > 1u ? frame.dlFrame.tpdu[1] : 0u;
+    const uint8_t tpdu0 = frame.tpdu[0];
+    const uint8_t tpdu1 = frame.tpdu.size() > 1u ? frame.tpdu[1] : 0u;
     const auto header = knx::protocol::unpackTpduHeader(tpdu0, tpdu1);
     const auto tpci = header.tpci;
     const auto tpciType = extractTPCI(tpci);
@@ -55,7 +55,7 @@ void TransportLayer::handleNetworkRx(const network::NDataFrame& frame) {
             if (entry && entry->stateMachine && entry->stateMachine->state() == ConnectionState::Connecting) {
                 handleConnectResponse(remoteAddr);
             } else {
-                handleConnectRequest(remoteAddr, frame.dlFrame.priority, frame.dlFrame.repeated);
+                handleConnectRequest(remoteAddr, frame.priority, frame.repeated);
             }
             return;
         } else if (tpci.isControl(protocol::TPCIControl::Disconnect)) {
@@ -71,7 +71,7 @@ void TransportLayer::handleNetworkRx(const network::NDataFrame& frame) {
     } else if (tpciType == protocol::TPCI::NumberedControl) {
         const uint8_t seqNum = extractSeqNum(tpci);
         if (tpci.isAck()) {
-            handleAck(remoteAddr, seqNum, frame.dlFrame.repeated);
+            handleAck(remoteAddr, seqNum, frame.repeated);
             return;
         } else if (tpci.isNak()) {
             handleNak(remoteAddr, seqNum);
@@ -80,7 +80,7 @@ void TransportLayer::handleNetworkRx(const network::NDataFrame& frame) {
     } else if (tpciType == protocol::TPCI::NumberedData) {
         const uint8_t seqNum = extractSeqNum(tpci);
         KNX_LOGD(TAG, "Transport TPCI numbered data from 0x%04X seq=%u", remoteAddr.raw, seqNum);
-        handleNumberedData(remoteAddr, seqNum, frame.dlFrame.tpdu, frame.dlFrame.priority);
+        handleNumberedData(remoteAddr, seqNum, frame.tpdu, frame.priority);
         return;
     }
 
@@ -104,8 +104,6 @@ void TransportLayer::handleNetworkRx(const network::NDataFrame& frame) {
     const auto* cb = _rxCallback.load(std::memory_order_acquire);
     if (cb) {
         (*cb)(tFrame);
-    } else {
-        enqueueReceivedFrame(tFrame);
     }
 }
 
@@ -319,8 +317,6 @@ void TransportLayer::handleNumberedData(const IndividualAddress& remoteAddress, 
     const auto* cb = _rxCallback.load(std::memory_order_acquire);
     if (cb) {
         (*cb)(tFrame);
-    } else {
-        enqueueReceivedFrame(tFrame);
     }
 }
 
@@ -389,86 +385,38 @@ void TransportLayer::handleNak(const IndividualAddress& remoteAddress, uint8_t s
     }
 }
 
-util::Result<void> TransportLayer::sendConnect(const IndividualAddress& remoteAddress) {
-    network::NDataFrame nFrame;
-    nFrame.dlFrame.source = _ownAddress;
-    nFrame.dlFrame.destination = GroupAddress(remoteAddress.raw);
-    nFrame.dlFrame.destinationType = AddressType::Individual;
-    auto buildResult = knx::protocol::buildTpduInPlace(protocol::TPCIField::create(protocol::TPCIControl::Connect),
-                                                       application::APCIField(0),
-                                                       {},
-                                                       nFrame.dlFrame.tpdu);
-    if (buildResult.isError()) {
-        return buildResult.error();
+util::Result<void> TransportLayer::sendControlFrame(protocol::TPCIField tpci, const IndividualAddress& destination,
+                                                    Priority priority) {
+    datalink::LDataFrame frame;
+    frame.source = _ownAddress;
+    frame.destination = GroupAddress(destination.raw);
+    frame.destinationType = AddressType::Individual;
+    frame.priority = priority;
+    frame.ackRequested = false;
+    const auto built = protocol::buildTpduInPlace(tpci, application::APCIField(0), {}, frame.tpdu);
+    if (built.isError()) {
+        return built.error();
     }
-    nFrame.dlFrame.hopCount = 6;
-    nFrame.dlFrame.repeated = false;  // first transmission
+    return _network.sendFrame(frame);
+}
+
+util::Result<void> TransportLayer::sendConnect(const IndividualAddress& remoteAddress) {
     // Client-initiated management connection: System priority (as certified
     // devices and ETS use for connection-oriented commissioning traffic).
-    nFrame.dlFrame.priority = Priority::System;
-    nFrame.dlFrame.ackRequested = false;
-
-    return _network.sendFrame(nFrame);
+    return sendControlFrame(protocol::TPCIField::create(protocol::TPCIControl::Connect), remoteAddress,
+                            Priority::System);
 }
 
 util::Result<void> TransportLayer::sendDisconnect(const IndividualAddress& remoteAddress, Priority priority) {
-    network::NDataFrame nFrame;
-    nFrame.dlFrame.source = _ownAddress;
-    nFrame.dlFrame.destination = GroupAddress(remoteAddress.raw);
-    nFrame.dlFrame.destinationType = AddressType::Individual;
-    auto buildResult = knx::protocol::buildTpduInPlace(protocol::TPCIField::create(protocol::TPCIControl::Disconnect),
-                                                       application::APCIField(0),
-                                                       {},
-                                                       nFrame.dlFrame.tpdu);
-    if (buildResult.isError()) {
-        return buildResult.error();
-    }
-    nFrame.dlFrame.hopCount = 6;
-    nFrame.dlFrame.repeated = false;  // first transmission
-    nFrame.dlFrame.priority = priority;
-    nFrame.dlFrame.ackRequested = false;
-
-    return _network.sendFrame(nFrame);
+    return sendControlFrame(protocol::TPCIField::create(protocol::TPCIControl::Disconnect), remoteAddress, priority);
 }
 
 util::Result<void> TransportLayer::sendAck(const IndividualAddress& remoteAddress, uint8_t seqNum, Priority priority) {
-    network::NDataFrame nFrame;
-    nFrame.dlFrame.source = _ownAddress;
-    nFrame.dlFrame.destination = GroupAddress(remoteAddress.raw);
-    nFrame.dlFrame.destinationType = AddressType::Individual;
-    auto buildResult = knx::protocol::buildTpduInPlace(protocol::TPCIField::ack(seqNum),
-                                                       application::APCIField(0),
-                                                       {},
-                                                       nFrame.dlFrame.tpdu);
-    if (buildResult.isError()) {
-        return buildResult.error();
-    }
-    nFrame.dlFrame.hopCount = 6;
-    nFrame.dlFrame.repeated = false;  // first transmission
-    nFrame.dlFrame.priority = priority;
-    nFrame.dlFrame.ackRequested = false;
-
-    return _network.sendFrame(nFrame);
+    return sendControlFrame(protocol::TPCIField::ack(seqNum), remoteAddress, priority);
 }
 
 util::Result<void> TransportLayer::sendNak(const IndividualAddress& remoteAddress, uint8_t seqNum, Priority priority) {
-    network::NDataFrame nFrame;
-    nFrame.dlFrame.source = _ownAddress;
-    nFrame.dlFrame.destination = GroupAddress(remoteAddress.raw);
-    nFrame.dlFrame.destinationType = AddressType::Individual;
-    auto buildResult = knx::protocol::buildTpduInPlace(protocol::TPCIField::nak(seqNum),
-                                                       application::APCIField(0),
-                                                       {},
-                                                       nFrame.dlFrame.tpdu);
-    if (buildResult.isError()) {
-        return buildResult.error();
-    }
-    nFrame.dlFrame.hopCount = 6;
-    nFrame.dlFrame.repeated = false;  // first transmission
-    nFrame.dlFrame.priority = priority;
-    nFrame.dlFrame.ackRequested = false;
-
-    return _network.sendFrame(nFrame);
+    return sendControlFrame(protocol::TPCIField::nak(seqNum), remoteAddress, priority);
 }
 
 } // namespace transport

@@ -190,6 +190,9 @@ public:
     
     /**
      * @brief Set receive callback
+     *
+     * Install it before the medium is opened: a frame that arrives without one
+     * is dropped, and a numbered one has been acknowledged by then.
      * @thread_safety NOT thread-safe - should be called during initialization
      * @warning Callback is invoked from network layer context - avoid blocking operations
      */
@@ -298,12 +301,8 @@ public:
     util::Result<void> beginProcessRetransmissions(uint32_t currentTimeMs);
     util::Result<ControlSendProgressState> pollProcessRetransmissions();
 
-    bool popReceivedFrame(TDataFrame& frame);
-    size_t queuedReceiveCount() const { return _rxQueueCount; }
-    size_t droppedReceiveFrameCount() const { return _droppedReceiveFrames; }
-    
     // For testing - make handleNetworkRx accessible
-    void handleNetworkRx(const network::NDataFrame& frame);
+    void handleNetworkRx(const datalink::LDataFrame& frame);
     
     // For testing - TPCI extraction utilities
     static protocol::TPCI extractTPCI(protocol::TPCIField tpci) { return tpci.type(); }
@@ -373,19 +372,13 @@ private:
     };
     RetransmissionOperationState _retransmissionOperation{};
 
-    static constexpr size_t RX_QUEUE_CAPACITY = config::TRANSPORT_RX_QUEUE;  // KNX_TRANSPORT_RX_QUEUE
-    std::array<TDataFrame, RX_QUEUE_CAPACITY> _rxQueue{};
-    size_t _rxQueueHead{0};
-    size_t _rxQueueCount{0};
-    size_t _droppedReceiveFrames{0};
-    
     // Connection-oriented support
     ConnectionTable _connectionTable;
 
     uint32_t nowMs() const { return _clock ? _clock() : _timebaseMs; }
 
     util::Result<void> buildNetworkTxFrame(const TDataFrame& frame,
-                                           network::NDataFrame& nFrame,
+                                           datalink::LDataFrame& nFrame,
                                            ConnectedTxCommit& commit);
 
     /// Advance SeqNoSend for a staged frame that reached the network layer.
@@ -403,7 +396,7 @@ private:
     void closeConnectionWithDisconnect(ConnectionEntry& entry);
     
     // Helper to convert N_Data to T_Data
-    TDataFrame convertFromNetwork(const network::NDataFrame& nFrame);
+    TDataFrame convertFromNetwork(const datalink::LDataFrame& nFrame);
     
     // Connection-oriented frame handlers. Handlers taking a Priority mirror the
     // received frame's priority into the connection so responses use the same one.
@@ -422,11 +415,13 @@ private:
     util::Result<void> sendDisconnect(const IndividualAddress& remoteAddress, Priority priority);
     util::Result<void> sendAck(const IndividualAddress& remoteAddress, uint8_t seqNum, Priority priority);
     util::Result<void> sendNak(const IndividualAddress& remoteAddress, uint8_t seqNum, Priority priority);
+    /// A control TPDU of the connection-oriented mode: header only, no data.
+    util::Result<void> sendControlFrame(protocol::TPCIField tpci, const IndividualAddress& destination,
+                                        Priority priority);
     void finishConnectedSendOperation();
     void finishConnectOperation();
     void finishRetransmissionOperation();
     void finishSendOperation();
-    void enqueueReceivedFrame(const TDataFrame& frame);
 };
 
 } // namespace transport

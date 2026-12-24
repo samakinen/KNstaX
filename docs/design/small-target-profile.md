@@ -137,7 +137,7 @@ on hardware before its `tp1-small` default is fixed at `n`.
 |---|---|---:|---:|---:|
 | `KNX_MAX_APDU_LENGTH` | `config::MAX_APDU_LENGTH` (254) | **15** | 55 | 254 |
 | `KNX_TP1_RX_QUEUE_FRAMES` | `Tp1MacPhysical::RX_QUEUE_CAPACITY` (32) | 4 | 8 | 32 |
-| `KNX_TRANSPORT_RX_QUEUE` | `TransportLayer::RX_QUEUE_CAPACITY` (8) | 2 | 4 | 8 |
+| `KNX_TRANSPORT_RX_QUEUE` | removed since: the queue was never used ([open-extension-points.md](open-extension-points.md) §2) | – | – | – |
 | `KNX_ADDRESS_TABLE_ENTRIES` | `AddressTableObject::kMaxEntries` (256) and `Tp1DataLinkLayer::MAX_GROUP_ADDRESSES` (256) | 128 | 255 | 256 |
 | `KNX_ASSOCIATION_TABLE_ENTRIES` | `AssociationTableObject::kMaxEntries` (512) | 160 | 400 | 512 |
 | `KNX_ADDITIONAL_INDIVIDUAL_ADDRESSES` | `MAX_ADDITIONAL_INDIVIDUAL_ADDRESSES` (16) | 0 | 4 | 16 |

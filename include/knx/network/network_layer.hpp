@@ -24,27 +24,10 @@ namespace knx {
 namespace network {
 
 /**
- * @brief N_Data service primitives
+ * @brief N_Data.ind: a received frame for this device, as the data link layer
+ *        delivered it. Valid during the call only.
  */
-enum class NDataService {
-    Request,      // N_Data.req - send frame
-    Indicate,     // N_Data.ind - receive frame
-};
-
-/**
- * @brief N_Data frame structure
- */
-struct NDataFrame {
-    datalink::LDataFrame dlFrame;  // Data link frame
-    uint8_t hopCount;               // Hop count (decremented at each hop)
-    
-    NDataFrame() : hopCount(6) {}
-};
-
-/**
- * @brief Network layer callback
- */
-using NDataCallback = util::InplaceFunction<void(const NDataFrame&), ::knx::config::callbackBytes(64)>;
+using NDataCallback = util::InplaceFunction<void(const datalink::LDataFrame&), ::knx::config::callbackBytes(64)>;
 
 /**
  * @brief Network layer
@@ -85,8 +68,8 @@ public:
      * @brief Send N_Data.req
      * @thread_safety NOT thread-safe - should be called from single thread
      */
-    util::Result<void> sendFrame(const NDataFrame& frame);
-    util::Result<void> beginTransmit(const NDataFrame& frame);
+    util::Result<void> sendFrame(const datalink::LDataFrame& frame);
+    util::Result<void> beginTransmit(const datalink::LDataFrame& frame);
     util::Result<ProgressState> pollTransmit();
     
     /**
@@ -132,7 +115,7 @@ private:
     struct TxOperationState {
         bool active{false};
         bool started{false};
-        datalink::LDataFrame dlFrame;
+        datalink::LDataFrame frame;
     };
     TxOperationState _txOperation{};
 

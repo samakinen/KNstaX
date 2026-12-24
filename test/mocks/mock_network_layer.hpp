@@ -34,11 +34,11 @@ public:
         return _mockDatalink.getSentFrameCount();
     }
     
-    network::NDataFrame getLastSentFrame() const {
+    datalink::LDataFrame getLastSentFrame() const {
         // Convert from datalink frame to network frame
-        network::NDataFrame nFrame;
+        datalink::LDataFrame nFrame;
         if (_mockDatalink.getSentFrameCount() > 0) {
-            nFrame.dlFrame = _mockDatalink.getLastSentFrame();
+            nFrame = _mockDatalink.getLastSentFrame();
         }
         return nFrame;
     }

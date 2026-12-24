@@ -24,17 +24,17 @@ static std::unique_ptr<TransportLayer> tl;
 
 static std::vector<TDataFrame> rx;
 
-static network::NDataFrame makeNFrame(uint16_t src, uint16_t dst, std::span<const uint8_t> tpdu) {
-    network::NDataFrame f;
-    f.dlFrame.source = IndividualAddress(src);
-    f.dlFrame.destination = GroupAddress(dst);
-    f.dlFrame.destinationType = AddressType::Individual;
-    f.dlFrame.tpdu.assign(tpdu);
-    f.dlFrame.hopCount = 6;
+static datalink::LDataFrame makeNFrame(uint16_t src, uint16_t dst, std::span<const uint8_t> tpdu) {
+    datalink::LDataFrame f;
+    f.source = IndividualAddress(src);
+    f.destination = GroupAddress(dst);
+    f.destinationType = AddressType::Individual;
+    f.tpdu.assign(tpdu);
+    f.hopCount = 6;
     return f;
 }
 
-static network::NDataFrame buildNak(uint16_t src, uint16_t dst, uint8_t seq) {
+static datalink::LDataFrame buildNak(uint16_t src, uint16_t dst, uint8_t seq) {
     return makeNFrame(
         src,
         dst,
@@ -46,7 +46,7 @@ static network::NDataFrame buildNak(uint16_t src, uint16_t dst, uint8_t seq) {
     );
 }
 
-static network::NDataFrame buildAck(uint16_t src, uint16_t dst, uint8_t seq) {
+static datalink::LDataFrame buildAck(uint16_t src, uint16_t dst, uint8_t seq) {
     return makeNFrame(
         src,
         dst,
@@ -124,9 +124,9 @@ void test_SingleByteInboundConnectCreatesConnectionAndSendsResponse(void) {
     // delivered upward.
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     const auto sent = nw->getLastSentFrame();
-    TEST_ASSERT_TRUE(sent.dlFrame.tpdu.size() >= 1u);
-    const auto sentHdr = knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0],
-                                                          sent.dlFrame.tpdu.size() > 1u ? sent.dlFrame.tpdu[1] : 0u);
+    TEST_ASSERT_TRUE(sent.tpdu.size() >= 1u);
+    const auto sentHdr = knx::protocol::unpackTpduHeader(sent.tpdu[0],
+                                                          sent.tpdu.size() > 1u ? sent.tpdu[1] : 0u);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::NumberedControl, sentHdr.tpci.type());
     TEST_ASSERT_TRUE(sentHdr.tpci.isAck());
 
@@ -203,9 +203,9 @@ void test_SeqMismatchSendsNakAndDoesNotDeliver(void) {
     // Control TPDUs (T_ACK/T_NAK) are exactly 1 byte on the wire.
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     const auto sent = nw->getLastSentFrame();
-    TEST_ASSERT_TRUE(sent.dlFrame.tpdu.size() >= 1);
-    const auto hdr = knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0],
-                                                     sent.dlFrame.tpdu.size() > 1u ? sent.dlFrame.tpdu[1] : 0u);
+    TEST_ASSERT_TRUE(sent.tpdu.size() >= 1);
+    const auto hdr = knx::protocol::unpackTpduHeader(sent.tpdu[0],
+                                                     sent.tpdu.size() > 1u ? sent.tpdu[1] : 0u);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::NumberedControl, hdr.tpci.type());
     TEST_ASSERT_EQUAL_UINT8(wrongSeq, hdr.tpci.seqNum());
     TEST_ASSERT_TRUE(hdr.tpci.isNak());
@@ -248,7 +248,7 @@ void test_DuplicateSuppressionAcksOnly(void) {
     TEST_ASSERT_EQUAL_UINT32(1, rx.size());
 }
 
-void test_ReceiveQueueDeliversNumberedDataWithoutCallback(void) {
+void test_FrameWithoutReceiveCallbackIsDropped(void) {
     const IndividualAddress remote(0x1114);
     auto connRes = tl->connect(remote);
     TEST_ASSERT_TRUE(connRes.isOk());
@@ -275,42 +275,10 @@ void test_ReceiveQueueDeliversNumberedDataWithoutCallback(void) {
     tl->handleNetworkRx(makeNFrame(remote.raw, 0x110A, dataTpdu));
 
     TEST_ASSERT_EQUAL_UINT32(0, rx.size());
-    TEST_ASSERT_EQUAL_UINT32(1, tl->queuedReceiveCount());
 
-    TDataFrame queued;
-    TEST_ASSERT_TRUE(tl->popReceivedFrame(queued));
-    TEST_ASSERT_EQUAL_UINT16(remote.raw, queued.source.raw);
-    TEST_ASSERT_EQUAL_UINT8(0, queued.sequenceNumber);
-    TEST_ASSERT_EQUAL_UINT32(2, static_cast<uint32_t>(queued.payload().size()));
-    TEST_ASSERT_EQUAL_UINT8(0xCA, queued.payload()[0]);
-    TEST_ASSERT_EQUAL_UINT8(0xFE, queued.payload()[1]);
-    TEST_ASSERT_EQUAL_UINT32(0, tl->queuedReceiveCount());
-}
-
-void test_ReceiveQueueDropsNewestWhenFull(void) {
-    tl->setReceiveCallback(nullptr);
-    rx.clear();
-
-    // KNX_TRANSPORT_RX_QUEUE frames fit; the next is dropped and counted.
-    constexpr size_t kCapacity = knx::config::TRANSPORT_RX_QUEUE;
-    for (uint8_t value = 0u; value < kCapacity + 1u; ++value) {
-        const auto tpdu = knx::protocol::buildTpdu(
-            knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
-            application::APCIField(0),
-            {static_cast<uint8_t>(0xA0u + value)}
-        );
-        tl->handleNetworkRx(makeNFrame(static_cast<uint16_t>(0x1114u + value), 0x110A, tpdu));
-    }
-
-    TEST_ASSERT_EQUAL_UINT32(0u, static_cast<uint32_t>(rx.size()));
-    TEST_ASSERT_EQUAL_UINT32(kCapacity, static_cast<uint32_t>(tl->queuedReceiveCount()));
-    TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(tl->droppedReceiveFrameCount()));
-
-    TDataFrame queued;
-    TEST_ASSERT_TRUE(tl->popReceivedFrame(queued));
-    TEST_ASSERT_EQUAL_UINT16(0x1114u, queued.source.raw);
-    TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(queued.payload().size()));
-    TEST_ASSERT_EQUAL_UINT8(0xA0u, queued.payload()[0]);
+    // Nothing is kept: a callback installed later sees only later frames.
+    tl->setReceiveCallback([](const TDataFrame& frame) { rx.push_back(frame); });
+    TEST_ASSERT_EQUAL_UINT32(0, rx.size());
 }
 
 void test_RetransmitAfterTimeoutResendsSameSeq(void) {
@@ -334,14 +302,14 @@ void test_RetransmitAfterTimeoutResendsSameSeq(void) {
     TEST_ASSERT_TRUE(tl->sendConnectedData(idx, {0x55}).isOk());
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     auto first = nw->getLastSentFrame();
-    auto firstHdr = knx::protocol::unpackTpduHeader(first.dlFrame.tpdu[0], first.dlFrame.tpdu[1]);
+    auto firstHdr = knx::protocol::unpackTpduHeader(first.tpdu[0], first.tpdu[1]);
     const uint8_t firstSeq = firstHdr.tpci.seqNum();
 
     // Advance time past retransmit timeout; should resend same seq.
     tl->processRetransmissions(1000 + 3000);
     TEST_ASSERT_TRUE(nw->getSentFrameCount() >= 2);
     auto second = nw->getLastSentFrame();
-    auto secondHdr = knx::protocol::unpackTpduHeader(second.dlFrame.tpdu[0], second.dlFrame.tpdu[1]);
+    auto secondHdr = knx::protocol::unpackTpduHeader(second.tpdu[0], second.tpdu[1]);
     const uint8_t secondSeq = secondHdr.tpci.seqNum();
     TEST_ASSERT_EQUAL_UINT8(firstSeq, secondSeq);
 }
@@ -366,7 +334,7 @@ void test_MatchingNakSchedulesImmediateRetransmitWithSameSeq(void) {
     TEST_ASSERT_TRUE(tl->sendConnectedData(idx, {0x66}).isOk());
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     const auto first = nw->getLastSentFrame();
-    const auto firstHdr = knx::protocol::unpackTpduHeader(first.dlFrame.tpdu[0], first.dlFrame.tpdu[1]);
+    const auto firstHdr = knx::protocol::unpackTpduHeader(first.tpdu[0], first.tpdu[1]);
     const uint8_t seq = firstHdr.tpci.seqNum();
 
     // Move transport timebase forward so NAK can schedule an immediate retry on the next tick.
@@ -376,7 +344,7 @@ void test_MatchingNakSchedulesImmediateRetransmitWithSameSeq(void) {
 
     TEST_ASSERT_TRUE(nw->getSentFrameCount() >= 2);
     const auto resent = nw->getLastSentFrame();
-    const auto resentHdr = knx::protocol::unpackTpduHeader(resent.dlFrame.tpdu[0], resent.dlFrame.tpdu[1]);
+    const auto resentHdr = knx::protocol::unpackTpduHeader(resent.tpdu[0], resent.tpdu[1]);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::NumberedData, resentHdr.tpci.type());
     TEST_ASSERT_EQUAL_UINT8(seq, resentHdr.tpci.seqNum());
 }
@@ -401,7 +369,7 @@ void test_AckClearsRetransmissionSoLaterTimeoutDoesNotResend(void) {
     TEST_ASSERT_TRUE(tl->sendConnectedData(idx, {0x77}).isOk());
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     const auto first = nw->getLastSentFrame();
-    const auto firstHdr = knx::protocol::unpackTpduHeader(first.dlFrame.tpdu[0], first.dlFrame.tpdu[1]);
+    const auto firstHdr = knx::protocol::unpackTpduHeader(first.tpdu[0], first.tpdu[1]);
     const uint8_t seq = firstHdr.tpci.seqNum();
 
     tl->handleNetworkRx(buildAck(remote.raw, 0x110A, seq));
@@ -438,14 +406,14 @@ void test_ConnectionlessSendProgressionSeam(void) {
 
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     const auto sent = nw->getLastSentFrame();
-    TEST_ASSERT_TRUE(sent.dlFrame.tpdu.size() >= 2);
-    const auto hdr = knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0], sent.dlFrame.tpdu[1]);
+    TEST_ASSERT_TRUE(sent.tpdu.size() >= 2);
+    const auto hdr = knx::protocol::unpackTpduHeader(sent.tpdu[0], sent.tpdu[1]);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::UnnumberedData, hdr.tpci.type());
 }
 
 namespace {
 
-network::NDataFrame buildInboundConnect(uint16_t src, bool repeated) {
+datalink::LDataFrame buildInboundConnect(uint16_t src, bool repeated) {
     auto frame = makeNFrame(
         src,
         0x110A,
@@ -455,11 +423,11 @@ network::NDataFrame buildInboundConnect(uint16_t src, bool repeated) {
             {}
         )
     );
-    frame.dlFrame.repeated = repeated;
+    frame.repeated = repeated;
     return frame;
 }
 
-network::NDataFrame buildInboundData(uint16_t src, uint8_t seq, uint8_t value) {
+datalink::LDataFrame buildInboundData(uint16_t src, uint8_t seq, uint8_t value) {
     return makeNFrame(
         src,
         0x110A,
@@ -493,8 +461,8 @@ void test_NewConnectWhileConnectedResynchronisesSequenceNumbers(void) {
 
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     const auto sent = nw->getLastSentFrame();
-    const auto hdr = knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0],
-                                                     sent.dlFrame.tpdu.size() > 1u ? sent.dlFrame.tpdu[1] : 0u);
+    const auto hdr = knx::protocol::unpackTpduHeader(sent.tpdu[0],
+                                                     sent.tpdu.size() > 1u ? sent.tpdu[1] : 0u);
     TEST_ASSERT_TRUE(hdr.tpci.isAck());
     TEST_ASSERT_EQUAL_UINT8(0, hdr.tpci.seqNum());
     TEST_ASSERT_EQUAL_UINT32(1, rx.size());
@@ -545,14 +513,14 @@ void test_IndividualSendStaysConnectionlessWhileConnected(void) {
     TEST_ASSERT_TRUE(tl->sendFrame(frame).isOk());
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     auto sent = nw->getLastSentFrame();
-    auto hdr = knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0], sent.dlFrame.tpdu[1]);
+    auto hdr = knx::protocol::unpackTpduHeader(sent.tpdu[0], sent.tpdu[1]);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::UnnumberedData, hdr.tpci.type());
 
     // The same frame marked as connection-oriented does go on the connection.
     frame.service = TDataService::Connected;
     TEST_ASSERT_TRUE(tl->sendFrame(frame).isOk());
     sent = nw->getLastSentFrame();
-    hdr = knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0], sent.dlFrame.tpdu[1]);
+    hdr = knx::protocol::unpackTpduHeader(sent.tpdu[0], sent.tpdu[1]);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::NumberedData, hdr.tpci.type());
     TEST_ASSERT_EQUAL_UINT8(0, hdr.tpci.seqNum());
 }
@@ -594,7 +562,7 @@ static uint8_t sendConnectedAnswer(const IndividualAddress& remote, uint8_t payl
 
     TEST_ASSERT_TRUE(tl->sendFrame(frame).isOk());
     const auto sent = nw->getLastSentFrame();
-    const auto hdr = knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0], sent.dlFrame.tpdu[1]);
+    const auto hdr = knx::protocol::unpackTpduHeader(sent.tpdu[0], sent.tpdu[1]);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::NumberedData, hdr.tpci.type());
     return hdr.tpci.seqNum();
 }
@@ -643,7 +611,7 @@ void test_InstalledClockRetransmitsFromBackgroundWork(void) {
     TEST_ASSERT_EQUAL_UINT32(1, nw->getSentFrameCount());
     const auto first = nw->getLastSentFrame();
     const uint8_t seq =
-        knx::protocol::unpackTpduHeader(first.dlFrame.tpdu[0], first.dlFrame.tpdu[1]).tpci.seqNum();
+        knx::protocol::unpackTpduHeader(first.tpdu[0], first.tpdu[1]).tpci.seqNum();
 
     // Nothing due yet.
     tl->processBackgroundWork();
@@ -656,7 +624,7 @@ void test_InstalledClockRetransmitsFromBackgroundWork(void) {
 
     const auto resent = nw->getLastSentFrame();
     const auto resentHdr =
-        knx::protocol::unpackTpduHeader(resent.dlFrame.tpdu[0], resent.dlFrame.tpdu[1]);
+        knx::protocol::unpackTpduHeader(resent.tpdu[0], resent.tpdu[1]);
     TEST_ASSERT_EQUAL(knx::protocol::TPCI::NumberedData, resentHdr.tpci.type());
     TEST_ASSERT_EQUAL_UINT8(seq, resentHdr.tpci.seqNum());
 }
@@ -714,7 +682,7 @@ void test_ConnectionWorksAfterDroppedNumberedData(void) {
 
     const auto sent = nw->getLastSentFrame();
     const auto hdr = knx::protocol::unpackTpduHeader(
-        sent.dlFrame.tpdu[0], sent.dlFrame.tpdu.size() > 1u ? sent.dlFrame.tpdu[1] : 0u);
+        sent.tpdu[0], sent.tpdu.size() > 1u ? sent.tpdu[1] : 0u);
     TEST_ASSERT_TRUE(hdr.tpci.isAck());
     TEST_ASSERT_EQUAL_UINT32(1, rx.size());
     TEST_ASSERT_EQUAL_UINT8(0x5A, rx.front().payload()[0]);
@@ -726,19 +694,19 @@ void test_ConnectionWorksAfterDroppedNumberedData(void) {
 
 static knx::protocol::TPCIField lastSentTpci() {
     const auto sent = nw->getLastSentFrame();
-    TEST_ASSERT_TRUE(sent.dlFrame.tpdu.size() >= 1u);
-    return knx::protocol::unpackTpduHeader(sent.dlFrame.tpdu[0],
-                                           sent.dlFrame.tpdu.size() > 1u ? sent.dlFrame.tpdu[1] : 0u)
+    TEST_ASSERT_TRUE(sent.tpdu.size() >= 1u);
+    return knx::protocol::unpackTpduHeader(sent.tpdu[0],
+                                           sent.tpdu.size() > 1u ? sent.tpdu[1] : 0u)
         .tpci;
 }
 
 static bool lastSentIsDisconnectTo(const IndividualAddress& remote) {
     const auto sent = nw->getLastSentFrame();
-    return sent.dlFrame.destination.raw == remote.raw
+    return sent.destination.raw == remote.raw
         && lastSentTpci().isControl(knx::protocol::TPCIControl::Disconnect);
 }
 
-static network::NDataFrame buildData(uint16_t src, uint8_t seq, uint8_t payload) {
+static datalink::LDataFrame buildData(uint16_t src, uint8_t seq, uint8_t payload) {
     return makeNFrame(src, 0x110A,
                       knx::protocol::buildTpdu(
                           knx::protocol::TPCIField::create(knx::protocol::TPCI::NumberedData, seq),
@@ -838,7 +806,7 @@ void test_RepeatedStaleAckWhileWaitingIsIgnored(void) {
     nw->clearSentFrames();
 
     auto repeated = buildAck(remote.raw, 0x110A, 0);
-    repeated.dlFrame.repeated = true;
+    repeated.repeated = true;
     tl->handleNetworkRx(repeated);
     TEST_ASSERT_TRUE(tl->isConnected(idx));
     TEST_ASSERT_EQUAL_UINT32(0, nw->getSentFrameCount());
@@ -903,8 +871,7 @@ int main(void) {
     RUN_TEST(test_DisconnectResponseDoesNotEchoDisconnect);
     RUN_TEST(test_SeqMismatchSendsNakAndDoesNotDeliver);
     RUN_TEST(test_DuplicateSuppressionAcksOnly);
-    RUN_TEST(test_ReceiveQueueDeliversNumberedDataWithoutCallback);
-    RUN_TEST(test_ReceiveQueueDropsNewestWhenFull);
+    RUN_TEST(test_FrameWithoutReceiveCallbackIsDropped);
     RUN_TEST(test_RetransmitAfterTimeoutResendsSameSeq);
     RUN_TEST(test_MatchingNakSchedulesImmediateRetransmitWithSameSeq);
     RUN_TEST(test_AckClearsRetransmissionSoLaterTimeoutDoesNotResend);
