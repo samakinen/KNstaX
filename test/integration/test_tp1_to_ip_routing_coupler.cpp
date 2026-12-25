@@ -239,6 +239,11 @@ void test_ip_routing_to_tp1_forward_and_filter(void) {
     // Filter-table block case: block group addr and re-send; should not forward again.
     coupler.filterTable().set(groupAddr, false);
 
+    // The sender keeps the routing service's pause between telegrams, and the
+    // first one may have come through in less.
+    while (sender.isSendBlocked()) {
+        ::usleep(1000);
+    }
     const auto blockedSend = sender.sendRoutingIndication(cemi);
     TEST_ASSERT_TRUE(blockedSend.isOk());
 
