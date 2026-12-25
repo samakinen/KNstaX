@@ -19,11 +19,15 @@
 
 #pragma once
 
-#include "knx/bau/bau.hpp"
+#include "knx/bau/bau_types.hpp"
+#include "knx/bau/stack_port.hpp"
 #include "knx/application/function_property_services.hpp"
 
 #if KNX_FEATURE_COUPLER
 #include "knx/network/filter_table_load_control.hpp"
+#endif
+#if KNX_FEATURE_NETIP
+#include "knx/netip/netip_parameter_object.hpp"
 #endif
 
 #include <array>
@@ -41,7 +45,7 @@ class GroupRuntime;
 class DeviceManagement final {
 public:
 #if KNX_FEATURE_COUPLER
-    using RouterRoleConfig = BusAccessUnit::RouterRoleConfig;
+    using RouterRoleConfig = ::knx::bau::RouterRoleConfig;
 #endif
 
     DeviceManagement(platform::Platform& platform,
@@ -84,7 +88,7 @@ public:
     util::Result<void> setCommissioningMode(bool enabled);
     bool commissioningModeEnabled() const;
     util::Result<void> factoryReset();
-    void setFactoryResetCallback(ManagementControl::FactoryResetCallback callback);
+    void setFactoryResetCallback(::knx::bau::FactoryResetCallback callback);
 #if KNX_FEATURE_COUPLER
     util::Result<void> configureRouterRole(const RouterRoleConfig& config);
     util::Result<void> syncRouterRoutingConfig();
@@ -94,12 +98,12 @@ public:
 
 #if KNX_FEATURE_NETIP
     util::Result<void> applyKnxNetIpConfiguration(const netip::KnxNetIpConfiguration& config);
-    void setBackboneKeyCallback(ManagementControl::BackboneKeyCallback callback);
-    void setSecuredServiceFamilyCallback(ManagementControl::SecuredServiceFamilyCallback callback);
+    void setBackboneKeyCallback(::knx::bau::BackboneKeyCallback callback);
+    void setSecuredServiceFamilyCallback(::knx::bau::SecuredServiceFamilyCallback callback);
     uint8_t securedServiceFamilyVersion(uint8_t serviceFamilyId) const;
     IpAddress adoptRoutingMulticastAddress(IpAddress productDefault, bool productDefaultWins);
     IpAddress routingMulticastAddress() const;
-    void setRoutingMulticastAddressCallback(ManagementControl::RoutingMulticastAddressCallback callback);
+    void setRoutingMulticastAddressCallback(::knx::bau::RoutingMulticastAddressCallback callback);
     /// Answer one cEMI local management message (KNXnet/IP Device
     /// Management); see ManagementControl::handleLocalManagement().
     util::Result<size_t> handleLocalManagement(std::span<const uint8_t> request, std::span<uint8_t> response,
@@ -189,12 +193,12 @@ private:
     std::unique_ptr<network::FilterTableLoadControl> _filterTableLoad{};
 #endif
 
-    ManagementControl::FactoryResetCallback _factoryResetCallback{};
+    ::knx::bau::FactoryResetCallback _factoryResetCallback{};
 
 #if KNX_FEATURE_NETIP
-    ManagementControl::BackboneKeyCallback _backboneKeyCallback{};
-    ManagementControl::SecuredServiceFamilyCallback _securedServiceFamilyCallback{};
-    ManagementControl::RoutingMulticastAddressCallback _routingMulticastAddressCallback{};
+    ::knx::bau::BackboneKeyCallback _backboneKeyCallback{};
+    ::knx::bau::SecuredServiceFamilyCallback _securedServiceFamilyCallback{};
+    ::knx::bau::RoutingMulticastAddressCallback _routingMulticastAddressCallback{};
     /// What adoptRoutingMulticastAddress() was given; restored by Factory Reset.
     IpAddress _routingMulticastDefault{IpAddress(0)};
     /// Indexed by the three securable families; see kSecurableServiceFamilies.

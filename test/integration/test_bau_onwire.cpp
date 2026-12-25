@@ -358,7 +358,7 @@ void test_bau_stack_port_construction_path_encodes_exact_tp1_bytes(void) {
     auto* backendPtr = backend.get();
     auto stackPort = knx::bau::createTp1StackPort(*typedPlatform, std::move(backend));
 
-    TEST_ASSERT_NOT_NULL(stackPort.get());
+    TEST_ASSERT_TRUE(static_cast<bool>(stackPort));
 
     knx::bau::BusAccessUnit typedBau(*typedPlatform, std::move(stackPort));
 

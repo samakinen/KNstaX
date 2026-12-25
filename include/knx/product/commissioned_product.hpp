@@ -934,7 +934,7 @@ private:
     friend auto startCommissionedProduct(platform::Platform& platform,
                                          const DefinitionT& definition,
                                          CommissionedBindingsBuilder<DefinitionT, Cap>&& bindings,
-                                         std::unique_ptr<bau::BusAccessStackPort> stackPort,
+                                         bau::BusMedium stackPort,
                                          CommissionedProductOptions options)
         -> util::Result<CommissionedProductHandle<DefinitionT, Cap>>;
 
@@ -1089,7 +1089,7 @@ public:
      * the product against a simulated bus.
      */
     auto start(platform::Platform& platform,
-               std::unique_ptr<bau::BusAccessStackPort> stackPort) -> util::Result<void>
+               bau::BusMedium stackPort) -> util::Result<void>
     {
         if (!stackPort) {
             return util::ErrorCode::InvalidParameter;
@@ -2478,7 +2478,7 @@ template <typename ProductDefinitionT, size_t BindingCapacity>
 auto startCommissionedProduct(platform::Platform& platform,
                               const ProductDefinitionT& definition,
                               CommissionedBindingsBuilder<ProductDefinitionT, BindingCapacity>&& bindings,
-                              std::unique_ptr<bau::BusAccessStackPort> stackPort,
+                              bau::BusMedium stackPort,
                               CommissionedProductOptions options)
     -> util::Result<CommissionedProductHandle<ProductDefinitionT, BindingCapacity>>
 {

@@ -226,19 +226,19 @@ public:
             return util::Result<void>::ok();
         }
 
-        _bau = std::make_unique<bau::BusAccessUnit>(platform, std::move(mediumBackend));
+        _bau.emplace(platform, std::move(mediumBackend));
         return finishStart(platform);
     }
 #endif
 
     util::Result<void> start(platform::Platform& platform,
-                             std::unique_ptr<bau::BusAccessStackPort> stackPort)
+                             bau::BusMedium stackPort)
     {
         if (_bau) {
             return util::Result<void>::ok();
         }
 
-        _bau = std::make_unique<bau::BusAccessUnit>(platform, std::move(stackPort));
+        _bau.emplace(platform, std::move(stackPort));
         return finishStart(platform);
     }
 
@@ -251,7 +251,7 @@ public:
         }
 
         auto stackPort = bau::createTp1StackPort(platform, std::move(physical));
-        _bau = std::make_unique<bau::BusAccessUnit>(platform, std::move(stackPort));
+        _bau.emplace(platform, std::move(stackPort));
         return finishStart(platform);
     }
 #endif
@@ -265,7 +265,7 @@ public:
         }
 
         auto stackPort = bau::createTp1StackPort(platform, std::move(physical));
-        _bau = std::make_unique<bau::BusAccessUnit>(platform, std::move(stackPort));
+        _bau.emplace(platform, std::move(stackPort));
         return finishStart(platform);
     }
 #endif  // KNX_IP_TUNNELING
@@ -280,7 +280,7 @@ public:
         }
 
         auto stackPort = bau::createTp1StackPort(platform, std::move(physical));
-        _bau = std::make_unique<bau::BusAccessUnit>(platform, std::move(stackPort));
+        _bau.emplace(platform, std::move(stackPort));
         return finishStart(platform);
     }
 #endif  // KNX_FEATURE_NETIP
@@ -784,7 +784,7 @@ public:
 
     util::Result<void> finishStart(const platform::Platform& platform)
     {
-        _core.attach(_bau.get());
+        _core.attach(&*_bau);
 
         // The product's APDU length is reported to ETS and written to the
         // .knxprod; the buffers behind it are sized by CONFIG_KNX_MAX_APDU_LENGTH.
@@ -1086,7 +1086,7 @@ private:
     bau::ManagementControl::BackboneKeyCallback _pendingBackboneKeyCallback{};
     bau::ManagementControl::RoutingMulticastAddressCallback _pendingRoutingMulticastAddressCallback{};
 #endif
-    std::unique_ptr<bau::BusAccessUnit> _bau;
+    std::optional<bau::BusAccessUnit> _bau;
 };
 
 } // namespace knx::product

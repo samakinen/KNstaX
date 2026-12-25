@@ -12,45 +12,168 @@
  * through this class.
  *
  * There is one implementation and no test double, so it is a plain final
- * class rather than an interface. The medium is opaque here (it is defined in
- * bau_stack_port.cpp) and the layers are forward-declared, so including this
- * header pulls in none of the network/coupler/security machinery.
+ * class rather than an interface. The layers are its members, so that a device
+ * is one object. Only a coupler's second medium and routing engine are
+ * allocated: another device in the same build should not carry them.
  *
- * Normally reached through bau.hpp, which includes it at its end.
+ * Normally reached through bau.hpp.
  */
 
 #pragma once
 
+#include "knx/application/application_layer.hpp"
+#include "knx/bau/bau_types.hpp"
 #include "knx/config.hpp"
-#include "knx/bau/bau.hpp"
+#include "knx/datalink/tp1_data_link_layer.hpp"
+#include "knx/network/network_layer.hpp"
+#include "knx/objects/address_table_object.hpp"
+#if KNX_SECURE_ENABLED
+#include "knx/objects/security_interface_object.hpp"
+#include "knx/security/secure_application_layer.hpp"
+#endif
+#if KNX_FEATURE_NETIP
+#include "knx/physical/ip_routing_physical.hpp"
+#endif
+#if KNX_IP_TUNNELING
+#include "knx/physical/ip_tunneling_physical.hpp"
+#endif
+#if KNX_SECURE_IP_TUNNELING
+#include "knx/physical/ip_secure_tunneling_physical.hpp"
+#endif
+#if KNX_FEATURE_TP1
+#include "knx/physical/tp1_mac_physical.hpp"
+#include "knx/physical/tp1_medium_backend.hpp"
+#endif
+#include "knx/platform/platform.hpp"
+#include "knx/transport/transport_layer.hpp"
 #include "knx/util/fixed_vector.hpp"
 #include "knx/util/shared_group_address_list.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace knx {
 
-namespace network {
-class NetworkLayer;
-class TwoPortCoupler;
+namespace testing {
+class MockTp1Physical;
 }
 
-namespace security {
-class SecureApplicationLayer;
+#if KNX_FEATURE_COUPLER
+namespace network {
+class TwoPortCoupler;
 }
+#endif
 
 namespace bau {
 
+/**
+ * @brief What a device runs on: one physical layer, or a coupler's two.
+ *
+ * Made by the functions below and handed to the device, which builds its
+ * lower stack on it. False when it holds nothing.
+ */
+class BusMedium final {
+public:
+    BusMedium();
+    ~BusMedium();
+    BusMedium(BusMedium&&) noexcept;
+    BusMedium& operator=(BusMedium&&) noexcept;
+
+    explicit operator bool() const;
+
+#if KNX_FEATURE_TP1
+    std::unique_ptr<physical::Tp1MacPhysical> tp1;
+#endif
+#if KNX_IP_TUNNELING
+    std::unique_ptr<physical::IpTunnelingPhysical> ipTunneling;
+#endif
+#if KNX_SECURE_IP_TUNNELING
+    std::unique_ptr<physical::IpSecureTunnelingPhysical> ipSecureTunneling;
+#endif
+#if KNX_FEATURE_NETIP
+    std::unique_ptr<physical::IpRoutingPhysical> ipRouting;
+#endif
+#if KNX_ENABLE_TEST_HOOKS
+    std::unique_ptr<testing::MockTp1Physical> mock;
+#endif
+#if KNX_FEATURE_COUPLER
+    /// A coupler's downstream side; null for every other device.
+    std::unique_ptr<BusMedium> secondary;
+#endif
+};
+
+#if KNX_FEATURE_TP1
+// TP1 entry points. Gated for the mirror of the reason the IP ones are: an
+// IP-only firmware compiles no TP1 physical, so declaring these would leave
+// this header promising symbols the library does not contain.
+BusMedium createTp1StackPort(platform::Platform& platform,
+                             std::unique_ptr<physical::Tp1MacPhysical> physicalLayer);
+
+#if KNX_FEATURE_COUPLER
+/**
+ * @brief The two media of a KNX coupler.
+ *
+ * The device's own stack runs on @p primaryPhysical exactly as it does for an
+ * end device — same application layer, same interface objects, same ETS
+ * commissioning. On top of that, frames are routed between the two ports
+ * according to 03/03/03 §2.4.2.4.
+ *
+ * @param primaryPhysical   the upstream side (main line, or backbone for a
+ *                          backbone coupler)
+ * @param secondaryPhysical the downstream subnetwork
+ *
+ * The coupler role is derived from the individual address ETS assigns, so an
+ * uncommissioned coupler behaves as a repeater until it has one. Reach the
+ * filter table and routing policy through `BusAccessStackPort::coupler()`
+ * (knx/bau/stack_port.hpp).
+ */
+BusMedium createTp1CouplerStackPort(
+    platform::Platform& platform,
+    std::unique_ptr<physical::Tp1MacPhysical> primaryPhysical,
+    std::unique_ptr<physical::Tp1MacPhysical> secondaryPhysical);
+#endif  // KNX_FEATURE_COUPLER
+#endif  // KNX_FEATURE_TP1
+
+#if KNX_FEATURE_NETIP
+// KNXnet/IP entry points.  Gated so a TP1-only firmware neither compiles nor
+// links the IP stack: without this the tunnelling client, routing endpoint and
+// their codecs stay reachable from here and the linker cannot drop them.
+// The tunnelling (client-role) overloads exist only with KNX_IP_TUNNELING.
+#if KNX_IP_TUNNELING
+BusMedium createTp1StackPort(platform::Platform& platform,
+                             std::unique_ptr<physical::IpTunnelingPhysical> physicalLayer);
+#endif
+
+#if KNX_SECURE_IP_TUNNELING
+BusMedium createTp1StackPort(platform::Platform& platform,
+                             std::unique_ptr<physical::IpSecureTunnelingPhysical> physicalLayer);
+#endif
+
+BusMedium createTp1StackPort(platform::Platform& platform,
+                             std::unique_ptr<physical::IpRoutingPhysical> physicalLayer);
+#endif  // KNX_FEATURE_NETIP
+
+#if KNX_FEATURE_TP1
+BusMedium createTp1StackPort(platform::Platform& platform,
+                             std::unique_ptr<physical::Tp1MediumBackend> mediumBackend);
+#endif
+
+namespace detail {
+BusMedium createTp1MockTestStackPort(
+    platform::Platform& platform,
+    std::unique_ptr<testing::MockTp1Physical> physicalLayer);
+}
+
 class BusAccessStackPort final {
 public:
-    using TransmissionProgressState = BusAccessUnit::TransmissionProgressState;
-    using TransmissionOptions = BusAccessUnit::TransmissionOptions;
-    using TransmissionOutcome = BusAccessUnit::TransmissionOutcome;
-    using MessageKind = BusAccessUnit::MessageKind;
-    using WorkAvailableCallback = BusAccessUnit::WorkAvailableCallback;
+    using TransmissionProgressState = ::knx::bau::TransmissionProgressState;
+    using TransmissionOptions = ::knx::bau::TransmissionOptions;
+    using TransmissionOutcome = ::knx::bau::TransmissionOutcome;
+    using MessageKind = ::knx::bau::MessageKind;
+    using WorkAvailableCallback = ::knx::bau::WorkAvailableCallback;
     /// Fires for every inbound group telegram, so it is stored inline: a
     /// std::function here put a heap-allocated indirect call on the busiest
     /// path in the stack.
@@ -60,19 +183,9 @@ public:
                                                        std::span<const uint8_t>,
                                                        AddressType), ::knx::config::callbackBytes(32)>;
 
-    /// One medium: a physical layer and the data link layer over it. Defined
-    /// in bau_stack_port.cpp; only the create*StackPort factories make one.
-    class Medium;
-
-    /// Build a stack port over @p primary. Use the create*StackPort factories.
-    BusAccessStackPort(platform::Platform& platform, std::unique_ptr<Medium> primary);
-#if KNX_FEATURE_COUPLER
-    /// As above; a non-null @p secondary makes it a coupler routing between the
-    /// two. Not a default argument: that would need Medium complete here.
-    BusAccessStackPort(platform::Platform& platform,
-                       std::unique_ptr<Medium> primary,
-                       std::unique_ptr<Medium> secondary);
-#endif
+    /// @p medium comes from one of the create*StackPort functions and must not
+    /// be empty.
+    BusAccessStackPort(platform::Platform& platform, BusMedium medium);
     ~BusAccessStackPort();
 
     // The secure transforms installed on the transport capture `this`.
@@ -237,22 +350,73 @@ private:
     bool groupAddressViewSorted() const;
     util::SharedGroupAddressView groupAddressSharedView() const;
 
+    /// One physical layer and the data link layer over it.
+    class Medium final {
+    public:
+        Medium(platform::Platform& platform, BusMedium physical);
+
+        util::Result<void> init(const IndividualAddress& ownAddress,
+                                std::span<const GroupAddress> groupAddresses,
+                                bool sorted,
+                                const util::SharedGroupAddressView& shared);
+        void close();
+
+        /// The group addresses to filter on, as the layer reads them (see
+        /// Tp1DataLinkLayer::setGroupAddressView). No-op before init().
+        void setGroupAddressView(std::span<const GroupAddress> groupAddresses, bool sorted,
+                                 const util::SharedGroupAddressView& shared);
+        util::Result<void> addGroupAddress(const GroupAddress& address);
+
+        /// A TP1 medium reports a debounced loss of bus power; the others have
+        /// no bus power to lose, and ignore it.
+        void setBusPowerLostListener(void (*listener)(void*), void* context);
+        void setReceiveReadyListener(void (*listener)(void*), void* context);
+        bool receiveReady() const { return _dataLink && _dataLink->receiveReady(); }
+
+        util::Result<void> sendDataLinkFrame(const datalink::LDataFrame& frame);
+        void processBackgroundWork();
+        void setDataLinkPromiscuousMode(datalink::PromiscuousMode mode);
+
+#if KNX_FEATURE_COUPLER
+        /// The other side of a coupler, if the medium came with one.
+        std::unique_ptr<BusMedium> takeSecondary() { return std::move(_physical.secondary); }
+#endif
+
+        /// Null before init().
+        datalink::Tp1DataLinkLayer* dataLinkLayer() { return _dataLink ? &*_dataLink : nullptr; }
+        const datalink::Tp1DataLinkLayer* dataLinkLayer() const { return _dataLink ? &*_dataLink : nullptr; }
+
+#if KNX_FEATURE_NETIP
+        /// The routing physical, when this medium was built from one. Null for
+        /// every other medium, which is how the caller tells them apart.
+        physical::IpRoutingPhysical* ipRoutingPhysical() const { return _physical.ipRouting.get(); }
+#endif
+
+    private:
+        platform::Platform& _platform;
+        BusMedium _physical;
+        std::optional<datalink::Tp1DataLinkLayer> _dataLink;
+        std::optional<datalink::PromiscuousMode> _promiscuousMode;
+        void (*_receiveReadyListener)(void*){nullptr};
+        void* _receiveReadyContext{nullptr};
+    };
+
     platform::Platform& _platform;
 
     // Declaration order is destruction order in reverse: the application
     // stack goes first, then the coupler, then the media it sits on.
-    std::unique_ptr<Medium> _medium;
+    Medium _medium;
 #if KNX_FEATURE_COUPLER
     /// Present only for a coupler: the sub-line the coupler routes to.
     std::unique_ptr<Medium> _secondaryMedium;
     std::unique_ptr<network::TwoPortCoupler> _coupler;
 #endif
 
-    std::unique_ptr<network::NetworkLayer> _network;
-    std::unique_ptr<transport::TransportLayer> _transport;
-    std::unique_ptr<application::ApplicationLayer> _application;
+    std::optional<network::NetworkLayer> _network;
+    std::optional<transport::TransportLayer> _transport;
+    std::optional<application::ApplicationLayer> _application;
 #if KNX_SECURE_ENABLED
-    std::unique_ptr<security::SecureApplicationLayer> _secureAl;
+    std::optional<security::SecureApplicationLayer> _secureAl;
     objects::SecurityInterfaceObject* _securityObject{nullptr};
     IndividualAddress _ownAddress{};
     application::KnxSerialNumber _serialNumber{};

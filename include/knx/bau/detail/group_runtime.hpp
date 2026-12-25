@@ -18,7 +18,13 @@
 
 #pragma once
 
-#include "knx/bau/bau.hpp"
+#include "knx/bau/bau_types.hpp"
+#include "knx/bau/stack_port.hpp"
+#include "knx/application/group_object.hpp"
+#include "knx/application/telegram_rate_limiter.hpp"
+#include "knx/objects/association_table_object.hpp"
+#include "knx/objects/device_object.hpp"
+#include "knx/objects/group_object_table_object.hpp"
 #include "knx/platform/mutex.hpp"
 #include "knx/platform/raii_resources.hpp"
 #include "knx/util/fixed_vector.hpp"
@@ -37,12 +43,12 @@ class DeviceModel;
 
 class GroupRuntime final {
 public:
-    using MessageKind = BusAccessUnit::MessageKind;
-    using AutoResponseMode = BusAccessUnit::AutoResponseMode;
-    using TransmissionOptions = BusAccessUnit::TransmissionOptions;
-    using TransmissionOutcome = BusAccessUnit::TransmissionOutcome;
-    using TransmissionProgressState = BusAccessUnit::TransmissionProgressState;
-    using OwnerWorkHint = BusAccessUnit::OwnerWorkHint;
+    using MessageKind = ::knx::bau::MessageKind;
+    using AutoResponseMode = ::knx::bau::AutoResponseMode;
+    using TransmissionOptions = ::knx::bau::TransmissionOptions;
+    using TransmissionOutcome = ::knx::bau::TransmissionOutcome;
+    using TransmissionProgressState = ::knx::bau::TransmissionProgressState;
+    using OwnerWorkHint = ::knx::bau::OwnerWorkHint;
 
     GroupRuntime(platform::Platform& platform, BusAccessStackPort* stackPort, DeviceModel& model);
 
@@ -74,7 +80,7 @@ public:
     void wakeOwner();
 
     OwnerWorkHint ownerWorkHint() const;
-    void setWorkAvailableCallback(BusAccessUnit::WorkAvailableCallback callback);
+    void setWorkAvailableCallback(::knx::bau::WorkAvailableCallback callback);
 
     // --- Group objects (BusAccessUnit's public surface) ---------------------
 
@@ -111,7 +117,7 @@ public:
     util::Result<void> beginRequestGroupValue(const GroupAddress& address);
     util::Result<TransmissionProgressState> pollOutboundTransmission();
 
-    void setTimeSource(BusAccessUnit::TimeSourceFn timeSource) { _timeSource = std::move(timeSource); }
+    void setTimeSource(::knx::bau::TimeSourceFn timeSource) { _timeSource = std::move(timeSource); }
     void setTelegramRateLimit(const application::TelegramRateLimitConfig& config) {
         _txRateLimiter.configure(config);
     }
@@ -203,11 +209,11 @@ private:
     /// Guards the callback: a receive task calls it while the owner may be
     /// replacing it. Recursive, so the callback may use the owner's API.
     platform::LocalRecursiveMutex _wakeMutex;
-    BusAccessUnit::WorkAvailableCallback _workAvailableCallback{};
+    ::knx::bau::WorkAvailableCallback _workAvailableCallback{};
     bool _hadImmediateWork{false};
 
     // Outbound transmit shaping.
-    BusAccessUnit::TimeSourceFn _timeSource{};
+    ::knx::bau::TimeSourceFn _timeSource{};
     application::TelegramRateLimiter _txRateLimiter{};
 
     // Value-Read-on-Initialisation (group object flag I).  Runs once after the

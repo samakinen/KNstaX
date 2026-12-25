@@ -7,9 +7,10 @@
  *        TransmissionControl facet over it.
  */
 
-#include "group_runtime.hpp"
+#include "knx/bau/bau.hpp"
+#include "knx/bau/detail/group_runtime.hpp"
 
-#include "device_model.hpp"
+#include "knx/bau/detail/device_model.hpp"
 #include "knx/config.hpp"
 #include "knx/util/log.hpp"
 

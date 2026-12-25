@@ -17,7 +17,7 @@ namespace test {
 using MockPhysicalLayer = testing::MockTp1Physical;
 
 /// Returns a BAU-layer stack port for tests that construct bau::BusAccessUnit directly.
-inline std::unique_ptr<bau::BusAccessStackPort> createTp1TestStackPort(
+inline bau::BusMedium createTp1TestStackPort(
 	platform::Platform& platform,
 	std::unique_ptr<MockPhysicalLayer> physical)
 {

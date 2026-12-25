@@ -46,7 +46,7 @@ namespace {
 
 constexpr const char* TAG = "KNX.BAU.Port";
 
-application::SendOptions toApplicationTransmissionOptions(const BusAccessUnit::TransmissionOptions& options)
+application::SendOptions toApplicationTransmissionOptions(const TransmissionOptions& options)
 {
     application::SendOptions converted;
     converted.maxAttempts = options.maxAttempts;
@@ -56,23 +56,23 @@ application::SendOptions toApplicationTransmissionOptions(const BusAccessUnit::T
     return converted;
 }
 
-BusAccessUnit::MessageKind toBauMessageKind(application::APCIService service)
+MessageKind toBauMessageKind(application::APCIService service)
 {
     switch (service) {
         case application::APCIService::GroupValueWrite:
-            return BusAccessUnit::MessageKind::GroupValueWrite;
+            return MessageKind::GroupValueWrite;
         case application::APCIService::GroupValueRead:
-            return BusAccessUnit::MessageKind::GroupValueRead;
+            return MessageKind::GroupValueRead;
         case application::APCIService::GroupValueResponse:
-            return BusAccessUnit::MessageKind::GroupValueResponse;
+            return MessageKind::GroupValueResponse;
         default:
-            return BusAccessUnit::MessageKind::Unknown;
+            return MessageKind::Unknown;
     }
 }
 
-BusAccessUnit::TransmissionOutcome toBauTransmissionOutcome(const application::ASendOutcome& outcome)
+TransmissionOutcome toBauTransmissionOutcome(const application::ASendOutcome& outcome)
 {
-    BusAccessUnit::TransmissionOutcome converted;
+    TransmissionOutcome converted;
     converted.destination = outcome.destination;
     converted.kind = toBauMessageKind(outcome.service);
     converted.destinationType = outcome.destinationType;
@@ -98,232 +98,184 @@ security::SecureFrameInfo secureFrameInfo(const transport::TFrameInfo& frame)
 } // namespace
 
 // ---------------------------------------------------------------------------
+// BusMedium
+// ---------------------------------------------------------------------------
+
+// Here, where the test medium is a complete type.
+BusMedium::BusMedium() = default;
+BusMedium::~BusMedium() = default;
+BusMedium::BusMedium(BusMedium&&) noexcept = default;
+BusMedium& BusMedium::operator=(BusMedium&&) noexcept = default;
+
+BusMedium::operator bool() const
+{
+    bool any = false;
+#if KNX_FEATURE_TP1
+    any = any || tp1 != nullptr;
+#endif
+#if KNX_IP_TUNNELING
+    any = any || ipTunneling != nullptr;
+#endif
+#if KNX_SECURE_IP_TUNNELING
+    any = any || ipSecureTunneling != nullptr;
+#endif
+#if KNX_FEATURE_NETIP
+    any = any || ipRouting != nullptr;
+#endif
+#if KNX_ENABLE_TEST_HOOKS
+    any = any || mock != nullptr;
+#endif
+    return any;
+}
+
+// ---------------------------------------------------------------------------
 // Medium: one physical layer and the data link layer over it
 // ---------------------------------------------------------------------------
 
-class BusAccessStackPort::Medium final {
-public:
-    template <typename PhysicalT>
-    Medium(platform::Platform& platform, std::unique_ptr<PhysicalT> physicalLayer)
-        : _platform(platform)
-    {
-        assignPhysical(std::move(physicalLayer));
-    }
+namespace {
 
-#if KNX_FEATURE_TP1
-    Medium(platform::Platform& platform, std::unique_ptr<physical::Tp1MediumBackend> mediumBackend)
-        : _platform(platform)
-        , _macPhysical(std::make_unique<physical::Tp1MacPhysical>(std::move(mediumBackend)))
-    {
-        // The MAC measures its own timeouts. Without the platform it falls
-        // back to the host's system clock, which a bare-metal target lacks.
-        _macPhysical->setTimingPlatform(&_platform);
-    }
-#endif
+/// The stack has one owner, the task that calls BusAccessUnit::loop(): a
+/// receive task only fetches frames, and loop() takes them from there.
+datalink::Tp1DataLinkConfig ownerDeliveredConfig()
+{
+    auto config = datalink::Tp1DataLinkConfig::defaults();
+    config.deliverOnOwner = true;
+    return config;
+}
 
-    util::Result<void> init(const IndividualAddress& ownAddress,
-                            std::span<const GroupAddress> groupAddresses,
-                            bool sorted,
-                            const util::SharedGroupAddressView& shared)
-    {
-        if (!_dataLink) {
-            if (false) {
-                // Placeholder so the chain below reads the same whichever
-                // media this build contains.
+} // namespace
+
+BusAccessStackPort::Medium::Medium(platform::Platform& platform, BusMedium physical)
+    : _platform(platform)
+    , _physical(std::move(physical))
+{
+}
+
+util::Result<void> BusAccessStackPort::Medium::init(const IndividualAddress& ownAddress,
+                                                    std::span<const GroupAddress> groupAddresses,
+                                                    bool sorted,
+                                                    const util::SharedGroupAddressView& shared)
+{
+    if (!_dataLink) {
+        if (false) {
+            // Placeholder so the chain below reads the same whichever
+            // media this build contains.
 #if KNX_FEATURE_TP1
-            } else if (_macPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_macPhysical, ownerDeliveredConfig());
+        } else if (_physical.tp1) {
+            _dataLink.emplace(_platform, *_physical.tp1, ownerDeliveredConfig());
 #endif
 #if KNX_IP_TUNNELING
-            } else if (_ipTunnelingPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipTunnelingPhysical, ownerDeliveredConfig());
+        } else if (_physical.ipTunneling) {
+            _dataLink.emplace(_platform, *_physical.ipTunneling, ownerDeliveredConfig());
 #endif
 #if KNX_SECURE_IP_TUNNELING
-            } else if (_ipSecureTunnelingPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipSecureTunnelingPhysical, ownerDeliveredConfig());
+        } else if (_physical.ipSecureTunneling) {
+            _dataLink.emplace(_platform, *_physical.ipSecureTunneling, ownerDeliveredConfig());
 #endif
 #if KNX_FEATURE_NETIP
-            } else if (_ipRoutingPhysical) {
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_ipRoutingPhysical, ownerDeliveredConfig());
+        } else if (_physical.ipRouting) {
+            _dataLink.emplace(_platform, *_physical.ipRouting, ownerDeliveredConfig());
 #endif  // KNX_FEATURE_NETIP
 #if KNX_ENABLE_TEST_HOOKS
-            } else if (_testPhysical) {
-                auto config = ownerDeliveredConfig();
-                config.enableRxTask = config.enableRxTask && !_testPhysical->polledReceive();
-                _dataLink = std::make_unique<datalink::Tp1DataLinkLayer>(_platform, *_testPhysical, config);
-#endif
-            } else {
-                return util::Result<void>::err(util::ErrorCode::InvalidParameter);
-            }
-        }
-
-        _dataLink->setReceiveReadyListener(_receiveReadyListener, _receiveReadyContext);
-        auto dlInit = _dataLink->init(ownAddress);
-        if (!dlInit) {
-            return dlInit;
-        }
-        // Asked for before init(), when there was no data link to tell.
-        if (_promiscuousMode.has_value()) {
-            _dataLink->setPromiscuousMode(*_promiscuousMode);
-        }
-
-        _dataLink->setGroupAddressView(groupAddresses, sorted, shared);
-
-        return util::Result<void>::ok();
-    }
-
-    /// The group addresses to filter on, as the layer reads them (see
-    /// Tp1DataLinkLayer::setGroupAddressView). No-op before init().
-    void setGroupAddressView(std::span<const GroupAddress> groupAddresses, bool sorted,
-                             const util::SharedGroupAddressView& shared)
-    {
-        if (_dataLink) {
-            _dataLink->setGroupAddressView(groupAddresses, sorted, shared);
-        }
-    }
-
-    void close() {
-        if (_dataLink) {
-            _dataLink->close();
-        }
-    }
-
-    /// A TP1 medium reports a debounced loss of bus power; the others have
-    /// no bus power to lose, and ignore it.
-    void setBusPowerLostListener(void (*listener)(void*), void* context) {
-#if KNX_FEATURE_TP1
-        if (_macPhysical) {
-            _macPhysical->setBusPowerLostListener(listener, context);
-        }
-#else
-        (void)listener;
-        (void)context;
-#endif
-    }
-
-    util::Result<void> sendDataLinkFrame(const datalink::LDataFrame& frame) {
-        return _dataLink ? _dataLink->sendFrame(frame)
-                         : util::Result<void>::err(util::ErrorCode::InvalidParameter);
-    }
-
-    void processBackgroundWork() {
-        if (_dataLink) {
-            (void)_dataLink->processRxAvailable(0);
-        }
-    }
-
-    void setReceiveReadyListener(void (*listener)(void*), void* context) {
-        _receiveReadyListener = listener;
-        _receiveReadyContext = context;
-    }
-
-    bool receiveReady() const { return _dataLink && _dataLink->receiveReady(); }
-
-    void setDataLinkPromiscuousMode(datalink::PromiscuousMode mode) {
-        _promiscuousMode = mode;
-        if (_dataLink) {
-            _dataLink->setPromiscuousMode(mode);
-        }
-    }
-
-    util::Result<void> addGroupAddress(const GroupAddress& address) {
-        return _dataLink ? _dataLink->addGroupAddress(address)
-                         : util::Result<void>::ok();
-    }
-
-    datalink::Tp1DataLinkLayer* dataLinkLayer() { return _dataLink.get(); }
-    const datalink::Tp1DataLinkLayer* dataLinkLayer() const { return _dataLink.get(); }
-
-#if KNX_FEATURE_NETIP
-    /// The routing physical, when this medium was built from one. Null for
-    /// every other medium, which is how the caller tells them apart.
-    physical::IpRoutingPhysical* ipRoutingPhysical() const { return _ipRoutingPhysical.get(); }
-#endif
-
-private:
-    /// The stack has one owner, the task that calls BusAccessUnit::loop(): a
-    /// receive task only fetches frames, and loop() takes them from there.
-    static datalink::Tp1DataLinkConfig ownerDeliveredConfig()
-    {
-        auto config = datalink::Tp1DataLinkConfig::defaults();
-        config.deliverOnOwner = true;
-        return config;
-    }
-
-    template <typename PhysicalT>
-    void assignPhysical(std::unique_ptr<PhysicalT> physicalLayer)
-    {
-        using ConcretePhysical = std::remove_cvref_t<PhysicalT>;
-
-        if constexpr (false) {
-#if KNX_FEATURE_TP1
-        } else if constexpr (std::is_same_v<ConcretePhysical, physical::Tp1MacPhysical>) {
-            _macPhysical = std::move(physicalLayer);
-#endif
-#if KNX_IP_TUNNELING
-        } else if constexpr (std::is_same_v<ConcretePhysical, physical::IpTunnelingPhysical>) {
-            _ipTunnelingPhysical = std::move(physicalLayer);
-#endif
-#if KNX_SECURE_IP_TUNNELING
-        } else if constexpr (std::is_same_v<ConcretePhysical, physical::IpSecureTunnelingPhysical>) {
-            _ipSecureTunnelingPhysical = std::move(physicalLayer);
-#endif
-#if KNX_FEATURE_NETIP
-        } else if constexpr (std::is_same_v<ConcretePhysical, physical::IpRoutingPhysical>) {
-            _ipRoutingPhysical = std::move(physicalLayer);
-#endif  // KNX_FEATURE_NETIP
-#if KNX_ENABLE_TEST_HOOKS
-        } else if constexpr (std::is_same_v<ConcretePhysical, testing::MockTp1Physical>) {
-            _testPhysical = std::move(physicalLayer);
+        } else if (_physical.mock) {
+            auto config = ownerDeliveredConfig();
+            config.enableRxTask = config.enableRxTask && !_physical.mock->polledReceive();
+            _dataLink.emplace(_platform, *_physical.mock, config);
 #endif
         } else {
-            static_assert(!sizeof(ConcretePhysical*), "Unsupported TP1 stack physical type");
+            return util::Result<void>::err(util::ErrorCode::InvalidParameter);
         }
     }
 
-    platform::Platform& _platform;
+    _dataLink->setReceiveReadyListener(_receiveReadyListener, _receiveReadyContext);
+    auto dlInit = _dataLink->init(ownAddress);
+    if (!dlInit) {
+        return dlInit;
+    }
+    // Asked for before init(), when there was no data link to tell.
+    if (_promiscuousMode.has_value()) {
+        _dataLink->setPromiscuousMode(*_promiscuousMode);
+    }
+
+    _dataLink->setGroupAddressView(groupAddresses, sorted, shared);
+
+    return util::Result<void>::ok();
+}
+
+void BusAccessStackPort::Medium::close()
+{
+    if (_dataLink) {
+        _dataLink->close();
+    }
+}
+
+void BusAccessStackPort::Medium::setGroupAddressView(std::span<const GroupAddress> groupAddresses, bool sorted,
+                                                     const util::SharedGroupAddressView& shared)
+{
+    if (_dataLink) {
+        _dataLink->setGroupAddressView(groupAddresses, sorted, shared);
+    }
+}
+
+util::Result<void> BusAccessStackPort::Medium::addGroupAddress(const GroupAddress& address)
+{
+    return _dataLink ? _dataLink->addGroupAddress(address) : util::Result<void>::ok();
+}
+
+void BusAccessStackPort::Medium::setBusPowerLostListener(void (*listener)(void*), void* context)
+{
 #if KNX_FEATURE_TP1
-    std::unique_ptr<physical::Tp1MacPhysical> _macPhysical;
+    if (_physical.tp1) {
+        _physical.tp1->setBusPowerLostListener(listener, context);
+    }
+#else
+    (void)listener;
+    (void)context;
 #endif
-#if KNX_IP_TUNNELING
-    std::unique_ptr<physical::IpTunnelingPhysical> _ipTunnelingPhysical;
-#endif
-#if KNX_SECURE_IP_TUNNELING
-    std::unique_ptr<physical::IpSecureTunnelingPhysical> _ipSecureTunnelingPhysical;
-#endif
-#if KNX_FEATURE_NETIP
-    std::unique_ptr<physical::IpRoutingPhysical> _ipRoutingPhysical;
-#endif
-#if KNX_ENABLE_TEST_HOOKS
-    std::unique_ptr<testing::MockTp1Physical> _testPhysical;
-#endif
-    std::unique_ptr<datalink::Tp1DataLinkLayer> _dataLink;
-    std::optional<datalink::PromiscuousMode> _promiscuousMode;
-    void (*_receiveReadyListener)(void*){nullptr};
-    void* _receiveReadyContext{nullptr};
-};
+}
+
+void BusAccessStackPort::Medium::setReceiveReadyListener(void (*listener)(void*), void* context)
+{
+    _receiveReadyListener = listener;
+    _receiveReadyContext = context;
+}
+
+util::Result<void> BusAccessStackPort::Medium::sendDataLinkFrame(const datalink::LDataFrame& frame)
+{
+    return _dataLink ? _dataLink->sendFrame(frame)
+                     : util::Result<void>::err(util::ErrorCode::InvalidParameter);
+}
+
+void BusAccessStackPort::Medium::processBackgroundWork()
+{
+    if (_dataLink) {
+        (void)_dataLink->processRxAvailable(0);
+    }
+}
+
+void BusAccessStackPort::Medium::setDataLinkPromiscuousMode(datalink::PromiscuousMode mode)
+{
+    _promiscuousMode = mode;
+    if (_dataLink) {
+        _dataLink->setPromiscuousMode(mode);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Construction and lifecycle
 // ---------------------------------------------------------------------------
 
+BusAccessStackPort::BusAccessStackPort(platform::Platform& platform, BusMedium medium)
+    : _platform(platform)
+    , _medium(platform, std::move(medium))
+{
 #if KNX_FEATURE_COUPLER
-BusAccessStackPort::BusAccessStackPort(platform::Platform& platform,
-                                       std::unique_ptr<Medium> primary,
-                                       std::unique_ptr<Medium> secondary)
-    : _platform(platform)
-    , _medium(std::move(primary))
     // A coupler's second medium is built now but only initialised in init(),
-    // once the individual address is known — the coupler's role depends on it.
-    , _secondaryMedium(std::move(secondary))
-{
-}
+    // once the individual address is known: the coupler's role depends on it.
+    if (auto secondary = _medium.takeSecondary()) {
+        _secondaryMedium = std::make_unique<Medium>(platform, std::move(*secondary));
+    }
 #endif
-
-BusAccessStackPort::BusAccessStackPort(platform::Platform& platform, std::unique_ptr<Medium> primary)
-    : _platform(platform)
-    , _medium(std::move(primary))
-{
 }
 
 BusAccessStackPort::~BusAccessStackPort() = default;
@@ -332,7 +284,7 @@ util::Result<void> BusAccessStackPort::initApplicationStack(datalink::Tp1DataLin
                                                             const IndividualAddress& ownAddress)
 {
     if (!_network) {
-        _network = std::make_unique<network::NetworkLayer>(dataLink);
+        _network.emplace(dataLink);
     }
     auto netInit = _network->init(ownAddress);
     if (!netInit) {
@@ -340,7 +292,7 @@ util::Result<void> BusAccessStackPort::initApplicationStack(datalink::Tp1DataLin
     }
 
     if (!_transport) {
-        _transport = std::make_unique<transport::TransportLayer>(*_network);
+        _transport.emplace(*_network);
     }
     // Gives the connection-oriented timers a real timebase, so the owner
     // loop's background-work pass retransmits unacknowledged data and
@@ -354,7 +306,7 @@ util::Result<void> BusAccessStackPort::initApplicationStack(datalink::Tp1DataLin
     }
 
     if (!_application) {
-        _application = std::make_unique<application::ApplicationLayer>(*_transport);
+        _application.emplace(*_transport);
     }
 #if KNX_SECURE_ENABLED
     _ownAddress = ownAddress;
@@ -402,10 +354,10 @@ util::Result<void> BusAccessStackPort::initCoupler(const IndividualAddress& ownA
         _coupler = std::make_unique<network::TwoPortCoupler>(primaryDataLink, *secondaryDataLink);
     }
 
-    auto* networkLayer = _network.get();
-    if (!networkLayer) {
+    if (!_network) {
         return util::Result<void>::err(util::ErrorCode::NotInitialized);
     }
+    auto* networkLayer = &*_network;
     _coupler->setLocalDeliveryCallback(
         [networkLayer](network::CouplerPort, const datalink::LDataFrame& frame) {
             networkLayer->deliverLocalFrame(frame);
@@ -421,12 +373,12 @@ util::Result<void> BusAccessStackPort::initCoupler(const IndividualAddress& ownA
 
 util::Result<void> BusAccessStackPort::init(const IndividualAddress& ownAddress)
 {
-    auto mediumInit = _medium->init(ownAddress, groupAddressView(), groupAddressViewSorted(), groupAddressSharedView());
+    auto mediumInit = _medium.init(ownAddress, groupAddressView(), groupAddressViewSorted(), groupAddressSharedView());
     if (mediumInit.isError()) {
         return mediumInit;
     }
 
-    auto* dataLink = _medium->dataLinkLayer();
+    auto* dataLink = _medium.dataLinkLayer();
     if (!dataLink) {
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
@@ -479,7 +431,7 @@ void BusAccessStackPort::close()
         _secondaryMedium->close();
     }
 #endif
-    _medium->close();
+    _medium.close();
 }
 
 void BusAccessStackPort::executePendingRestart()
@@ -513,7 +465,7 @@ util::Result<void> BusAccessStackPort::localMasterReset(application::EraseCode e
 
 bool BusAccessStackPort::permitsToolManagement(uint16_t objectType, uint16_t propertyId, bool write)
 {
-    return _application != nullptr
+    return _application.has_value()
         && _application->managementServer().permitsToolPropertyAccess(objectType, propertyId, write);
 }
 
@@ -530,7 +482,7 @@ bool BusAccessStackPort::permitsAnonymousManagement(application::APCIService ser
 
 util::Result<void> BusAccessStackPort::setOwnAddress(const IndividualAddress& ownAddress)
 {
-    auto* dataLink = _medium->dataLinkLayer();
+    auto* dataLink = _medium.dataLinkLayer();
     if (!dataLink) {
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
@@ -592,7 +544,7 @@ void BusAccessStackPort::setIndividualAddressUpdateCallback(
 
 void BusAccessStackPort::processBackgroundWork()
 {
-    _medium->processBackgroundWork();
+    _medium.processBackgroundWork();
     // The second port needs pumping on the same cadence, or traffic
     // arriving on it would only be seen when something else happened to
     // wake the stack.
@@ -608,7 +560,7 @@ void BusAccessStackPort::processBackgroundWork()
 
 util::Result<void> BusAccessStackPort::sendDataLinkFrame(const datalink::LDataFrame& frame)
 {
-    auto primaryResult = _medium->sendDataLinkFrame(frame);
+    auto primaryResult = _medium.sendDataLinkFrame(frame);
 
     // A coupler is reachable from both subnetworks, so its own telegrams
     // have to leave by both. Sending only on the primary would mean a
@@ -628,7 +580,7 @@ util::Result<void> BusAccessStackPort::sendDataLinkFrame(const datalink::LDataFr
 
 void BusAccessStackPort::setDataLinkPromiscuousMode(datalink::PromiscuousMode mode)
 {
-    _medium->setDataLinkPromiscuousMode(mode);
+    _medium.setDataLinkPromiscuousMode(mode);
 }
 
 void BusAccessStackPort::attachAddressTable(const objects::AddressTableObject& table)
@@ -662,7 +614,7 @@ void BusAccessStackPort::publishGroupAddresses()
     // store at a point where no frame is being filtered. An interrupt-side
     // matcher either reads the table through the shared view (which the table
     // guards around every change itself) or keeps a copy, replaced under its lock.
-    _medium->setGroupAddressView(groupAddressView(), groupAddressViewSorted(), groupAddressSharedView());
+    _medium.setGroupAddressView(groupAddressView(), groupAddressViewSorted(), groupAddressSharedView());
 #if KNX_FEATURE_COUPLER
     if (_secondaryMedium) {
         _secondaryMedium->setGroupAddressView(groupAddressView(), groupAddressViewSorted(), groupAddressSharedView());
@@ -687,7 +639,7 @@ util::Result<void> BusAccessStackPort::addGroupAddress(const GroupAddress& addre
         return util::ErrorCode::NotInitialized;
     }
 
-    auto primaryResult = _medium->addGroupAddress(address);
+    auto primaryResult = _medium.addGroupAddress(address);
     if (primaryResult.isError()) {
         return primaryResult;
     }
@@ -705,7 +657,7 @@ util::Result<void> BusAccessStackPort::addGroupAddress(const GroupAddress& addre
 util::Result<void> BusAccessStackPort::refreshMulticastMembership()
 {
 #if KNX_FEATURE_NETIP
-    if (auto* routing = _medium->ipRoutingPhysical()) {
+    if (auto* routing = _medium.ipRoutingPhysical()) {
         return routing->refreshMulticastMembership();
     }
 #endif
@@ -715,7 +667,7 @@ util::Result<void> BusAccessStackPort::refreshMulticastMembership()
 LinkDiagnostics BusAccessStackPort::linkDiagnostics() const
 {
     LinkDiagnostics out;
-    if (const auto* dataLink = _medium->dataLinkLayer()) {
+    if (const auto* dataLink = _medium.dataLinkLayer()) {
         const auto stats = dataLink->getStatistics();
         out.rxFrames = stats.rxFrames;
         out.rxFilterDropped = stats.filterDropped;
@@ -726,7 +678,7 @@ LinkDiagnostics BusAccessStackPort::linkDiagnostics() const
 #if KNX_FEATURE_NETIP
     // Only a routing port keeps these; every other medium leaves them zero,
     // which is the honest answer rather than a fabricated one.
-    if (const auto* routing = _medium->ipRoutingPhysical()) {
+    if (const auto* routing = _medium.ipRoutingPhysical()) {
         const auto link = routing->linkStatistics();
         out.mediumDatagramsReceived = link.datagramsReceived;
         out.mediumDatagramsDropped = link.datagramsDropped;
@@ -760,7 +712,7 @@ void BusAccessStackPort::configureSecurity()
 
     if (!_secureAl) {
         auto& platform = _platform;
-        _secureAl = std::make_unique<security::SecureApplicationLayer>(
+        _secureAl.emplace(
             *securityObject,
             [&platform]() { return platform.millis(); },
             [&platform](std::span<uint8_t> out) { platform.randomBytes(out); });
@@ -785,7 +737,7 @@ void BusAccessStackPort::configureSecurity()
     // does not go back through the TX transform (the APDU is already
     // secured). Sending it straight to the transport keeps the response on
     // the communication mode the request arrived on, as §5.3.2 requires.
-    auto* transport = _transport.get();
+    auto* transport = &*_transport;
     _secureAl->setTpciResolver([transport](const security::SecureFrameInfo& info) -> uint8_t {
         if (!info.connected || info.destinationType != AddressType::Individual) {
             return 0;
@@ -950,16 +902,12 @@ void BusAccessStackPort::setInboundCallback(InboundCallback callback)
 
 void BusAccessStackPort::setBusPowerLostListener(void (*listener)(void*), void* context)
 {
-    if (_medium) {
-        _medium->setBusPowerLostListener(listener, context);
-    }
+    _medium.setBusPowerLostListener(listener, context);
 }
 
 void BusAccessStackPort::setReceiveReadyListener(void (*listener)(void*), void* context)
 {
-    if (_medium) {
-        _medium->setReceiveReadyListener(listener, context);
-    }
+    _medium.setReceiveReadyListener(listener, context);
 #if KNX_FEATURE_COUPLER
     if (_secondaryMedium) {
         _secondaryMedium->setReceiveReadyListener(listener, context);
@@ -969,7 +917,7 @@ void BusAccessStackPort::setReceiveReadyListener(void (*listener)(void*), void* 
 
 size_t BusAccessStackPort::receivedFramesWaiting() const
 {
-    size_t waiting = (_medium && _medium->receiveReady()) ? 1u : 0u;
+    size_t waiting = _medium.receiveReady() ? 1u : 0u;
 #if KNX_FEATURE_COUPLER
     if (_secondaryMedium && _secondaryMedium->receiveReady()) {
         ++waiting;
@@ -1114,76 +1062,76 @@ bool BusAccessStackPort::programmingModeEnabled() const
 // Factories
 // ---------------------------------------------------------------------------
 
-namespace {
-
-template <typename PhysicalT>
-std::unique_ptr<BusAccessStackPort> makeStackPort(platform::Platform& platform,
-                                                  std::unique_ptr<PhysicalT> physicalLayer)
-{
-    return std::make_unique<BusAccessStackPort>(
-        platform,
-        std::make_unique<BusAccessStackPort::Medium>(platform, std::move(physicalLayer)));
-}
-
-} // namespace
-
 #if KNX_FEATURE_TP1
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::Tp1MacPhysical> physicalLayer)
+BusMedium createTp1StackPort(platform::Platform& platform,
+                             std::unique_ptr<physical::Tp1MacPhysical> physicalLayer)
 {
-    return makeStackPort(platform, std::move(physicalLayer));
+    (void)platform;
+    BusMedium medium;
+    medium.tp1 = std::move(physicalLayer);
+    return medium;
 }
 
 #if KNX_FEATURE_COUPLER
-std::unique_ptr<BusAccessStackPort> createTp1CouplerStackPort(
-    platform::Platform& platform,
-    std::unique_ptr<physical::Tp1MacPhysical> primaryPhysical,
-    std::unique_ptr<physical::Tp1MacPhysical> secondaryPhysical)
+BusMedium createTp1CouplerStackPort(platform::Platform& platform,
+                                    std::unique_ptr<physical::Tp1MacPhysical> primaryPhysical,
+                                    std::unique_ptr<physical::Tp1MacPhysical> secondaryPhysical)
 {
-    return std::make_unique<BusAccessStackPort>(
-        platform,
-        std::make_unique<BusAccessStackPort::Medium>(platform, std::move(primaryPhysical)),
-        std::make_unique<BusAccessStackPort::Medium>(platform, std::move(secondaryPhysical)));
+    BusMedium medium = createTp1StackPort(platform, std::move(primaryPhysical));
+    medium.secondary =
+        std::make_unique<BusMedium>(createTp1StackPort(platform, std::move(secondaryPhysical)));
+    return medium;
 }
 #endif
 
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::Tp1MediumBackend> mediumBackend)
+BusMedium createTp1StackPort(platform::Platform& platform,
+                             std::unique_ptr<physical::Tp1MediumBackend> mediumBackend)
 {
-    return makeStackPort(platform, std::move(mediumBackend));
+    auto mac = std::make_unique<physical::Tp1MacPhysical>(std::move(mediumBackend));
+    // The MAC measures its own timeouts. Without the platform it falls
+    // back to the host's system clock, which a bare-metal target lacks.
+    mac->setTimingPlatform(&platform);
+    return createTp1StackPort(platform, std::move(mac));
 }
 #endif  // KNX_FEATURE_TP1
 
 #if KNX_IP_TUNNELING
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::IpTunnelingPhysical> physicalLayer)
+BusMedium createTp1StackPort(platform::Platform& /*platform*/,
+                             std::unique_ptr<physical::IpTunnelingPhysical> physicalLayer)
 {
-    return makeStackPort(platform, std::move(physicalLayer));
+    BusMedium medium;
+    medium.ipTunneling = std::move(physicalLayer);
+    return medium;
 }
 #endif
 
 #if KNX_SECURE_IP_TUNNELING
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::IpSecureTunnelingPhysical> physicalLayer)
+BusMedium createTp1StackPort(platform::Platform& /*platform*/,
+                             std::unique_ptr<physical::IpSecureTunnelingPhysical> physicalLayer)
 {
-    return makeStackPort(platform, std::move(physicalLayer));
+    BusMedium medium;
+    medium.ipSecureTunneling = std::move(physicalLayer);
+    return medium;
 }
 #endif
 
 #if KNX_FEATURE_NETIP
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::IpRoutingPhysical> physicalLayer)
+BusMedium createTp1StackPort(platform::Platform& /*platform*/,
+                             std::unique_ptr<physical::IpRoutingPhysical> physicalLayer)
 {
-    return makeStackPort(platform, std::move(physicalLayer));
+    BusMedium medium;
+    medium.ipRouting = std::move(physicalLayer);
+    return medium;
 }
 #endif  // KNX_FEATURE_NETIP
 
 #if KNX_ENABLE_TEST_HOOKS
-std::unique_ptr<BusAccessStackPort> detail::createTp1MockTestStackPort(
-    platform::Platform& platform,
-    std::unique_ptr<testing::MockTp1Physical> physicalLayer)
+BusMedium detail::createTp1MockTestStackPort(platform::Platform& /*platform*/,
+                                             std::unique_ptr<testing::MockTp1Physical> physicalLayer)
 {
-    return makeStackPort(platform, std::move(physicalLayer));
+    BusMedium medium;
+    medium.mock = std::move(physicalLayer);
+    return medium;
 }
 #endif
 

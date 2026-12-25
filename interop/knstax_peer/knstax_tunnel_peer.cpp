@@ -322,7 +322,7 @@ int main(int argc, char** argv)
     // Network interface is required for TCP secure tunneling.
     knx::platform::LinuxPlatform platform;
 
-    std::unique_ptr<BusAccessStackPort> stackPort;
+    BusMedium stackPort;
 
 #if KNX_SECURE_ENABLED
     if (args.ipSecure) {

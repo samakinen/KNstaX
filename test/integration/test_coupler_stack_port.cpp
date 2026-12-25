@@ -47,7 +47,7 @@ constexpr uint16_t ia(uint8_t area, uint8_t line, uint8_t device)
 
 /// Two ports over null backends: enough to exercise assembly, addressing and
 /// Router Object binding without needing a bus on either side.
-std::unique_ptr<BusAccessStackPort> makeCouplerStackPort(platform::Platform& platform)
+BusMedium makeCouplerMedium(platform::Platform& platform)
 {
     return createTp1CouplerStackPort(
         platform,
@@ -57,7 +57,7 @@ std::unique_ptr<BusAccessStackPort> makeCouplerStackPort(platform::Platform& pla
             std::make_unique<physical::NullTp1MediumBackend>()));
 }
 
-std::unique_ptr<BusAccessStackPort> makeOrdinaryStackPort(platform::Platform& platform)
+BusMedium makeOrdinaryMedium(platform::Platform& platform)
 {
     return createTp1StackPort(platform,
                               std::make_unique<physical::Tp1MacPhysical>(
@@ -81,16 +81,15 @@ void tearDown(void) { clearCouplerStore(); }
 void test_a_coupler_stack_port_exposes_its_coupler(void)
 {
     platform::LinuxPlatform platform;
-    auto stackPort = makeCouplerStackPort(platform);
-    TEST_ASSERT_NOT_NULL(stackPort.get());
+    BusAccessStackPort stackPort(platform, makeCouplerMedium(platform));
 
     // Before init() there is no coupler: its role depends on the individual
     // address, which is not known until then.
-    TEST_ASSERT_NULL(stackPort->coupler());
+    TEST_ASSERT_NULL(stackPort.coupler());
 
-    TEST_ASSERT_TRUE(stackPort->init(IndividualAddress(ia(1, 1, 0))).isOk());
+    TEST_ASSERT_TRUE(stackPort.init(IndividualAddress(ia(1, 1, 0))).isOk());
 
-    auto* coupler = stackPort->coupler();
+    auto* coupler = stackPort.coupler();
     TEST_ASSERT_NOT_NULL(coupler);
     TEST_ASSERT_EQUAL(static_cast<int>(network::CouplerRole::LineCoupler),
                       static_cast<int>(coupler->role()));
@@ -102,9 +101,9 @@ void test_an_ordinary_stack_port_has_no_coupler(void)
     // The discriminator the rest of the stack relies on: asking an end device
     // for its coupler must be answerable, not undefined.
     platform::LinuxPlatform platform;
-    auto stackPort = makeOrdinaryStackPort(platform);
-    TEST_ASSERT_TRUE(stackPort->init(IndividualAddress(ia(1, 1, 5))).isOk());
-    TEST_ASSERT_NULL(stackPort->coupler());
+    BusAccessStackPort stackPort(platform, makeOrdinaryMedium(platform));
+    TEST_ASSERT_TRUE(stackPort.init(IndividualAddress(ia(1, 1, 5))).isOk());
+    TEST_ASSERT_NULL(stackPort.coupler());
 }
 
 void test_the_role_follows_the_address_ets_assigns(void)
@@ -113,16 +112,16 @@ void test_the_role_follows_the_address_ets_assigns(void)
     // address and ETS moves it. The routing role has to move with it, or the
     // device would answer to the new address while routing for the old one.
     platform::LinuxPlatform platform;
-    auto stackPort = makeCouplerStackPort(platform);
-    TEST_ASSERT_TRUE(stackPort->init(IndividualAddress(ia(1, 1, 0))).isOk());
+    BusAccessStackPort stackPort(platform, makeCouplerMedium(platform));
+    TEST_ASSERT_TRUE(stackPort.init(IndividualAddress(ia(1, 1, 0))).isOk());
     TEST_ASSERT_EQUAL(static_cast<int>(network::CouplerRole::LineCoupler),
-                      static_cast<int>(stackPort->coupler()->role()));
+                      static_cast<int>(stackPort.coupler()->role()));
 
     // Promoted to a backbone coupler.
-    TEST_ASSERT_TRUE(stackPort->setOwnAddress(IndividualAddress(ia(2, 0, 0))).isOk());
+    TEST_ASSERT_TRUE(stackPort.setOwnAddress(IndividualAddress(ia(2, 0, 0))).isOk());
     TEST_ASSERT_EQUAL(static_cast<int>(network::CouplerRole::BackboneCoupler),
-                      static_cast<int>(stackPort->coupler()->role()));
-    TEST_ASSERT_EQUAL_HEX16(ia(2, 0, 0), stackPort->coupler()->ownAddress().raw);
+                      static_cast<int>(stackPort.coupler()->role()));
+    TEST_ASSERT_EQUAL_HEX16(ia(2, 0, 0), stackPort.coupler()->ownAddress().raw);
 }
 
 void test_an_uncommissioned_coupler_falls_back_to_repeater(void)
@@ -131,10 +130,10 @@ void test_an_uncommissioned_coupler_falls_back_to_repeater(void)
     // repeater keeps traffic flowing; guessing a subnetwork would silently
     // route against the wrong one.
     platform::LinuxPlatform platform;
-    auto stackPort = makeCouplerStackPort(platform);
-    TEST_ASSERT_TRUE(stackPort->init(IndividualAddress(ia(0, 0, 255))).isOk());
+    BusAccessStackPort stackPort(platform, makeCouplerMedium(platform));
+    TEST_ASSERT_TRUE(stackPort.init(IndividualAddress(ia(0, 0, 255))).isOk());
     TEST_ASSERT_EQUAL(static_cast<int>(network::CouplerRole::Repeater),
-                      static_cast<int>(stackPort->coupler()->role()));
+                      static_cast<int>(stackPort.coupler()->role()));
 }
 
 void test_the_router_object_binds_to_the_couplers_own_filter_table(void)
@@ -143,10 +142,7 @@ void test_the_router_object_binds_to_the_couplers_own_filter_table(void)
     // table. ETS would download filter entries successfully, the coupler would
     // report success, and no forwarding decision would ever consult them.
     platform::LinuxPlatform platform;
-    auto stackPort = makeCouplerStackPort(platform);
-    auto* stackPortRaw = stackPort.get();
-
-    BusAccessUnit bau(platform, std::move(stackPort));
+    BusAccessUnit bau(platform, makeCouplerMedium(platform));
     TEST_ASSERT_TRUE(bau.init(IndividualAddress(ia(1, 1, 0)), "knx_coupler_test", 1).isOk());
 
     // No filter table supplied on purpose: it must come from the coupler.
@@ -154,7 +150,7 @@ void test_the_router_object_binds_to_the_couplers_own_filter_table(void)
     TEST_ASSERT_TRUE(bau.management().configureRouterRole(config).isOk());
     TEST_ASSERT_TRUE(bau.management().hasRouterRole());
 
-    auto* coupler = stackPortRaw->coupler();
+    auto* coupler = bau.link().coupler();
     TEST_ASSERT_NOT_NULL(coupler);
 
     // Writing through the coupler's table must be visible to the routing
@@ -171,7 +167,7 @@ void test_configure_router_role_still_refuses_on_a_non_coupler(void)
     // asks for a Router Object without supplying a filter table is declaring
     // routing it cannot perform.
     platform::LinuxPlatform platform;
-    BusAccessUnit bau(platform, makeOrdinaryStackPort(platform));
+    BusAccessUnit bau(platform, makeOrdinaryMedium(platform));
     TEST_ASSERT_TRUE(bau.init(IndividualAddress(ia(1, 1, 5)), "knx_coupler_test", 1).isOk());
 
     BusAccessUnit::RouterRoleConfig config;
@@ -184,14 +180,11 @@ void test_downloaded_coupler_configuration_reaches_the_policy(void)
     // Object; a write through the property services reaches the policy at
     // once, with no syncRouterRoutingConfig() call from the product.
     platform::LinuxPlatform platform;
-    auto stackPort = makeCouplerStackPort(platform);
-    auto* stackPortRaw = stackPort.get();
-
-    BusAccessUnit bau(platform, std::move(stackPort));
+    BusAccessUnit bau(platform, makeCouplerMedium(platform));
     TEST_ASSERT_TRUE(bau.init(IndividualAddress(ia(1, 1, 0)), "knx_coupler_test", 1).isOk());
     TEST_ASSERT_TRUE(bau.management().configureRouterRole({}).isOk());
 
-    auto* coupler = stackPortRaw->coupler();
+    auto* coupler = bau.link().coupler();
     TEST_ASSERT_NOT_NULL(coupler);
 
     // The seeded defaults are the specification's, and they must already be in
@@ -221,13 +214,10 @@ void test_filter_table_load_state_drives_the_routing_policy(void)
     // load state but Loaded. The Router Object's PID_LOAD_STATE_CONTROL is
     // a property write; the coupler has to follow it.
     platform::LinuxPlatform platform;
-    auto stackPort = makeCouplerStackPort(platform);
-    auto* stackPortRaw = stackPort.get();
-
-    BusAccessUnit bau(platform, std::move(stackPort));
+    BusAccessUnit bau(platform, makeCouplerMedium(platform));
     TEST_ASSERT_TRUE(bau.init(IndividualAddress(ia(1, 1, 0)), "knx_coupler_test", 1).isOk());
     TEST_ASSERT_TRUE(bau.management().configureRouterRole({}).isOk());
-    auto* coupler = stackPortRaw->coupler();
+    auto* coupler = bau.link().coupler();
     auto* load = bau.management().filterTableLoadControl();
     TEST_ASSERT_NOT_NULL(coupler);
     TEST_ASSERT_NOT_NULL(load);
@@ -257,22 +247,19 @@ constexpr const char* kNamespace = "knx_coupler_test";
 /// starts it: init(), then the router role.
 struct CouplerDevice {
     platform::LinuxPlatform platform;
-    BusAccessStackPort* port{nullptr};
     std::unique_ptr<BusAccessUnit> bau;
 
     CouplerDevice()
     {
-        auto stackPort = makeCouplerStackPort(platform);
-        port = stackPort.get();
-        bau = std::make_unique<BusAccessUnit>(platform, std::move(stackPort));
+        bau = std::make_unique<BusAccessUnit>(platform, makeCouplerMedium(platform));
         TEST_ASSERT_TRUE(bau->init(IndividualAddress(ia(1, 1, 0)), kNamespace, 1).isOk());
         TEST_ASSERT_TRUE(bau->management().configureRouterRole({}).isOk());
-        TEST_ASSERT_NOT_NULL(port->coupler());
+        TEST_ASSERT_NOT_NULL(bau->link().coupler());
         TEST_ASSERT_NOT_NULL(load());
     }
     ~CouplerDevice() { bau->close(); }
 
-    network::TwoPortCoupler& coupler() { return *port->coupler(); }
+    network::TwoPortCoupler& coupler() { return *bau->link().coupler(); }
     network::FilterTableLoadControl* load() { return bau->management().filterTableLoadControl(); }
 
     void loadEvent(std::initializer_list<uint8_t> block)

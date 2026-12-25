@@ -10,10 +10,11 @@
  * group-object runtime, is in go_diagnostics.cpp.
  */
 
-#include "device_management.hpp"
+#include "knx/bau/bau.hpp"
+#include "knx/bau/detail/device_management.hpp"
 
-#include "device_model.hpp"
-#include "group_runtime.hpp"
+#include "knx/bau/detail/device_model.hpp"
+#include "knx/bau/detail/group_runtime.hpp"
 
 #include "knx/application/function_property_services.hpp"
 #include "knx/application/network_parameter_service.hpp"
@@ -1575,6 +1576,17 @@ bool ConstManagementControl::commissioningModeEnabled() const { return _manageme
 bool ConstManagementControl::hasRouterRole() const { return _management.hasRouterRole(); }
 #endif
 #if KNX_FEATURE_REFERENCE_OBJECTS
+std::vector<uint8_t> ConstManagementControl::referenceObjectPropertyValue(InterfaceObjectType objectType,
+                                                                          application::PropertyID propertyId) const
+{
+    return _management.model().referenceObjectPropertyValue(objectType, propertyId);
+}
+util::Result<size_t> ConstManagementControl::copyReferenceObjectProperty(InterfaceObjectType objectType,
+                                                                         application::PropertyID propertyId,
+                                                                         std::span<uint8_t> out) const
+{
+    return _management.model().copyReferenceObjectProperty(objectType, propertyId, out);
+}
 const std::vector<InterfaceObjectType>& ConstManagementControl::referenceInterfaceObjectTypes() const
 {
     return _management.model().referenceObjectTypes();

@@ -1,6 +1,6 @@
 # Design: the device as one object
 
-**Status:** step 1 done; steps 2–4 proposed. Continues P6 of
+**Status:** steps 1 and 2 done; steps 3 and 4 proposed. Continues P6 of
 [memory-reductions.md](memory-reductions.md) (R9, R10 and the part of R5 that is ownership).
 
 ## 1. The problem
@@ -88,3 +88,24 @@ code still allocates.
   compared with null, the device object's description, which no property read, and three
   connection table functions.
 - **Order information** is a view of the product's text instead of a copy.
+
+### Step 2
+
+Compared with step 1:
+
+| | `tp1-small` M3 | `tp1-small` secure M3 | `tp1-standard` M4 |
+|---|---:|---:|---:|
+| Allocations | 18 → 8 | 20 → 9 | 18 → 8 |
+| Static RAM + heap | 7 102 → 7 046 B | 8 898 → 8 834 B | 10 745 → 10 689 B |
+| Flash, KNstaX | 74 805 → 75 129 B | 96 797 → 97 403 B | 88 106 → 88 612 B |
+
+- **Flash grows by 300 to 600 B.** Members far into a large object need longer instructions to
+  reach, and the destructors of the parts are separate functions now. Step 4 stops linking the
+  destructors.
+- **`BusMedium`** is what the `create*StackPort()` functions return: the physical layer, or a
+  coupler's two. The device builds its lower stack in place from it, because the layers refer to
+  each other and cannot be moved. Product code that passes the result on compiles unchanged.
+- **A coupler's second medium and routing engine stay allocated.** An ordinary device in a build
+  that supports couplers would otherwise carry their RAM.
+- **Read-only access is checked now.** A `const` device used to hand out a modifiable one through
+  its pointer. The read-only views gained the three accessors that had relied on it.

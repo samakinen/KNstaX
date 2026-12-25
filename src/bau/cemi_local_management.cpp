@@ -7,8 +7,9 @@
  *        interface objects, for KNXnet/IP Device Management (03_08_03).
  */
 
-#include "device_management.hpp"
-#include "device_model.hpp"
+#include "knx/bau/bau.hpp"
+#include "knx/bau/detail/device_management.hpp"
+#include "knx/bau/detail/device_model.hpp"
 
 #include "knx/objects/interface_object_manager.hpp"
 #include "knx/util/log.hpp"

@@ -78,8 +78,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
   transport layer's callback gets a `TDataIndication` and the data link layer's
   an `LDataFrame&`, both lent for the call: copy what you keep. The transforms
   are `TxTransform` and `RxTransform`.
-- **The device is built in half as many allocations** and 3 KiB less flash
-  (`tp1-small`). `KNX_TRANSPORT_CONNECTIONS` (1) says how many transport
+- **The device is one object**: 8 allocations in place of 40, and close to
+  3 KiB less flash (`tp1-small`). The `create*StackPort()` functions return a
+  `BusMedium` in place of a `std::unique_ptr<BusAccessStackPort>`; code that
+  passes the result on needs no change. The read-only views of a `const`
+  device no longer lead to the modifiable ones. `KNX_TRANSPORT_CONNECTIONS` (1) says how many transport
   connections it accepts at once; `ConnectionTable::init()` takes no number.
   `DeviceObject::setOrderInfo()` keeps a view of the text, which must outlive
   the device, and `setSerialNumber()` refuses anything but six octets.

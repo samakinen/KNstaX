@@ -11,6 +11,11 @@
 #pragma once
 
 #include "knx/types.hpp"
+#include "knx/bau/bau_types.hpp"
+#include "knx/bau/stack_port.hpp"
+#include "knx/bau/detail/device_management.hpp"
+#include "knx/bau/detail/device_model.hpp"
+#include "knx/bau/detail/group_runtime.hpp"
 #include "knx/objects/product_interface_object.hpp"
 #include "knx/objects/device_object.hpp"
 #include "knx/objects/address_table_object.hpp"
@@ -52,14 +57,6 @@
 #include <vector>
 
 namespace knx {
-namespace platform {
-class Queue;
-}
-
-namespace testing {
-class MockTp1Physical;
-}
-
 namespace network {
 class FilterTable;
 class FilterTableLoadControl;
@@ -69,13 +66,6 @@ class TwoPortCoupler;
 
 namespace bau {
 
-class BusAccessStackPort;
-
-// The three components the BAU is composed of (private headers in src/bau/).
-class DeviceModel;
-class GroupRuntime;
-class DeviceManagement;
-
 // Facet views over those components; defined after BusAccessUnit.
 class TransmissionControl;
 class ConstTransmissionControl;
@@ -83,53 +73,6 @@ class ManagementControl;
 class ConstManagementControl;
 class LinkAccess;
 class ConstLinkAccess;
-
-/**
- * @brief Callback for group value write routed to a specific communication object.
- *
- * This is the preferred callback for ETS-commissioned devices.  The
- * GroupObjectIndex identifies the communication object declared by the
- * firmware; the data is the raw APDU payload.
- */
-using GroupObjectWriteCallback = util::InplaceFunction<void(GroupObjectIndex, std::span<const uint8_t>), ::knx::config::callbackBytes(64)>;
-
-/**
- * @brief Callback for group value read routed to a specific communication object.
- */
-using GroupObjectReadCallback = util::InplaceFunction<void(GroupObjectIndex), ::knx::config::callbackBytes(32)>;
-
-/**
- * @brief A snapshot of what the lower stack has seen arrive
- *
- * Deliberately one struct spanning two layers. The question it answers —
- * "is anything reaching this device at all?" — cannot be answered from either
- * layer alone: the medium counts datagrams, the data link counts the frames it
- * recognised out of them, and a device that is being addressed but not answering
- * looks entirely different depending on which of the two has stopped moving.
- */
-struct LinkDiagnostics {
-    /// Data link: frames addressed to this device and delivered upward.
-    uint32_t rxFrames{0};
-    /// Data link: frames that arrived and were not for this device. Movement
-    /// here with none in rxFrames means the bus is live and the address filter
-    /// is not matching.
-    uint32_t rxFilterDropped{0};
-    /// Data link: frames lost for want of a receive buffer. Always 0 since the
-    /// data link layer decodes into one receive frame (no pool to exhaust).
-    uint32_t rxPoolDropped{0};
-    /// Data link: frames that failed to decode.
-    uint32_t rxDecodeFailed{0};
-
-    /// Medium: datagrams read off the socket (KNXnet/IP ports only).
-    uint64_t mediumDatagramsReceived{0};
-    /// Medium: datagrams discarded because the inbound queue was full.
-    uint64_t mediumDatagramsDropped{0};
-    /// Medium: multicast group memberships re-issued after a long silence.
-    uint64_t multicastRefreshes{0};
-    /// Medium: milliseconds since the last datagram arrived. Grows without
-    /// bound on a device the group is no longer being delivered to.
-    uint32_t msSinceLastInbound{0};
-};
 
 /**
  * @brief Base Bus Access Unit
@@ -146,55 +89,18 @@ struct LinkDiagnostics {
  */
 class BusAccessUnit {
 public:
-    struct OwnerWorkHint {
-        size_t pendingLoopWorkItems{0};
-        size_t pendingDeferredWorkItems{0};
-        std::optional<uint32_t> maxSleepMs{};
-
-        bool hasImmediateWork() const {
-            return pendingLoopWorkItems > 0u || pendingDeferredWorkItems > 0u;
-        }
-
-        bool shouldCallLoop() const {
-            return pendingLoopWorkItems > 0u;
-        }
-    };
-
-    using WorkAvailableCallback = util::InplaceFunction<void(), ::knx::config::callbackBytes(32)>;
-
-    using TransmissionProgressState = util::OperationProgressState;
-
-    enum class MessageKind : uint8_t {
-        Unknown = 0,
-        GroupValueWrite,
-        GroupValueRead,
-        GroupValueResponse,
-    };
-
-    struct TransmissionOutcome {
-        GroupAddress destination;
-        MessageKind kind{MessageKind::Unknown};
-        AddressType destinationType;
-        util::ErrorCode result;
-        uint8_t attempts{0};
-    };
-
-    struct TransmissionOptions {
-        uint8_t maxAttempts{1};
-        bool retryOnBusy{true};
-        bool retryOnTimeout{true};
-        bool retryOnTransmissionFailed{false};
-    };
-
-    enum class AutoResponseMode : uint8_t {
-        Immediate = 0,
-        Deferred,
-    };
+    using OwnerWorkHint = ::knx::bau::OwnerWorkHint;
+    using WorkAvailableCallback = ::knx::bau::WorkAvailableCallback;
+    using TransmissionProgressState = ::knx::bau::TransmissionProgressState;
+    using MessageKind = ::knx::bau::MessageKind;
+    using TransmissionOutcome = ::knx::bau::TransmissionOutcome;
+    using TransmissionOptions = ::knx::bau::TransmissionOptions;
+    using AutoResponseMode = ::knx::bau::AutoResponseMode;
 
     explicit BusAccessUnit(platform::Platform& platform,
                            std::unique_ptr<physical::Tp1MediumBackend> mediumBackend);
     explicit BusAccessUnit(platform::Platform& platform,
-                           std::unique_ptr<BusAccessStackPort> stackPort);
+                           BusMedium medium);
     virtual ~BusAccessUnit();
 
     // Neither copyable nor movable: callbacks capturing
@@ -398,7 +304,7 @@ public:
     // Monotonic millisecond time source used to drive per-object cyclic sends,
     // min-interval floors, and the telegram rate limiter. Without it (default),
     // those time-based behaviours are inert and every publish is sent at once.
-    using TimeSourceFn = util::InplaceFunction<uint32_t(), ::knx::config::callbackBytes(32)>;
+    using TimeSourceFn = ::knx::bau::TimeSourceFn;
     void setTimeSource(TimeSourceFn timeSource);
 
     /// Configure the global outbound-telegram rate limiter. Shapes only the
@@ -455,57 +361,7 @@ public:
     ConstLinkAccess link() const;
 
 #if KNX_FEATURE_COUPLER
-    /**
-     * @brief Declares this device a line/backbone coupler and publishes the
-     *        Router Object (Interface Object Type 6).
-     *
-     * Opt-in on purpose. A plain end device that advertised a Router Object
-     * would be telling ETS it performs routing it does not perform, and the
-     * integrator would configure a filter table that nothing consults. Call
-     * this only from a runtime that actually forwards frames between two
-     * ports.
-     *
-     * The supplied filter table becomes the live target of
-     * PID_ROUTETABLE_CONTROL, so an ETS filter-table download takes effect on
-     * the same table the coupler consults. It must outlive the BAU.
-     *
-     * Call before init(); the object is registered and seeded during init().
-     */
-    struct RouterRoleConfig {
-        /// The coupler's own filter table. Required — without it the Router
-        /// Object would be configurable but inert.
-        network::FilterTable* filterTable{nullptr};
-
-        /// PID_MEDIUM: the medium on the secondary (sub-line) side.
-        /// 0 = TP1, 1 = PL110, 2 = RF, 5 = KNXnet/IP (03/05/01 §4.2.x).
-        uint8_t subMedium{0};
-
-        /// PID_MAX_APDU_LENGTH the coupler can forward.
-        uint16_t maxRoutedApduLength{254};
-
-        /// PID_HOP_COUNT applied to forwarded frames.
-        uint8_t hopCount{6};
-
-        /// PID_L2_COUPLER_TYPE bit 0: 1 = the coupler supports the "coupler
-        /// mode" behaviour of PID_MAIN_LCCONFIG's PHYS_ROUT setting.
-        uint8_t l2CouplerType{0x01};
-
-        /// PID_FILTER_TABLE_USE: whether the filter table is consulted at all.
-        bool filterTableInUse{true};
-
-        /**
-         * The live routing policy, if the coupler has one.
-         *
-         * When set, PID_MAIN_LCCONFIG / PID_SUB_LCCONFIG /
-         * PID_MAIN_LCGRPCONFIG / PID_SUB_LCGRPCONFIG are seeded *from* the
-         * policy rather than from fixed defaults, and a write to one of them
-         * (ETS's download) is applied to it at once; @ref
-         * syncRouterRoutingConfig() does the same on demand. Without it those four properties are readable and writable
-         * but change nothing, which is the state ETS cannot detect and the
-         * integrator cannot debug.
-         */
-        network::CouplerRoutingPolicy* routingPolicy{nullptr};
-    };
+    using RouterRoleConfig = ::knx::bau::RouterRoleConfig;
 #endif  // KNX_FEATURE_COUPLER
 
 private:
@@ -539,11 +395,12 @@ private:
     objects::SecurityInterfaceObject _securityObject;
 #endif
 
-    std::unique_ptr<BusAccessStackPort> _stackPort;
-    // Constructed in this order, each from the ones before it; never null.
-    std::unique_ptr<DeviceModel> _model;
-    std::unique_ptr<GroupRuntime> _groups;
-    std::unique_ptr<DeviceManagement> _management;
+    // Constructed in this order, each from the ones before it.
+    std::optional<BusAccessStackPort> _port;
+    BusAccessStackPort* const _stackPort;  ///< _port, or null without a medium
+    DeviceModel _model;
+    GroupRuntime _groups;
+    DeviceManagement _management;
 
     bool _initialized{false};
 };
@@ -668,7 +525,7 @@ public:
      * stack (retained output states, counters, its own settings) to
      * ex-factory as well. It must finish its work before returning.
      */
-    using FactoryResetCallback = util::InplaceFunction<void(), ::knx::config::callbackBytes(16)>;
+    using FactoryResetCallback = ::knx::bau::FactoryResetCallback;
     void setFactoryResetCallback(FactoryResetCallback callback);
 
 #if KNX_FEATURE_COUPLER
@@ -720,7 +577,7 @@ public:
      *
      * The key is 16 octets; an all-zero value means secure routing is off.
      */
-    using BackboneKeyCallback = util::InplaceFunction<void(std::span<const uint8_t> key), ::knx::config::callbackBytes(64)>;
+    using BackboneKeyCallback = ::knx::bau::BackboneKeyCallback;
     void setBackboneKeyCallback(BackboneKeyCallback callback);
 
     /**
@@ -738,8 +595,7 @@ public:
      *
      * Return false to refuse; the client is told with E_ERROR.
      */
-    using SecuredServiceFamilyCallback =
-        util::InplaceFunction<bool(uint8_t serviceFamilyId, uint8_t securityVersion), ::knx::config::callbackBytes(64)>;
+    using SecuredServiceFamilyCallback = ::knx::bau::SecuredServiceFamilyCallback;
     void setSecuredServiceFamilyCallback(SecuredServiceFamilyCallback callback);
 
     /// The security version currently configured for a KNXnet/IP service
@@ -778,7 +634,7 @@ public:
      * The new group is not to be joined here (§2.5.17 above): the receiver of
      * this is the multicast timer synchronisation, which E11 restarts (A7).
      */
-    using RoutingMulticastAddressCallback = util::InplaceFunction<void(IpAddress address), ::knx::config::callbackBytes(32)>;
+    using RoutingMulticastAddressCallback = ::knx::bau::RoutingMulticastAddressCallback;
     void setRoutingMulticastAddressCallback(RoutingMulticastAddressCallback callback);
 
     /**
@@ -872,6 +728,11 @@ public:
 #endif
 #if KNX_FEATURE_REFERENCE_OBJECTS
     const std::vector<InterfaceObjectType>& referenceInterfaceObjectTypes() const;
+    std::vector<uint8_t> referenceObjectPropertyValue(InterfaceObjectType objectType,
+                                                      application::PropertyID propertyId) const;
+    util::Result<size_t> copyReferenceObjectProperty(InterfaceObjectType objectType,
+                                                     application::PropertyID propertyId,
+                                                     std::span<uint8_t> out) const;
 #endif
 #if KNX_FEATURE_NETIP
     [[nodiscard]] IpAddress routingMulticastAddress() const;
@@ -919,76 +780,12 @@ private:
 class ConstLinkAccess {
 public:
     explicit ConstLinkAccess(const BusAccessStackPort* stackPort) : _stackPort(stackPort) {}
+    LinkDiagnostics diagnostics() const;
     bool hasStackPort() const { return _stackPort != nullptr; }
 
 private:
     const BusAccessStackPort* _stackPort;
 };
 
-#if KNX_FEATURE_TP1
-// TP1 entry points. Gated for the mirror of the reason the IP ones are: an
-// IP-only firmware compiles no TP1 physical, so declaring these would leave
-// bau.hpp promising symbols the library does not contain.
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::Tp1MacPhysical> physicalLayer);
-
-#if KNX_FEATURE_COUPLER
-/**
- * @brief A stack port that is also a KNX coupler.
- *
- * The device's own stack runs on @p primaryPhysical exactly as it does for an
- * end device — same application layer, same interface objects, same ETS
- * commissioning. On top of that, frames are routed between the two ports
- * according to 03/03/03 §2.4.2.4.
- *
- * @param primaryPhysical   the upstream side (main line, or backbone for a
- *                          backbone coupler)
- * @param secondaryPhysical the downstream subnetwork
- *
- * The coupler role is derived from the individual address ETS assigns, so an
- * uncommissioned coupler behaves as a repeater until it has one. Reach the
- * filter table and routing policy through `BusAccessStackPort::coupler()`
- * (knx/bau/stack_port.hpp).
- */
-std::unique_ptr<BusAccessStackPort> createTp1CouplerStackPort(
-    platform::Platform& platform,
-    std::unique_ptr<physical::Tp1MacPhysical> primaryPhysical,
-    std::unique_ptr<physical::Tp1MacPhysical> secondaryPhysical);
-#endif  // KNX_FEATURE_COUPLER
-#endif  // KNX_FEATURE_TP1
-
-#if KNX_FEATURE_NETIP
-// KNXnet/IP entry points.  Gated so a TP1-only firmware neither compiles nor
-// links the IP stack: without this the tunnelling client, routing endpoint and
-// their codecs stay reachable from bau.hpp and the linker cannot drop them.
-// The tunnelling (client-role) overloads exist only with KNX_IP_TUNNELING.
-#if KNX_IP_TUNNELING
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::IpTunnelingPhysical> physicalLayer);
-#endif
-
-#if KNX_SECURE_IP_TUNNELING
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::IpSecureTunnelingPhysical> physicalLayer);
-#endif
-
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::IpRoutingPhysical> physicalLayer);
-#endif  // KNX_FEATURE_NETIP
-
-#if KNX_FEATURE_TP1
-std::unique_ptr<BusAccessStackPort> createTp1StackPort(platform::Platform& platform,
-                                                       std::unique_ptr<physical::Tp1MediumBackend> mediumBackend);
-#endif
-
-namespace detail {
-std::unique_ptr<BusAccessStackPort> createTp1MockTestStackPort(
-    platform::Platform& platform,
-    std::unique_ptr<testing::MockTp1Physical> physicalLayer);
-}
-
 } // namespace bau
 } // namespace knx
-
-// The stack port's definition needs BusAccessUnit's types, so it comes last.
-#include "knx/bau/stack_port.hpp"

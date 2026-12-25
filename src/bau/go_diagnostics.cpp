@@ -16,10 +16,11 @@
  * service that reaches into the group-object runtime.
  */
 
-#include "device_management.hpp"
+#include "knx/bau/bau.hpp"
+#include "knx/bau/detail/device_management.hpp"
 
-#include "device_model.hpp"
-#include "group_runtime.hpp"
+#include "knx/bau/detail/device_model.hpp"
+#include "knx/bau/detail/group_runtime.hpp"
 
 #include "knx/application/function_property_services.hpp"
 #include "knx/config.hpp"

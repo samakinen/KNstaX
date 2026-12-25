@@ -21,7 +21,10 @@
 
 #pragma once
 
-#include "knx/bau/bau.hpp"
+#include "knx/bau/bau_types.hpp"
+#include "knx/bau/stack_port.hpp"
+#include "knx/objects/application_program_object.hpp"
+#include "knx/objects/product_interface_object.hpp"
 #include "knx/objects/generic_interface_object.hpp"
 #include "knx/objects/interface_object_manager.hpp"
 #include "knx/objects/table_segments.hpp"

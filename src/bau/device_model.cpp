@@ -7,7 +7,8 @@
  *        coalesced persistence and the Data Secure key maps.
  */
 
-#include "device_model.hpp"
+#include "knx/bau/bau.hpp"
+#include "knx/bau/detail/device_model.hpp"
 
 #include "knx/application/apci_services.hpp"
 #include "knx/objects/interface_object.hpp"
