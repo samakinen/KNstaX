@@ -156,7 +156,6 @@ void test_management_writes_need_the_tool_key_once_security_mode_is_on(void) {
         APCIService::IndividualAddressSerialNumberWrite,
         APCIService::NetworkParameterWrite,
         APCIService::SystemNetworkParameterWrite,
-        APCIService::AuthorizeRequest,
         APCIService::KeyWrite,
         APCIService::Restart,
     };
@@ -165,6 +164,12 @@ void test_management_writes_need_the_tool_key_once_security_mode_is_on(void) {
         TEST_ASSERT_FALSE(managementWritePermitted(service, true, kSecuredNoTool));
         TEST_ASSERT_TRUE(managementWritePermitted(service, true, kToolSecured));
     }
+}
+
+// 3FF/3FF: answered however it arrives (conformance test 3.7.2.7).
+void test_authorize_request_is_open_in_security_mode(void) {
+    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::AuthorizeRequest, true, kPlain));
+    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::AuthorizeRequest, true, kSecuredNoTool));
 }
 
 // Group communication is protected by the Group Object Security Flags and the
@@ -199,6 +204,7 @@ int main(void) {
     RUN_TEST(test_load_state_readable_but_not_drivable_in_plain);
     RUN_TEST(test_management_writes_stay_open_while_security_mode_is_off);
     RUN_TEST(test_management_writes_need_the_tool_key_once_security_mode_is_on);
+    RUN_TEST(test_authorize_request_is_open_in_security_mode);
     RUN_TEST(test_group_communication_is_not_gated_as_management);
     RUN_TEST(test_reads_are_not_gated_by_the_service_level_policy);
 

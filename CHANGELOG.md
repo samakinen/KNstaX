@@ -110,6 +110,10 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- In Security Mode a management write without the Tool Key was dropped in
+  silence, so a tool took the device for dead. It is still not carried out, and
+  now gets the negative answer of its service (*access denied*). A plain
+  `A_Authorize_Request` is answered, as its access policy requires.
 - `PID_ROUTING_COUNT` was stored and never used: every frame left with hop
   count 6. It is now the hop count of what the device sends, in the format the
   standard gives it (bits 6 to 4), and 7 (unlimited) can be sent. A value

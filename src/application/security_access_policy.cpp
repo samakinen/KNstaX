@@ -104,7 +104,6 @@ bool isManagementWriteService(APCIService service) noexcept
         case APCIService::DomainAddressSerialNumberWrite:
         case APCIService::NetworkParameterWrite:
         case APCIService::SystemNetworkParameterWrite:
-        case APCIService::AuthorizeRequest:
         case APCIService::KeyWrite:
         case APCIService::Restart:
             return true;

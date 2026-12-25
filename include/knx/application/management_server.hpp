@@ -142,6 +142,17 @@ public:
      */
     bool handle(const ADataFrame& frame, const RequestContext& context);
 
+    /**
+     * @brief Answer a request the Access Policies do not admit, without running it.
+     *
+     * 03/04/01 §6.2.2.1.3.3: where the policy is defined at data level "the
+     * normal error handling for the service shall apply", so the client gets
+     * the negative response of that service. Where it is defined at service
+     * level (03/03/07 Table 11), or the service has no response, "there shall
+     * be no negative confirmation" and nothing is sent.
+     */
+    void refuse(const ADataFrame& frame, const RequestContext& context);
+
     /// 03/03/07 §3.5.7: "A current access level shall be valid until the
     /// connection is released".
     void connectionClosed(const IndividualAddress& partner);
@@ -222,6 +233,8 @@ private:
     void wireAccessPolicy();
     /// Runs the handler for @p frame's service; false when there is none.
     bool dispatch(const ADataFrame& frame);
+    /// The answer of refuse(), on the request's own path.
+    void sendRefusal(const ADataFrame& frame);
 
     /// The request being served, while handle() runs; nullptr otherwise. The
     /// service objects report their answers through callbacks that carry only

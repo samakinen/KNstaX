@@ -838,6 +838,10 @@ void ManagementServer::setHooks(Hooks hooks) {
     _authorizationService->setKeyTableChangedCallback(std::move(hooks.authorizationKeysChanged));
 }
 
+/// APCI data of an A_Restart request for a Master Reset: restart_type = 1, and
+/// neither the response bit nor a reserved one (03/03/07 §3.4.2.2).
+static constexpr uint8_t kRestartMasterReset = 0x01u;
+
 void ManagementServer::handleRestart(const ADataFrame& frame) {
     // 03/03/07 §3.4.2.2: restart_type is bit 0 of the APCI data field, NOT the
     // first payload octet.  A basic restart carries no payload at all, so the
@@ -1311,6 +1315,106 @@ bool ManagementServer::handle(const ADataFrame& frame, const RequestContext& con
     const bool handled = dispatch(frame);
     _activeRequest = outer;
     return handled;
+}
+
+void ManagementServer::refuse(const ADataFrame& frame, const RequestContext& context) {
+    const RequestContext* const outer = _activeRequest;
+    _activeRequest = &context;
+    sendRefusal(frame);
+    _activeRequest = outer;
+}
+
+void ManagementServer::sendRefusal(const ADataFrame& frame) {
+    const std::span<const uint8_t> request(frame.data.data(), frame.data.size());
+    constexpr uint8_t kDenied = static_cast<uint8_t>(KnxReturnCode::AccessDenied);
+    ResponsePayload payload;
+
+    // Each answer repeats the fields that identify the request, so a request
+    // too short to hold them gets none, as when it is permitted.
+    switch (frame.service) {
+        case APCIService::PropertyValueWrite:
+            // object_index, PID, nr_of_elem = 0 with start_index, no data
+            // (03/03/07 §3.4.4.2).
+            if (request.size() >= 4u && appendPayloadBytes(payload, request.first(4))) {
+                payload[2] &= 0x0Fu;
+                sendServiceResponse(frame.source, APCIService::PropertyValueResponse, payload);
+            }
+            return;
+
+#if KNX_FEATURE_PROPERTY_EXT
+        case APCIService::PropertyExtValueWriteCon: {
+            // header, nr_of_elem = 0, start_index, return code.
+            constexpr size_t kCountIndex = PropertyExtHeader::kEncodedLength;
+            if (request.size() >= kCountIndex + 3u
+                && appendPayloadBytes(payload, request.first(kCountIndex + 3u))
+                && appendPayloadByte(payload, kDenied)) {
+                payload[kCountIndex] = 0u;
+                sendServiceResponse(frame.source, APCIService::PropertyExtValueWriteConRes, payload);
+            }
+            return;
+        }
+#endif
+
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+        case APCIService::FunctionPropertyCommand:
+            // object_index and PID only: this PDU has no code for a refusal,
+            // and §3.4.5.3 leaves the return code out when nothing was called.
+            if (request.size() >= FunctionPropertyServices::kRequestHeaderBytes
+                && appendPayloadBytes(payload, request.first(FunctionPropertyServices::kRequestHeaderBytes))) {
+                sendServiceResponse(frame.source, APCIService::FunctionPropertyStateResponse, payload);
+            }
+            return;
+#endif
+
+#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
+        case APCIService::FunctionPropertyExtCommand:
+            if (request.size() >= PropertyExtHeader::kEncodedLength
+                && appendPayloadBytes(payload, request.first(PropertyExtHeader::kEncodedLength))
+                && appendPayloadByte(payload, kDenied)) {
+                sendServiceResponse(frame.source, APCIService::FunctionPropertyExtStateResponse, payload);
+            }
+            return;
+#endif
+
+        case APCIService::MemoryWrite:
+            // Confirmed only while Verify Mode is on (§3.5.4), a refusal too.
+            if (request.size() >= 3u && _memoryService->verifyModeActive()
+                && appendPayloadByte(payload, 0u)
+                && appendPayloadBytes(payload, request.subspan(1, 2))) {
+                sendServiceResponse(frame.source, APCIService::MemoryResponse, payload);
+            }
+            return;
+
+#if KNX_FEATURE_MEMORY_EXT
+        case APCIService::MemoryExtendedWrite:
+            // Return code, then the 3-octet address.
+            if (request.size() >= 4u && appendPayloadByte(payload, kDenied)
+                && appendPayloadBytes(payload, request.subspan(1, 3))) {
+                sendServiceResponse(frame.source, APCIService::MemoryExtendedWriteResponse, payload);
+            }
+            return;
+#endif
+
+        case APCIService::Restart: {
+            // Only a well-formed Master Reset is confirmed. An erase code the
+            // device does not know is reported as that, whoever asks
+            // (03/05/02 Table 4). Process time is 0 in a refusal.
+            if (frame.apciData != kRestartMasterReset || request.size() < 2u) {
+                return;
+            }
+            const RestartErrorCode error = _restartService->isEraseCodeSupported(request[0])
+                                               ? RestartErrorCode::AccessDenied
+                                               : RestartErrorCode::UnsupportedEraseCode;
+            const std::array<uint8_t, 3> answer{static_cast<uint8_t>(error), 0u, 0u};
+            sendServiceResponse(frame.source, APCIService::RestartResponse, answer);
+            return;
+        }
+
+        default:
+            // Address and key writes: policies at service level. The network
+            // parameter writes and A_PropertyExtValue_WriteUnCon: no response.
+            return;
+    }
 }
 
 } // namespace application

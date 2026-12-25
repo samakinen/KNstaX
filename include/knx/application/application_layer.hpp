@@ -250,10 +250,8 @@ private:
     /**
      * @brief Access Policy gate applied to every inbound service (03/4/1 §6.2).
      *
-     * Returns false when the request must not be executed. A denied request is
-     * dropped rather than answered: the policies describe which indications are
-     * "accepted", and a device that answers anyway tells an attacker exactly
-     * which services exist and confirms it is listening.
+     * Returns false when the request must not be executed. It then goes to
+     * ManagementServer::refuse(), never to a handler.
      */
     bool isRequestPermitted(const ADataFrame& aFrame) const;
 

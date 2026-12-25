@@ -197,6 +197,9 @@ public:
                                      AccessType accessType,
                                      size_t maxLength = MAX_MEMORY_BYTES) const;
     
+    /// Whether A_Memory_Write is confirmed (03/03/07 §3.5.4).
+    bool verifyModeActive() const { return _verifyModeProvider && _verifyModeProvider(); }
+
 private:
     AddressSpace& _addressSpace;
     ReadCallback _readCallback;
@@ -206,7 +209,6 @@ private:
     VerifyModeProvider _verifyModeProvider;
     WritePermission _writePermission;
 
-    bool verifyModeActive() const { return _verifyModeProvider && _verifyModeProvider(); }
     bool writePermitted(const IndividualAddress& source) const {
         return !_writePermission || _writePermission(source);
     }

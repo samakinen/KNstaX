@@ -45,6 +45,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -359,9 +360,94 @@ void test_secured_management_request_over_virtual_tp1_gets_a_secured_answer(void
     TEST_ASSERT_EQUAL_UINT64(0x10u, device->securityObject().getToolAccessSequence());
 }
 
+// With Security Mode on, a management write without the Tool Key is not carried
+// out and gets the negative answer of its service (03/04/01 §6.2.2.1.3.3), as
+// in the KNX Data Secure conformance tests; a tool must not take the device for
+// dead. Each request here would succeed, or be answered, on an open device.
+void test_plain_management_writes_get_the_negative_answer_of_their_service(void) {
+    using Tpdu = std::vector<uint8_t>;
+    struct Case {
+        const char* what;
+        Tpdu request;
+        Tpdu answer;
+    };
+    const Case cases[] = {
+        {"property value", {0x03, 0xD7, 0x00, 0x36, 0x10, 0x01, 0x01}, {0x03, 0xD6, 0x00, 0x36, 0x00, 0x01}},
+#if KNX_FEATURE_PROPERTY_EXT
+        {"extended property value",  // 3.8.7: PID_LOAD_STATE_CONTROL
+         {0x01, 0xCE, 0x00, 0x11, 0x00, 0x10, 0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0},
+         {0x01, 0xCF, 0x00, 0x11, 0x00, 0x10, 0x05, 0x00, 0x00, 0x01, 0xFC}},
+#endif
+#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
+        {"extended function property",  // 3.8.8.4: PID_SECURITY_MODE off
+         {0x01, 0xD4, 0x00, 0x11, 0x00, 0x10, 0x33, 0x00, 0x00, 0x00},
+         {0x01, 0xD6, 0x00, 0x11, 0x00, 0x10, 0x33, 0xFC}},
+#endif
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+        {"function property", {0x02, 0xC7, 0x03, 0x05, 0x00, 0x00}, {0x02, 0xC9, 0x03, 0x05}},
+#endif
+#if KNX_FEATURE_MEMORY_EXT
+        {"extended memory",  // 3.7.2.8
+         {0x01, 0xFB, 0x06, 0x00, 0x03, 0xE0, 1, 2, 3, 4, 5, 6},
+         {0x01, 0xFC, 0xFC, 0x00, 0x03, 0xE0}},
+#endif
+        // 3.7.2.9: access denied, except that an unknown erase code is
+        // reported as unknown.
+        {"master reset, confirmed restart", {0x03, 0x81, 0x01, 0x00}, {0x03, 0xA1, 0x01, 0x00, 0x00}},
+        {"master reset, factory reset", {0x03, 0x81, 0x02, 0x00}, {0x03, 0xA1, 0x01, 0x00, 0x00}},
+        {"master reset, unknown code", {0x03, 0x81, 0xFE, 0x00}, {0x03, 0xA1, 0x02, 0x00, 0x00}},
+    };
+    for (const Case& c : cases) {
+        inject(tp1Frame(kPeer, kDevice.raw, false, c.request));
+        const Tpdu answer = tpduOf(takeAcknowledgedFrame());
+        if (answer != c.answer) {
+            std::printf("wrong answer to: %s\n", c.what);
+        }
+        TEST_ASSERT_TRUE(answer == c.answer);
+    }
+    TEST_ASSERT_FALSE(device->deviceObject().getProgMode());
+    TEST_ASSERT_TRUE(device->securityObject().isSecurityEnabled());
+
+    // The same write under the Tool Key is carried out.
+    const Tpdu write{0x03, 0xD7, 0x00, 0x36, 0x10, 0x01, 0x01};
+    inject(tp1Frame(kPeer, kDevice.raw, false,
+                    secureTpdu(kToolKey, kScfToolAccessData, 0x10u, kPeer, kDevice.raw, false, write)));
+    TEST_ASSERT_EQUAL_HEX8(0xF1, tpduOf(takeAcknowledgedFrame())[1]);
+    TEST_ASSERT_TRUE(device->deviceObject().getProgMode());
+}
+
+// "There shall be no negative confirmation" where the policy is defined at
+// service level, and none exists for the unconfirmed services.
+void test_plain_writes_without_a_negative_answer_are_ignored(void) {
+    const std::vector<uint8_t> requests[] = {
+        {0x03, 0x80},                                // A_Restart, Basic Restart
+        {0x03, 0x83, 0x01, 0x00},                    // Master Reset with a reserved bit set
+        {0x03, 0x81},                                // Master Reset without its erase code
+        {0x03, 0xD7, 0x00},                          // A_PropertyValue_Write, truncated
+        {0x02, 0x81, 0x03, 0xE0, 0x55},              // A_Memory_Write with Verify Mode off
+#if KNX_FEATURE_PROPERTY_EXT
+        {0x01, 0xD0, 0x00, 0x00, 0x00, 0x10, 0x36, 0x01, 0x00, 0x01, 0x01},  // _WriteUnCon
+#endif
+    };
+    for (const auto& request : requests) {
+        driver->clearSentFrames();
+        inject(tp1Frame(kPeer, kDevice.raw, false, request));
+        TEST_ASSERT_FALSE(runDeviceUntil([] { return driver->sentFrameCount() > 0u; }, 100u));
+    }
+    TEST_ASSERT_FALSE(device->deviceObject().getProgMode());
+
+    // With Verify Mode on A_Memory_Write is confirmed, so the refusal is too.
+    device->deviceObject().setDeviceControl(0x04u);
+    inject(tp1Frame(kPeer, kDevice.raw, false, requests[4]));
+    const std::vector<uint8_t> expected{0x02, 0x40, 0x03, 0xE0};
+    TEST_ASSERT_TRUE(tpduOf(takeAcknowledgedFrame()) == expected);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_secured_group_write_over_virtual_tp1_reaches_the_group_object);
     RUN_TEST(test_secured_management_request_over_virtual_tp1_gets_a_secured_answer);
+    RUN_TEST(test_plain_management_writes_get_the_negative_answer_of_their_service);
+    RUN_TEST(test_plain_writes_without_a_negative_answer_are_ignored);
     return UNITY_END();
 }

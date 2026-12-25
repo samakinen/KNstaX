@@ -65,7 +65,9 @@ inline constexpr uint16_t kKnxNetIpParameterObjectType = 11u;
  * services whose indication a Permission has to authorise before it is
  * executed.  Reads are deliberately not listed: their policies are permissive
  * (3FF) except for the Security Interface Object, which
- * securityObjectAccessPermitted() covers separately.
+ * securityObjectAccessPermitted() covers separately.  A_Authorize_Request is not
+ * listed either: it changes nothing in the device, its policy is 3FF/3FF
+ * (03/03/07 Table 11), and the level it grants does not open these writes.
  */
 [[nodiscard]] bool isManagementWriteService(APCIService service) noexcept;
 

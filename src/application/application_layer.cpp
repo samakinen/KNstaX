@@ -192,10 +192,6 @@ void ApplicationLayer::handleTransportRx(const transport::TDataFrame& frame) {
              aFrame.destination.raw,
              util::formatHexBytes(aFrame.data).c_str());
 
-    if (!isRequestPermitted(aFrame)) {
-        return;
-    }
-
     // Answers raised while serving the request leave on the transport service
     // the request arrived on, with the request's security deciding the Access
     // Policy questions on the way. The context lives on this stack frame, so
@@ -205,6 +201,15 @@ void ApplicationLayer::handleTransportRx(const transport::TDataFrame& frame) {
         .connected = (frame.service == transport::TDataService::Connected),
         .security = aFrame.security,
     };
+    if (!isRequestPermitted(aFrame)) {
+        KNX_LOGW(TAG,
+                 "Service 0x%03X from 0x%04X refused: security mode is on and the request is %s",
+                 static_cast<uint16_t>(aFrame.service),
+                 aFrame.source.raw,
+                 aFrame.security.secured ? "not tool-secured" : "not secured");
+        _management.refuse(aFrame, context);
+        return;
+    }
     if (!_management.handle(aFrame, context)) {
         forwardToUser(aFrame);
     }
@@ -219,20 +224,7 @@ bool ApplicationLayer::isRequestPermitted(const ADataFrame& aFrame) const {
     }
 
     const bool securityModeEnabled = _securityModeProvider && _securityModeProvider();
-    if (managementWritePermitted(aFrame.service, securityModeEnabled, aFrame.security)) {
-        return true;
-    }
-
-    // Dropped without an answer. 03/4/1 §6.2.2 defines a Permission as whether
-    // the indication "shall be accepted", and an error response would both
-    // confirm the device is there and tell an unauthorised sender which
-    // services it implements.
-    KNX_LOGW(TAG,
-             "Service 0x%03X from 0x%04X refused: security mode is on and the request is %s",
-             static_cast<uint16_t>(aFrame.service),
-             aFrame.source.raw,
-             aFrame.security.secured ? "not tool-secured" : "not secured");
-    return false;
+    return managementWritePermitted(aFrame.service, securityModeEnabled, aFrame.security);
 }
 
 util::Result<void> ApplicationLayer::sendGroupValueWrite(const GroupAddress& destination,

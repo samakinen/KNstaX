@@ -51,7 +51,8 @@ device log and the ETS group or bus monitor recording from the same minute.
 | 3.2 | Secured group telegrams in both directions | Accepted; a plain telegram on that address is not |
 | 3.3 | Cut the power, repeat 3.2 | Works at once: the sending number did not go back |
 | 3.4 | Parameter download while secured | Completes |
-| 3.5 | Factory reset, commission again with the same certificate | Completes |
+| 3.5 | Secured device, plain write of a property (BusForge, or a project without the key) | Refused at once with an answer, not after a timeout; nothing changed |
+| 3.6 | Factory reset, commission again with the same certificate | Completes |
 
 ## 4. TP1 line
 
@@ -88,5 +89,10 @@ second, independent tool; it does not replace ETS, whose own download is what li
 
 Tried against a simulated KNstaX device (`knstax_device_peer`, with the product file its build
 makes): the import, a full download, partial downloads of parameters and of group addresses, the
-check after each restart, and group telegrams both ways all pass. Data Secure and real hardware
-have not been tried.
+check after each restart, and group telegrams both ways all pass.
+
+Tried on hardware through a Weinzierl IP interface, on an H8i8o and a Habinari (TP1): address
+assignment through programming mode, full download, partial downloads, read-back of parameters,
+links and flags, and group telegrams all pass. BusForge supports neither KNXnet/IP Secure (switch
+secure tunnelling off in the interface) nor Data Secure: a device ETS left in Security Mode has
+to be reset first, or it refuses the download.
