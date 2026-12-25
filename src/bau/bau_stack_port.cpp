@@ -742,6 +742,15 @@ LinkDiagnostics BusAccessStackPort::linkDiagnostics() const
 // ---------------------------------------------------------------------------
 
 #if KNX_SECURE_ENABLED
+util::Result<void> BusAccessStackPort::sendSecurityReport(uint8_t report)
+{
+    if (!_application || !_secureAl) {
+        return util::ErrorCode::NotInitialized;
+    }
+    const security::SecureApplicationLayer::SpontaneousSend scope(*_secureAl);
+    return _application->managementServer().sendSecurityReport(report);
+}
+
 void BusAccessStackPort::configureSecurity()
 {
     auto* securityObject = _securityObject;
@@ -766,6 +775,9 @@ void BusAccessStackPort::configureSecurity()
     if (_application) {
         _application->setSecurityModeProvider([securityObject]() {
             return securityObject->isSecurityEnabled();
+        });
+        _application->managementServer().setAccessFailureCallback([securityObject](const IndividualAddress& source) {
+            securityObject->logSecurityFailure(objects::SecurityFailure::AccessOrRole, source.raw);
         });
     }
 

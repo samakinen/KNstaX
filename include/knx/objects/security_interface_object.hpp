@@ -20,6 +20,7 @@
 #include <array>
 #include <memory>
 #include <span>
+#include "knx/objects/security_failure_log.hpp"
 #include "knx/platform/mutex.hpp"
 
 namespace knx {
@@ -51,18 +52,6 @@ enum class SecurityProperty : uint8_t {
 enum class SecurityMode : uint8_t {
     Disabled = 0,
     Enabled = 1
-};
-
-/**
- * @brief Security failure types
- */
-enum class SecurityFailure : uint8_t {
-    None = 0,
-    SequenceNumberInvalid = 1,
-    AuthenticationFailed = 2,
-    DecryptionFailed = 3,
-    UnknownKey = 4,
-    InvalidSender = 5
 };
 
 /**
@@ -355,27 +344,49 @@ public:
     void markPeerSequencesDirty();
     void markToolAccessSequenceDirty();
 
-    // === Security Failures ===
+    // === Security Failures (03/05/01 §6.3.9, §6.3.11, §6.3.12) ===
 
     /**
-     * @brief Log a security failure
+     * @brief Register a security failure.
+     *
+     * Counted in PID_SECURITY_FAILURES_LOG and flagged in PID_SECURITY_REPORT,
+     * and, while PID_SECURITY_REPORT_CONTROL is on, owed to the bus as a
+     * report. Cheap and without a write to storage: see failureLogDirty().
      */
-    void logSecurityFailure(SecurityFailure failure, uint16_t source = 0);
+    void logSecurityFailure(SecurityFailure failure, uint16_t source = 0, uint64_t sequence = 0);
 
-    /**
-     * @brief Get failure count
-     */
-    uint32_t getFailureCount() const { return _failureCount; }
+    /// A copy, for a diagnostic page.
+    SecurityFailureLog failureLog() const;
+    uint16_t failureCount(SecurityFailure type) const;
 
-    /**
-     * @brief Get last failure
-     */
-    SecurityFailure getLastFailure() const { return _lastFailure; }
-    uint16_t getLastFailureSource() const { return _lastFailureSource; }
+    /// Whether to register a failure of @p address: senders ETS did not list
+    /// are ignored without a trace (03/03/07 §5.2.1.1). With no list
+    /// downloaded, or with a number accepted from it, any sender counts.
+    bool isKnownSender(const IndividualAddress& address) const;
 
-    /**
-     * @brief Clear failure log
-     */
+    /// PID_SECURITY_REPORT. A Management Client clears it, never the device.
+    bool securityFailureReported() const;
+    void setSecurityFailureReported(bool reported);
+
+    /// PID_SECURITY_REPORT_CONTROL: broadcast every failure. Off by default.
+    bool securityReportEnabled() const;
+    void setSecurityReportEnabled(bool enabled);
+    /// A failure happened since the last take and the control is on.
+    bool securityReportPending() const;
+    bool takeSecurityReportPending();
+
+    /// The log differs from what is stored. take() clears that before the
+    /// write, so a failure during the write counts again; a failed write
+    /// marks it back.
+    bool failureLogDirty() const;
+    std::span<const uint8_t> takeFailureLogRecord(SecurityFailureLog::Record& out);
+    void markFailureLogDirty();
+    bool restoreFailureLog(std::span<const uint8_t> record);
+
+    /// Master Reset 02h/07h: log, report and report control as delivered.
+    void resetSecurityFailures();
+
+    /// WriteServiceID 00h: counters and latest failures; not the report.
     void clearFailureLog();
 
     // === Bulk Operations ===
@@ -508,8 +519,6 @@ private:
     Table<18, config::SECURITY_GROUP_KEYS> _groupKeyTable;  // GA_Index(2) + key(16)
     Table<security_ia_table::kEntryBytes, config::SECURITY_IA_ENTRIES> _iaTable;
     Table<19, config::SECURITY_ZONE_KEYS> _zoneKeyTable;
-    Table<1, 1> _securityReport;
-    Table<1, 1> _securityReportControl;
     // PID_GO_SECURITY_FLAGS, sized once by setGroupObjectCount().
     std::unique_ptr<uint8_t[]> _goSecurityFlags;
     uint16_t _goSecurityFlagsCapacity{0};
@@ -539,12 +548,13 @@ private:
     bool storeSendingCeilingLocked(uint64_t ceiling);
 
     // Security failures
-    SecurityFailure _lastFailure;
-    uint32_t _failureCount;
-    uint16_t _lastFailureSource;
+    SecurityFailureLog _failures;
+    bool _failuresDirty{false};
+    bool _reportEnabled{false};
+    bool _reportPending{false};
 
     // Guards the sequence numbers, the Security Individual Address Table that
-    // holds the partners' numbers, and the unlisted slots.
+    // holds the partners' numbers, the unlisted slots and the failures.
     mutable platform::LocalMutex _sequenceMutex;
 
     uint8_t _loadState{0};  // loadstate::kUnloaded — key tables come from ETS only

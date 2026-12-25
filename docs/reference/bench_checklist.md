@@ -53,7 +53,8 @@ device log and the ETS group or bus monitor recording from the same minute.
 | 3.4 | Parameter download while secured | Completes |
 | 3.5 | Secured device, plain write of a property (BusForge, or a project without the key) | Refused at once with an answer, not after a timeout; nothing changed |
 | 3.6 | Secured device, plain read of its device descriptor and serial number | FFFFh, and an answer without data; ETS with the key reads both |
-| 3.7 | Factory reset, commission again with the same certificate | Completes |
+| 3.7 | After 3.5 and 3.6, read `PID_SECURITY_FAILURES_LOG` with the Tool Key; cut the bus power and read it again | The refusals are counted under access errors, the latest one names the sender; the same after the power cut |
+| 3.8 | Factory reset, commission again with the same certificate | Completes |
 
 ## 4. TP1 line
 

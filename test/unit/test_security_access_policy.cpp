@@ -42,6 +42,8 @@ constexpr RequestSecurity kToolSecured{true, true, true};
 
 constexpr bool kWrite = true;
 constexpr bool kRead = false;
+constexpr bool kModeOn = true;
+constexpr bool kModeOff = false;
 
 } // namespace
 
@@ -51,27 +53,49 @@ void tearDown(void) {}
 // --- PID_SECURITY_MODE, the reported bug ------------------------------------
 
 void test_security_mode_write_needs_secure_communication(void) {
-    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kPlain));
-    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kToolSecured));
+    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kModeOn, kPlain));
+    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kModeOn, kToolSecured));
 }
 
 // The Role matters, not merely the fact that something was encrypted: a device
 // that has a P2P link with some other device must not let that device rewrite
 // the security mode.
 void test_security_mode_write_needs_the_tool_role(void) {
-    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kSecuredNoTool));
+    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kModeOn, kSecuredNoTool));
 }
 
 // The "A" column of the policy is not the "A+C" column: authentication without
 // confidentiality does not satisfy 15F/04C.
 void test_security_mode_write_needs_confidentiality(void) {
-    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kToolAuthOnly));
+    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidSecurityMode, kWrite, kModeOn, kToolAuthOnly));
+}
+
+// 15F/04C: with Security Mode off authentication alone is enough, for the Tool
+// only; the failures log and the report (1FF/0CC) take any secured partner.
+// Plain never is, and the key material (00C/00C) stays A+C.
+void test_authentication_alone_opens_what_the_mode_off_policies_say(void) {
+    for (const uint16_t pid : {kPidLoadStateControl, kPidSecurityMode}) {
+        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kWrite, kModeOff, kToolAuthOnly));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kWrite, kModeOff, kSecuredNoTool));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kWrite, kModeOff, kPlain));
+    }
+    for (const uint16_t pid : {uint16_t{55}, uint16_t{57}}) {
+        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kWrite, kModeOff, kToolAuthOnly));
+        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kWrite, kModeOff, kSecuredNoTool));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kWrite, kModeOff, kPlain));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kWrite, kModeOn, kToolAuthOnly));
+        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kRead, kModeOff, kPlain));
+    }
+    for (const uint16_t pid : {kPidToolKey, kPidGroupKeyTable, kPidSecurityReportControl}) {
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kWrite, kModeOff, kToolAuthOnly));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kRead, kModeOff, kToolAuthOnly));
+    }
 }
 
 // ETS reads the mode before it has any secure link to read it over — that is
 // how it finds out whether the device is already commissioned securely.
 void test_security_mode_read_stays_open(void) {
-    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidSecurityMode, kRead, kPlain));
+    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidSecurityMode, kRead, kModeOn, kPlain));
 }
 
 // --- Key material -----------------------------------------------------------
@@ -91,11 +115,11 @@ void test_key_material_is_not_readable_in_plain(void) {
         kPidGoSecurityFlags,
     };
     for (uint16_t pid : secrets) {
-        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kRead, kPlain));
-        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kWrite, kPlain));
-        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kRead, kSecuredNoTool));
-        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kRead, kToolSecured));
-        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kWrite, kToolSecured));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kRead, kModeOn, kPlain));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kWrite, kModeOn, kPlain));
+        TEST_ASSERT_FALSE(securityObjectAccessPermitted(pid, kRead, kModeOn, kSecuredNoTool));
+        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kRead, kModeOn, kToolSecured));
+        TEST_ASSERT_TRUE(securityObjectAccessPermitted(pid, kWrite, kModeOn, kToolSecured));
     }
 }
 
@@ -103,8 +127,8 @@ void test_key_material_is_not_readable_in_plain(void) {
 // added to this object.
 void test_unknown_security_property_defaults_to_denied(void) {
     constexpr uint16_t kNotYetSpecified = 200;
-    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kNotYetSpecified, kRead, kPlain));
-    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kNotYetSpecified, kRead, kToolSecured));
+    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kNotYetSpecified, kRead, kModeOn, kPlain));
+    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kNotYetSpecified, kRead, kModeOn, kToolSecured));
 }
 
 // --- Object identity and load state -----------------------------------------
@@ -112,16 +136,16 @@ void test_unknown_security_property_defaults_to_denied(void) {
 // 3FF/0CC: ETS enumerates interface objects before any secure link exists, so
 // the object's own type must stay readable.
 void test_object_identity_stays_readable(void) {
-    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidObjectType, kRead, kPlain));
-    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidObjectType, kWrite, kPlain));
+    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidObjectType, kRead, kModeOn, kPlain));
+    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidObjectType, kWrite, kModeOn, kPlain));
 }
 
 // §6.3.4: the Load Control gates the key tables, so only the Role "Tool" drives
 // it — but reading the resulting state leaks nothing.
 void test_load_state_readable_but_not_drivable_in_plain(void) {
-    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidLoadStateControl, kRead, kPlain));
-    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidLoadStateControl, kWrite, kPlain));
-    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidLoadStateControl, kWrite, kToolSecured));
+    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidLoadStateControl, kRead, kModeOn, kPlain));
+    TEST_ASSERT_FALSE(securityObjectAccessPermitted(kPidLoadStateControl, kWrite, kModeOn, kPlain));
+    TEST_ASSERT_TRUE(securityObjectAccessPermitted(kPidLoadStateControl, kWrite, kModeOn, kToolSecured));
 }
 
 // --- Management services at large --------------------------------------------
@@ -244,6 +268,7 @@ int main(void) {
     RUN_TEST(test_security_mode_write_needs_secure_communication);
     RUN_TEST(test_security_mode_write_needs_the_tool_role);
     RUN_TEST(test_security_mode_write_needs_confidentiality);
+    RUN_TEST(test_authentication_alone_opens_what_the_mode_off_policies_say);
     RUN_TEST(test_security_mode_read_stays_open);
     RUN_TEST(test_key_material_is_not_readable_in_plain);
     RUN_TEST(test_unknown_security_property_defaults_to_denied);

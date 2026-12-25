@@ -437,6 +437,49 @@ void test_response_to_a_tool_access_request_is_secured_with_the_tool_key(void) {
                 std::span<const uint8_t>(secured.data(), txResult.value()));
 }
 
+// Authentication only (§5.1.3.4): the APDU travels in clear, the MAC covers it,
+// and the answer goes out the same way. The octets come from an independent
+// implementation that reproduces the worked example C.1.2.
+void test_authenticated_request_is_verified_and_answered_alike(void) {
+    Harness harness;
+    std::vector<uint8_t> request{0x03, 0xf1, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x03, 0xd5, 0x05, 0x35, 0x10, 0x01, 0xab, 0xce, 0xd6, 0xcf};
+    SecureFrameInfo rx;
+    rx.source = IndividualAddress(0xFF67);
+    rx.destination = 0xFF00;
+    rx.destinationType = AddressType::Individual;
+    std::array<uint8_t, 64> plain{};
+
+    auto forged = request;
+    forged[14] ^= 0x01u;  // the clear text is protected too
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(SecureRxDisposition::Rejected),
+                          static_cast<int>(harness.sal->processIncoming(rx, forged, plain).disposition));
+    TEST_ASSERT_EQUAL_UINT32(1u, harness.securityObject.failureCount(objects::SecurityFailure::Cryptographic));
+
+    const auto result = harness.sal->processIncoming(rx, request, plain);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(SecureRxDisposition::Unwrapped), static_cast<int>(result.disposition));
+    TEST_ASSERT_TRUE(result.security.secured);
+    TEST_ASSERT_TRUE(result.security.toolAccess);
+    TEST_ASSERT_FALSE(result.security.confidentiality);
+    assertBytes("authenticated request", std::vector<uint8_t>{0x03, 0xD5, 0x05, 0x35, 0x10, 0x01},
+                std::span<const uint8_t>(plain).first(result.plainLength));
+
+    harness.securityObject.setSendingSequence(2u);
+    const std::vector<uint8_t> answer{0x03, 0xD6, 0x05, 0x35, 0x10, 0x01, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F};
+    SecureFrameInfo tx;
+    tx.source = IndividualAddress(0xFF00);
+    tx.destination = 0xFF67;
+    tx.destinationType = AddressType::Individual;
+    std::array<uint8_t, 128> secured{};
+    const auto sent = harness.sal->processOutgoing(tx, answer, secured);
+    TEST_ASSERT_TRUE(sent.isOk());
+    assertBytes("authenticated answer", std::vector<uint8_t>{0x03, 0xf1, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x03, 0xd6, 0x05, 0x35, 0x10, 0x01, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x17, 0x3e, 0xe7, 0x5e},
+                std::span<const uint8_t>(secured).first(sent.value()));
+
+    // An S-A_Sync is never authenticated only.
+    TEST_ASSERT_FALSE(SecurityControlField::decode(0x82).has_value());
+    TEST_ASSERT_FALSE(SecurityControlField::decode(0xA0).has_value());  // reserved algorithm
+}
+
 void test_outgoing_frame_to_an_unknown_peer_stays_plain(void) {
     Harness harness;
 
@@ -715,6 +758,7 @@ int main(void) {
     RUN_TEST(test_uncommissioned_device_answers_broadcast_sync_request);
     RUN_TEST(test_plain_apdu_passes_through);
     RUN_TEST(test_response_to_a_tool_access_request_is_secured_with_the_tool_key);
+    RUN_TEST(test_authenticated_request_is_verified_and_answered_alike);
     RUN_TEST(test_outgoing_frame_to_an_unknown_peer_stays_plain);
     RUN_TEST(test_group_telegrams_are_secured_on_every_group_address);
     RUN_TEST(test_group_telegram_round_trips_and_replay_is_rejected);

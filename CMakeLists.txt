@@ -1028,6 +1028,7 @@ else()
         knx_add_test(test_address_association_tables SOURCES test/unit/test_address_association_tables.cpp)
         knx_add_test(test_group_object_table SOURCES test/unit/test_group_object_table.cpp)
         knx_add_test(test_security_interface_object NEEDS SECURITY SOURCES test/unit/test_security_interface_object.cpp)
+        knx_add_test(test_security_failure_log NEEDS SECURITY SOURCES test/unit/test_security_failure_log.cpp LABELS unit secure)
         knx_add_test(test_filter_table NEEDS COUPLER SOURCES test/unit/test_filter_table.cpp)
         knx_add_test(test_filter_table_load_control NEEDS COUPLER SOURCES test/unit/test_filter_table_load_control.cpp LABELS unit)
 

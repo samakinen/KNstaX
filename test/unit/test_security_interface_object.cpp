@@ -184,12 +184,29 @@ void test_SecurityInterfaceObject_Sequences() {
 void test_SecurityInterfaceObject_Failures() {
     SecurityInterfaceObject sec;
     
-    sec.logSecurityFailure(SecurityFailure::AuthenticationFailed, 0x1234);
-    TEST_ASSERT_EQUAL(SecurityFailure::AuthenticationFailed, sec.getLastFailure());
-    TEST_ASSERT_EQUAL_UINT32(1, sec.getFailureCount());
-    
+    sec.logSecurityFailure(SecurityFailure::Cryptographic, 0x1234, 7);
+    TEST_ASSERT_EQUAL_UINT32(1, sec.failureCount(SecurityFailure::Cryptographic));
+    TEST_ASSERT_EQUAL_UINT32(0, sec.failureCount(SecurityFailure::SequenceNumber));
+    TEST_ASSERT_TRUE(sec.securityFailureReported());
+    TEST_ASSERT_TRUE(sec.failureLogDirty());
+    TEST_ASSERT_FALSE(sec.securityReportPending());  // the control is off
+
+    // Clearing the log leaves the report (03/05/01 §6.3.9.3.1).
     sec.clearFailureLog();
-    TEST_ASSERT_EQUAL_UINT32(0, sec.getFailureCount());
+    TEST_ASSERT_EQUAL_UINT32(0, sec.failureCount(SecurityFailure::Cryptographic));
+    TEST_ASSERT_TRUE(sec.failureLog().latest(0) == nullptr);
+    TEST_ASSERT_TRUE(sec.securityFailureReported());
+
+    // With the control on several failures owe one report.
+    sec.setSecurityReportEnabled(true);
+    sec.logSecurityFailure(SecurityFailure::AccessOrRole, 0x1234);
+    sec.logSecurityFailure(SecurityFailure::AccessOrRole, 0x1234);
+    TEST_ASSERT_TRUE(sec.takeSecurityReportPending());
+    TEST_ASSERT_FALSE(sec.takeSecurityReportPending());
+
+    sec.resetSecurityFailures();
+    TEST_ASSERT_FALSE(sec.securityFailureReported());
+    TEST_ASSERT_FALSE(sec.securityReportEnabled());
 }
 
 void test_SecurityInterfaceObject_Properties() {

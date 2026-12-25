@@ -22,9 +22,6 @@ SecurityInterfaceObject::SecurityInterfaceObject()
     , _toolKey{}
     , _sendingSequence(0)
     , _receivingSequence(0)
-    , _lastFailure(SecurityFailure::None)
-    , _failureCount(0)
-    , _lastFailureSource(0)
 {
 }
 
@@ -392,7 +389,6 @@ util::Result<void> SecurityInterfaceObject::updateReceivingSequence(uint64_t seq
     if (seq <= _receivingSequence) {
         KNX_LOGW("KNX.Security", "Invalid sequence: got %llu, expected > %llu", 
                  (unsigned long long)seq, (unsigned long long)_receivingSequence);
-        logSecurityFailure(SecurityFailure::SequenceNumberInvalid);
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
     
@@ -590,33 +586,129 @@ void SecurityInterfaceObject::markToolAccessSequenceDirty() {
 
 // === Security Failures ===
 
-void SecurityInterfaceObject::logSecurityFailure(SecurityFailure failure, uint16_t source) {
-    _lastFailure = failure;
-    _failureCount++;
-    _lastFailureSource = source;
-    
-    const char* failureStr = "Unknown";
-    switch (failure) {
-        case SecurityFailure::None: failureStr = "None"; break;
-        case SecurityFailure::SequenceNumberInvalid: failureStr = "Invalid Sequence"; break;
-        case SecurityFailure::AuthenticationFailed: failureStr = "Auth Failed"; break;
-        case SecurityFailure::DecryptionFailed: failureStr = "Decryption Failed"; break;
-        case SecurityFailure::UnknownKey: failureStr = "Unknown Key"; break;
-        case SecurityFailure::InvalidSender: failureStr = "Invalid Sender"; break;
+void SecurityInterfaceObject::logSecurityFailure(SecurityFailure failure, uint16_t source, uint64_t sequence) {
+    uint16_t count = 0;
+    {
+        platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+        _failures.record(failure, source, sequence);
+        count = _failures.counter(failure);
+        _failuresDirty = true;
+        _reportPending = _reportEnabled;
     }
-    
-    KNX_LOGW("KNX.Security", "Security failure #%lu: %s (source: 0x%04X)",
-             static_cast<unsigned long>(_failureCount), failureStr, source);
+    KNX_LOGW("KNX.Security", "Security failure type %u from 0x%04X (#%u)",
+             static_cast<unsigned>(failure), static_cast<unsigned>(source), static_cast<unsigned>(count));
+}
+
+SecurityFailureLog SecurityInterfaceObject::failureLog() const {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _failures;
+}
+
+uint16_t SecurityInterfaceObject::failureCount(SecurityFailure type) const {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _failures.counter(type);
+}
+
+bool SecurityInterfaceObject::isKnownSender(const IndividualAddress& address) const {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _iaTable.count == 0u
+        || security_ia_table::indexOf(_iaTable.used(), address).has_value()
+        || security_ia_table::indexOf(_unlisted.used(), address).has_value();
+}
+
+bool SecurityInterfaceObject::securityFailureReported() const {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _failures.reported();
+}
+
+void SecurityInterfaceObject::setSecurityFailureReported(bool reported) {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    if (_failures.reported() != reported) {
+        _failures.setReported(reported);
+        _failuresDirty = true;
+    }
+}
+
+bool SecurityInterfaceObject::securityReportEnabled() const {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _reportEnabled;
+}
+
+void SecurityInterfaceObject::setSecurityReportEnabled(bool enabled) {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    _reportEnabled = enabled;
+    _reportPending = _reportPending && enabled;
+}
+
+bool SecurityInterfaceObject::securityReportPending() const {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _reportPending;
+}
+
+bool SecurityInterfaceObject::takeSecurityReportPending() {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    const bool pending = _reportPending;
+    _reportPending = false;
+    return pending;
+}
+
+bool SecurityInterfaceObject::failureLogDirty() const {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _failuresDirty;
+}
+
+std::span<const uint8_t> SecurityInterfaceObject::takeFailureLogRecord(SecurityFailureLog::Record& out) {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    _failuresDirty = false;
+    return _failures.encode(out);
+}
+
+void SecurityInterfaceObject::markFailureLogDirty() {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    _failuresDirty = true;
+}
+
+bool SecurityInterfaceObject::restoreFailureLog(std::span<const uint8_t> record) {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    return _failures.decode(record);
+}
+
+void SecurityInterfaceObject::resetSecurityFailures() {
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    _failures = SecurityFailureLog{};
+    _failuresDirty = true;
+    _reportEnabled = false;
+    _reportPending = false;
 }
 
 void SecurityInterfaceObject::clearFailureLog() {
-    _lastFailure = SecurityFailure::None;
-    _failureCount = 0;
-    _lastFailureSource = 0;
-    KNX_LOGI("KNX.Security", "Security failure log cleared");
+    platform::LocalLock<platform::LocalMutex> lock(_sequenceMutex);
+    _failures.clear();
+    _failuresDirty = true;
 }
 
 namespace {
+util::Result<uint8_t> getSecurityReport(const SecurityInterfaceObject& domain) {
+    return static_cast<uint8_t>(domain.securityFailureReported() ? 1u : 0u);
+}
+
+util::Result<void> setSecurityReport(SecurityInterfaceObject& domain, const uint8_t& value) {
+    domain.setSecurityFailureReported((value & 0x01u) != 0u);  // DPT_Security_Report: only b0 is defined
+    return util::Result<void>::ok();
+}
+
+util::Result<uint8_t> getSecurityReportControl(const SecurityInterfaceObject& domain) {
+    return static_cast<uint8_t>(domain.securityReportEnabled() ? 1u : 0u);
+}
+
+util::Result<void> setSecurityReportControl(SecurityInterfaceObject& domain, const uint8_t& value) {
+    if (value > 1u) {
+        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
+    }
+    domain.setSecurityReportEnabled(value != 0u);
+    return util::Result<void>::ok();
+}
+
 util::Result<uint16_t> getObjectType(const SecurityInterfaceObject& /*domain*/) {
     return InterfaceObjectType::security().value();
 }
@@ -722,49 +814,6 @@ util::Result<void> writeSequenceNumberSending(
     return util::Result<void>::ok();
 }
 
-util::Result<void> readSecurityFailuresLog(
-    const PropertyContext& context,
-    DomainIndex startIndex,
-    uint16_t elementCount,
-    util::ByteWriter& out,
-    const void* /*userData*/)
-{
-    if (startIndex.value != 0 || elementCount != 1) {
-        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
-    }
-    const auto* domain = static_cast<const SecurityInterfaceObject*>(context.domain);
-    if (!domain) {
-        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
-    }
-    auto res = out.u8(static_cast<uint8_t>(domain->getLastFailure()));
-    if (res.isError()) return res;
-    const uint32_t count = domain->getFailureCount();
-    res = out.u8(static_cast<uint8_t>((count >> 24) & 0xFFu)); if (res.isError()) return res;
-    res = out.u8(static_cast<uint8_t>((count >> 16) & 0xFFu)); if (res.isError()) return res;
-    res = out.u8(static_cast<uint8_t>((count >> 8) & 0xFFu)); if (res.isError()) return res;
-    res = out.u8(static_cast<uint8_t>(count & 0xFFu)); if (res.isError()) return res;
-    res = out.u8(static_cast<uint8_t>((domain->getLastFailureSource() >> 8) & 0xFFu)); if (res.isError()) return res;
-    return out.u8(static_cast<uint8_t>(domain->getLastFailureSource() & 0xFFu));
-}
-
-util::Result<void> writeSecurityFailuresLog(
-    const PropertyContext& context,
-    DomainIndex startIndex,
-    uint16_t elementCount,
-    util::ByteReader& in,
-    const void* /*userData*/)
-{
-    if (startIndex.value != 0 || elementCount != 1) {
-        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
-    }
-    if (context.domain == nullptr) {
-        return util::Result<void>::err(util::ErrorCode::InvalidParameter);
-    }
-    // Accepted and not stored: a read answers from the failure counters.
-    std::array<uint8_t, 7> data{};
-    return in.readBytes(data);
-}
-
 /// userData of the array properties: which table the handler serves.
 struct ArrayPropertyInfo {
     SecurityProperty prop;
@@ -866,12 +915,12 @@ constexpr uint16_t declaredCapacity(size_t capacity)
 
 static constexpr ScalarPropertyData<SecurityInterfaceObject, uint16_t> kObjectTypeData{ &getObjectType, nullptr };
 static constexpr ScalarPropertyData<SecurityInterfaceObject, uint8_t> kSecurityModeData{ &getSecurityMode, &setSecurityMode };
+static constexpr ScalarPropertyData<SecurityInterfaceObject, uint8_t> kSecurityReportData{ &getSecurityReport, &setSecurityReport };
+static constexpr ScalarPropertyData<SecurityInterfaceObject, uint8_t> kSecurityReportControlData{ &getSecurityReportControl, &setSecurityReportControl };
 
 static constexpr ArrayPropertyInfo kP2PKeyInfo{ SecurityProperty::P2PKeyTable };
 static constexpr ArrayPropertyInfo kGroupKeyInfo{ SecurityProperty::GroupKeyTable };
 static constexpr ArrayPropertyInfo kIndividualAddrInfo{ SecurityProperty::SecurityIndividualAddressTable };
-static constexpr ArrayPropertyInfo kSecurityReportInfo{ SecurityProperty::SecurityReport };
-static constexpr ArrayPropertyInfo kSecurityReportControlInfo{ SecurityProperty::SecurityReportControl };
 static constexpr ArrayPropertyInfo kZoneKeyInfo{ SecurityProperty::ZoneKeyTable };
 static constexpr ArrayPropertyInfo kGoSecurityFlagsInfo{ SecurityProperty::GoSecurityFlags };
 
@@ -921,18 +970,8 @@ static constexpr PropertyHandler kSecurityHandlers[] = {
         nullptr
     },
 
-    {
-        static_cast<application::PropertyID>(SecurityProperty::SecurityFailuresLog),
-        application::PropertyDataType::Generic07,
-        PropertyCapability::ReadWrite,
-        false,
-        1,
-        0,
-        {},
-        &readSecurityFailuresLog,
-        &writeSecurityFailuresLog,
-        nullptr
-    },
+    // PDT_FUNCTION: read and cleared through the Function Property services.
+    FunctionProperty::make(static_cast<application::PropertyID>(SecurityProperty::SecurityFailuresLog)),
 
     {
         static_cast<application::PropertyID>(SecurityProperty::P2PKeyTable),
@@ -979,31 +1018,17 @@ static constexpr PropertyHandler kSecurityHandlers[] = {
         &resizeArrayProperty
     },
 
-    {
+    ScalarProperty<SecurityInterfaceObject, uint8_t>::make(
         static_cast<application::PropertyID>(SecurityProperty::SecurityReport),
         application::PropertyDataType::Bitset8,
         PropertyCapability::ReadWrite,
-        false,
-        1,
-        0,
-        {},
-        &readArrayProperty,
-        &writeArrayProperty,
-        &kSecurityReportInfo
-    },
+        &kSecurityReportData),
 
-    {
+    ScalarProperty<SecurityInterfaceObject, uint8_t>::make(
         static_cast<application::PropertyID>(SecurityProperty::SecurityReportControl),
-        application::PropertyDataType::Bitset8,
+        application::PropertyDataType::BinaryInfo,
         PropertyCapability::ReadWrite,
-        false,
-        1,
-        0,
-        {},
-        &readArrayProperty,
-        &writeArrayProperty,
-        &kSecurityReportControlInfo
-    },
+        &kSecurityReportControlData),
 
     {
         static_cast<application::PropertyID>(SecurityProperty::ZoneKeyTable),
@@ -1099,8 +1124,6 @@ bool SecurityInterfaceObject::isArrayProperty(SecurityProperty prop) {
         case SecurityProperty::SecurityIndividualAddressTable:
         case SecurityProperty::ZoneKeyTable:
         case SecurityProperty::GoSecurityFlags:
-        case SecurityProperty::SecurityReport:
-        case SecurityProperty::SecurityReportControl:
             return true;
         default:
             return false;
@@ -1122,10 +1145,6 @@ SecurityInterfaceObject::TableRef SecurityInterfaceObject::tableRef(SecurityProp
             return ref(_iaTable, security_ia_table::kEntryBytes);
         case SecurityProperty::ZoneKeyTable:
             return ref(_zoneKeyTable, kZoneKeyEntryBytes);
-        case SecurityProperty::SecurityReport:
-            return ref(_securityReport, 1);
-        case SecurityProperty::SecurityReportControl:
-            return ref(_securityReportControl, 1);
         case SecurityProperty::GoSecurityFlags:
             return TableRef{_goSecurityFlags.get(), &_goSecurityFlagsCount, _goSecurityFlagsCapacity, 1};
         default:

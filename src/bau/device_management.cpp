@@ -17,6 +17,7 @@
 
 #include "knx/application/function_property_services.hpp"
 #include "knx/application/network_parameter_service.hpp"
+#include "knx/application/security_access_policy.hpp"
 #if KNX_FEATURE_COUPLER
 #include "knx/network/coupler_routing.hpp"
 #include "knx/network/two_port_coupler.hpp"
@@ -57,6 +58,58 @@ using application::FunctionPropertyReturnCode;
  * ServiceInfo is the mode for a Command (0 = off, 1 = on); a State_Read returns
  * the current mode without changing it.
  */
+/// PID_SECURITY_FAILURES_LOG (03/05/01 §6.3.9.3): Reserved | ServiceID |
+/// ServiceInfo in, Return Code | ServiceID | ServiceInfo out. An error
+/// repeats the ServiceID only.
+void handleSecurityFailuresLog(objects::SecurityInterfaceObject& securityObject,
+                               const FunctionPropertyRequest& request,
+                               FunctionPropertyResult& result)
+{
+    constexpr uint8_t kServiceCounters = 0x00;  // as a command: clear
+    constexpr uint8_t kServiceLatest = 0x01;
+    const bool command = request.invocation == FunctionPropertyInvocation::Command;
+    const auto put = [&result](uint64_t value, unsigned bytes) {
+        while (bytes-- > 0u) {
+            (void)result.data.push_back(static_cast<uint8_t>(value >> (8u * bytes)));
+        }
+    };
+
+    const uint8_t service = request.data.size() > 1u ? request.data[1] : uint8_t{0};
+    put(service, 1);
+    if (service != kServiceCounters && (command || service != kServiceLatest)) {
+        result.returnCode = FunctionPropertyReturnCode::CommandInvalid;
+        return;
+    }
+    result.returnCode = FunctionPropertyReturnCode::DataVoid;
+    if (request.data.size() != 3u || request.data[0] != 0u) {
+        return;
+    }
+    const uint8_t info = request.data[2];
+    const auto log = securityObject.failureLog();
+    if (service == kServiceLatest) {
+        const auto* entry = log.latest(info);
+        if (entry == nullptr) {
+            return;
+        }
+        put(info, 1);
+        put(entry->source, 2);
+        put(0, 3);  // not used
+        put(entry->sequence, 6);
+        put(static_cast<uint8_t>(entry->type), 1);
+    } else if (info != 0u) {
+        return;
+    } else if (command) {
+        securityObject.clearFailureLog();
+    } else {
+        put(info, 1);
+        put(0, 2);  // reserved
+        put(log.counter(objects::SecurityFailure::SequenceNumber), 2);
+        put(log.counter(objects::SecurityFailure::Cryptographic), 2);
+        put(log.counter(objects::SecurityFailure::AccessOrRole), 2);
+    }
+    result.returnCode = FunctionPropertyReturnCode::Success;
+}
+
 util::Result<FunctionPropertyResult> handleSecurityFunctionProperty(
     objects::SecurityInterfaceObject& securityObject,
     const IndividualAddress& source,
@@ -67,9 +120,9 @@ util::Result<FunctionPropertyResult> handleSecurityFunctionProperty(
     FunctionPropertyResult result{};
 
     // 03/05/01 §6.3.4 and §6.3.5 restrict the *command* direction of both
-    // function properties of this object to the Role "Tool" with A+C — "with
-    // the Tool Access flag set in the S-A_Data-service".  Reading either back
-    // is not restricted, and ETS does read both before it has a secure link.
+    // function properties of this object to the Role "Tool" — "with the Tool
+    // Access flag set in the S-A_Data-service". Reading either back is not
+    // restricted here, and ETS does read both before it has a secure link.
     //
     // §6.3.5 is emphatic that this does not depend on the current mode: "Even
     // if Security Mode is disabled, it shall only be possible to enable it by
@@ -77,15 +130,17 @@ util::Result<FunctionPropertyResult> handleSecurityFunctionProperty(
     // anywhere on the bus switches this device's Data Secure off.
     const bool isFunctionProperty =
         request.propertyId == static_cast<application::PropertyID>(SecurityProperty::LoadStateControl)
-        || request.propertyId == static_cast<application::PropertyID>(SecurityProperty::SecurityMode);
+        || request.propertyId == static_cast<application::PropertyID>(SecurityProperty::SecurityMode)
+        || request.propertyId == static_cast<application::PropertyID>(SecurityProperty::SecurityFailuresLog);
     if (isFunctionProperty
             && request.invocation == FunctionPropertyInvocation::Command
-            && !request.security.toolSecured()) {
+            && !application::securityObjectAccessPermitted(static_cast<uint16_t>(request.propertyId), true,
+                                                           securityObject.isSecurityEnabled(), request.security)) {
         KNX_LOGW(TAG,
                  "Refusing command on Security Interface Object PID %u from 0x%04X: "
-                 "§6.3.5 requires secure communication with the Tool Key",
+                 "the Access Policy asks for secure communication",
                  static_cast<unsigned>(request.propertyId), source.raw);
-        securityObject.logSecurityFailure(objects::SecurityFailure::InvalidSender, source.raw);
+        securityObject.logSecurityFailure(objects::SecurityFailure::AccessOrRole, source.raw);
         result.returnCode = FunctionPropertyReturnCode::AccessDenied;
         return result;
     }
@@ -111,6 +166,11 @@ util::Result<FunctionPropertyResult> handleSecurityFunctionProperty(
 
         result.returnCode = FunctionPropertyReturnCode::Success;
         (void)result.data.push_back(securityObject.loadState());
+        return result;
+    }
+
+    if (request.propertyId == static_cast<application::PropertyID>(SecurityProperty::SecurityFailuresLog)) {
+        handleSecurityFailuresLog(securityObject, request, result);
         return result;
     }
 
@@ -414,6 +474,9 @@ util::Result<void> DeviceManagement::applyMasterReset(application::EraseCode era
         _model.addressTable().clearEntries();
         _model.associationTable().clearEntries();
         _model.resubscribeGroupAddresses();  // the data link layers stop filtering on the old list
+#if KNX_SECURE_ENABLED
+        _model.securityObject().setSecurityFailureReported(false);  // 03/05/01 §6.3.11.4, 06h too
+#endif
     }
 
     if (resetParameters) {

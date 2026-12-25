@@ -109,11 +109,12 @@ numbers.
 
 ### 3.4 Kconfig options
 
-Both are in the "Security Configuration" menu and exist only with `KNX_ENABLE_SECURITY`.
+They are in the "Security Configuration" menu and exist only with `KNX_ENABLE_SECURITY`.
 
 | Symbol | Default | Range | Effect |
 |---|---:|---|---|
 | `KNX_SECURE_SEQ_RESERVE` | 8192 | 64 … 16777216 | Window N of §3.1: one write per N/2 secured sends; an unexpected reset skips up to N numbers |
+| `KNX_SECURITY_FAILURE_LOG_SAVE_MAX_S` | 86400 | 60 … 604800 | Longest wait of §3.6: failures that never stop cost one write per this value |
 | `KNX_SECURE_REPLAY_CHECKPOINT_S` | 900 | 10 … 86400 | Interval of §3.2: at most one checkpoint per interval while secured telegrams arrive; a longer interval means a longer replay window after a crash or a power loss without warning |
 
 The checkpoint default moves from 60 s to 900 s. Planned restarts flush as before, a product with a
@@ -130,6 +131,7 @@ Worst case, a device that both sends and receives a secured telegram every secon
 | Sending ceiling (one per 4096 sends) | 21 |
 | Partner table (one per 900 s) | 96 |
 | Tool Access number | 0 outside commissioning |
+| Security failures log, failures all the time | 1 (10 on the first day) |
 
 On an ESP32 with the 32 KB NVS partition this is far below the flash endurance. On a Cortex-M with
 an 8 KiB flash log it is not negligible: a partner table of ten entries (80 octets plus the record
@@ -137,6 +139,31 @@ header) written 96 times a day is about 9 KB a day, so the log compacts about tw
 erases each, alternating between the two banks), and more often when the commissioned state fills
 much of a bank. Such a product sets a longer interval and relies on a power-fail save, and a
 partner record that holds only the changed entry would cut this by the table size (§6).
+
+### 3.6 Security failures log
+
+`PID_SECURITY_FAILURES_LOG` and the `PID_SECURITY_REPORT` flag are one record (key `0x11F2`, 7
+octets and 9 per failure kept, 43 by default). 03/05/01 §6.3.9 wants it saved at power-down. It
+differs from the replay state in who changes it: a partner number moves only with a telegram that
+verifies, but a failure takes no key at all. On a device without an EEPROM, whose only storage is
+the MCU's own flash, a write that follows failures is a way to wear the device out from the bus.
+
+- Failures are counted in RAM; none causes a write by itself.
+- The log is stored with the power-fail save (§3.3), after the replay state, and before a planned
+  restart. In Security Mode only the Tool can ask for a restart.
+- For a crash, or a board that cannot signal a power failure, there is a timer
+  (`EscalatingSaveTimer`): the first failure is stored one minute after it, and every save doubles
+  the wait of the next, up to `KNX_SECURITY_FAILURE_LOG_SAVE_MAX_S` (a day). A day without a
+  failure starts over. A failed write counts as a save.
+
+A single failure is on record after a minute. Failures that never stop, at any rate, cost ten
+writes on the first day and one a day after that, about 375 a year; an attacker who pauses to make
+the timer start over gets at most two a day. On the 8 KiB flash log of the smallest target that is
+under 50 KB a year, roughly ten erases of each page, where the flash is rated for 10 000 or more. What can be lost
+is the count since the last save, never the fact that there were failures.
+
+`PID_SECURITY_REPORT_CONTROL` changes only when a tool writes it, so it is stored with the
+commissioned state.
 
 ## 4. Start-up order
 

@@ -56,6 +56,7 @@ inline constexpr uint16_t kKnxNetIpParameterObjectType = 11u;
  */
 [[nodiscard]] bool securityObjectAccessPermitted(uint16_t propertyId,
                                                  bool write,
+                                                 bool securityModeEnabled,
                                                  const RequestSecurity& security) noexcept;
 
 /**

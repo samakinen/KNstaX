@@ -63,9 +63,10 @@ std::optional<SecurityControlField> SecurityControlField::decode(uint8_t raw) no
             return std::nullopt;  // reserved service
     }
 
-    // Only CCM with authentication and confidentiality is used by the services
-    // implemented here; a reserved SAI must be ignored (§5.1.4).
-    if (scf.algorithm != kAlgorithmAuthConf) {
+    // S-A_Data may be authenticated only, S-A_Sync never is; a reserved SAI
+    // must be ignored (§5.1.4).
+    if (scf.algorithm != kAlgorithmAuthConf
+        && (scf.algorithm != kAlgorithmAuthOnly || scf.service != SecureService::Data)) {
         return std::nullopt;
     }
     return scf;
@@ -247,11 +248,59 @@ util::Result<void> SecureApplicationLayer::ccmEncrypt(const Key& key,
     return util::Result<void>::ok();
 }
 
+util::Result<void> SecureApplicationLayer::authenticationMac(const Key& key,
+                                                             const SecureBlockContext& ctx,
+                                                             std::span<const uint8_t, 6> nonce,
+                                                             uint8_t scf,
+                                                             std::span<const uint8_t> plain,
+                                                             std::span<uint8_t, kMacSize> macOut)
+{
+    // §5.1.3.4.2: the payload P of the CCM is empty and A = SCF | APDU.
+    std::array<uint8_t, 1 + kMaxPlain> associated{};
+    if (plain.size() > kMaxPlain) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    associated[0] = scf;
+    std::copy(plain.begin(), plain.end(), associated.begin() + 1);
+
+    std::array<uint8_t, 16> block0{};
+    if (auto built = buildSecureBlock0(ctx, nonce, 0, block0); built.isError()) return built.error();
+    Aes128CbcMac::Block mac{};
+    if (auto done = Aes128CbcMac::compute(key, block0, std::span<const uint8_t>(associated).first(1 + plain.size()),
+                                          {}, mac);
+        done.isError()) {
+        return done.error();
+    }
+    std::array<uint8_t, 16> counter0{};
+    if (auto built = buildSecureCounter0(ctx, nonce, counter0); built.isError()) return built.error();
+    return Aes128Ctr::crypt(key, counter0, std::span<const uint8_t>(mac).first(kMacSize), macOut);
+}
+
+util::Result<void> SecureApplicationLayer::verifyAuthenticated(const Key& key,
+                                                               const SecureBlockContext& ctx,
+                                                               std::span<const uint8_t, 6> nonce,
+                                                               uint8_t scf,
+                                                               std::span<const uint8_t> plain,
+                                                               std::span<const uint8_t, kMacSize> mac,
+                                                               std::span<uint8_t> plainOut)
+{
+    if (plainOut.size() < plain.size()) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    std::array<uint8_t, kMacSize> expected{};
+    if (auto done = authenticationMac(key, ctx, nonce, scf, plain, expected); done.isError()) return done.error();
+    if (!constantTimeEqual(std::span<const uint8_t>(expected), std::span<const uint8_t>(mac))) {
+        return util::ErrorCode::DecodeFailed;
+    }
+    std::copy(plain.begin(), plain.end(), plainOut.begin());
+    return util::Result<void>::ok();
+}
+
 SecureRxResult SecureApplicationLayer::processIncoming(const SecureFrameInfo& info,
                                                        std::span<const uint8_t> tpdu,
                                                        std::span<uint8_t> plainOut)
 {
-    _inbound = InboundContext{true, false, false, info.source.raw};
+    _inbound = InboundContext{true, false, false, true, info.source.raw};
 
     if (!isSecureApdu(tpdu)) {
         // A plain telegram towards a secured group address must not be
@@ -261,8 +310,7 @@ SecureRxResult SecureApplicationLayer::processIncoming(const SecureFrameInfo& in
                 && info.destination != 0) {
             Key key{};
             if (_securityObject.getGroupKey(GroupAddress(info.destination), key).isOk()) {
-                _securityObject.logSecurityFailure(objects::SecurityFailure::AuthenticationFailed,
-                                                   info.source.raw);
+                _securityObject.logSecurityFailure(objects::SecurityFailure::AccessOrRole, info.source.raw);
                 return {SecureRxDisposition::Rejected, 0};
             }
         }
@@ -275,6 +323,7 @@ SecureRxResult SecureApplicationLayer::processIncoming(const SecureFrameInfo& in
     }
 
     if (tpdu.size() < kSecureApciSize + kScfSize) {
+        registerCryptoFailure(info, false, 0);
         return {SecureRxDisposition::Rejected, 0};
     }
 
@@ -286,6 +335,7 @@ SecureRxResult SecureApplicationLayer::processIncoming(const SecureFrameInfo& in
 
     _inbound.secured = true;
     _inbound.toolAccess = scf->toolAccess;
+    _inbound.confidentiality = scf->confidential();
 
     switch (scf->service) {
         case SecureService::Data: {
@@ -296,8 +346,7 @@ SecureRxResult SecureApplicationLayer::processIncoming(const SecureFrameInfo& in
                 // Access Policies have to travel with it from here.
                 result.security.secured = true;
                 result.security.toolAccess = scf->toolAccess;
-                result.security.confidentiality =
-                    scf->algorithm == SecurityControlField::kAlgorithmAuthConf;
+                result.security.confidentiality = scf->confidential();
             }
             return result;
         }
@@ -311,6 +360,13 @@ SecureRxResult SecureApplicationLayer::processIncoming(const SecureFrameInfo& in
     return {SecureRxDisposition::Rejected, 0};
 }
 
+void SecureApplicationLayer::registerCryptoFailure(const SecureFrameInfo& info, bool toolAccess, uint64_t sequence)
+{
+    if (toolAccess || _securityObject.isKnownSender(info.source)) {
+        _securityObject.logSecurityFailure(objects::SecurityFailure::Cryptographic, info.source.raw, sequence);
+    }
+}
+
 SecureRxResult SecureApplicationLayer::handleData(const SecureFrameInfo& info,
                                                    const SecurityControlField& scf,
                                                    std::span<const uint8_t> tpdu,
@@ -322,12 +378,18 @@ SecureRxResult SecureApplicationLayer::handleData(const SecureFrameInfo& info,
     // key when the destination is a group address.
     constexpr size_t kHeader = kSecureApciSize + kScfSize + kSequenceSize;
     if (tpdu.size() < kHeader + kMacSize) {
+        registerCryptoFailure(info, scf.toolAccess, 0);
         return {SecureRxDisposition::Rejected, 0};
     }
 
     const uint64_t seq = readSecureU48BE(
         std::span<const uint8_t, 6>(tpdu.data() + kSecureApciSize + kScfSize, 6));
-    if (seq == 0) {
+
+    // The Tool Key is for this device alone: on a group address with a key of
+    // its own it is an attack (03/03/07 §5.5.2, step 1.1.1).
+    if (Key groupKey{}; scf.toolAccess && info.destinationType == AddressType::Group && info.destination != 0
+            && _securityObject.getGroupKey(GroupAddress(info.destination), groupKey).isOk()) {
+        _securityObject.logSecurityFailure(objects::SecurityFailure::AccessOrRole, info.source.raw, seq);
         return {SecureRxDisposition::Rejected, 0};
     }
 
@@ -338,8 +400,11 @@ SecureRxResult SecureApplicationLayer::handleData(const SecureFrameInfo& info,
                  info.source.raw,
                  static_cast<unsigned long long>(seq),
                  static_cast<unsigned long long>(lastValid));
-        _securityObject.logSecurityFailure(objects::SecurityFailure::SequenceNumberInvalid,
-                                           info.source.raw);
+        // The same number again is a repetition by the sender's data link layer
+        // and no failure (§5.3 NOTE 28). So is 0 from a sender never heard.
+        if (seq < lastValid) {
+            _securityObject.logSecurityFailure(objects::SecurityFailure::SequenceNumber, info.source.raw, seq);
+        }
         return {SecureRxDisposition::Rejected, 0};
     }
 
@@ -348,13 +413,13 @@ SecureRxResult SecureApplicationLayer::handleData(const SecureFrameInfo& info,
     // outside the Security Individual Address Table, with every unlisted slot
     // taken, gets here (KNX_SECURITY_UNLISTED_SENDERS).
     if (!scf.toolAccess && !_securityObject.canTrackPeer(info.source)) {
-        _securityObject.logSecurityFailure(objects::SecurityFailure::InvalidSender, info.source.raw);
+        KNX_LOGW(TAG, "Secure data from 0x%04X ignored: no room for its SeqNr", info.source.raw);
         return {SecureRxDisposition::Rejected, 0};
     }
 
     auto keyResult = selectKey(info, info.source, scf.toolAccess);
     if (keyResult.isError()) {
-        _securityObject.logSecurityFailure(objects::SecurityFailure::UnknownKey, info.source.raw);
+        KNX_LOGW(TAG, "Secure data from 0x%04X ignored: no key for it", info.source.raw);
         return {SecureRxDisposition::Rejected, 0};
     }
 
@@ -362,16 +427,15 @@ SecureRxResult SecureApplicationLayer::handleData(const SecureFrameInfo& info,
     std::array<uint8_t, 6> nonce{};
     writeSecureU48BE(std::span<uint8_t, 6>(nonce), seq);
 
-    auto decResult = ccmDecrypt(keyResult.value(),
-                                blockContext(info),
-                                std::span<const uint8_t, 6>(nonce),
-                                scf.encode(),
-                                {},
-                                tpdu.subspan(kHeader, cipherLen),
-                                std::span<const uint8_t, kMacSize>(tpdu.data() + kHeader + cipherLen, kMacSize),
-                                plainOut);
+    const auto body = tpdu.subspan(kHeader, cipherLen);
+    const std::span<const uint8_t, kMacSize> mac(tpdu.data() + kHeader + cipherLen, kMacSize);
+    const auto decResult = scf.confidential()
+        ? ccmDecrypt(keyResult.value(), blockContext(info), std::span<const uint8_t, 6>(nonce), scf.encode(), {},
+                     body, mac, plainOut)
+        : verifyAuthenticated(keyResult.value(), blockContext(info), std::span<const uint8_t, 6>(nonce),
+                              scf.encode(), body, mac, plainOut);
     if (decResult.isError()) {
-        _securityObject.logSecurityFailure(objects::SecurityFailure::DecryptionFailed, info.source.raw);
+        registerCryptoFailure(info, scf.toolAccess, seq);
         return {SecureRxDisposition::Rejected, 0};
     }
 
@@ -379,14 +443,21 @@ SecureRxResult SecureApplicationLayer::handleData(const SecureFrameInfo& info,
         _securityObject.setToolAccessSequence(seq);
     } else if (_securityObject.setPeerSequence(info.source, seq).isError()) {
         // Taken by another sender since the check above (another task).
-        _securityObject.logSecurityFailure(objects::SecurityFailure::InvalidSender, info.source.raw);
+        return {SecureRxDisposition::Rejected, 0};
+    }
+    const bool group = info.destinationType == AddressType::Group && info.destination != 0;
+    if (group && !scf.confidential()) {
+        // Verified, but the group objects of this stack are secured with A+C
+        // and nothing less: other settings than the group object requires are
+        // an access failure (03/05/01 §6.3.9.3.2, Error Type 04h).
+        _securityObject.logSecurityFailure(objects::SecurityFailure::AccessOrRole, info.source.raw, seq);
         return {SecureRxDisposition::Rejected, 0};
     }
     // A peer context only steers how we protect a frame we address *back* to
     // that peer, so it is recorded for point-to-point traffic only. A multicast
     // sender is not a correspondent.
-    if (info.destinationType != AddressType::Group || info.destination == 0) {
-        rememberPeer(info.source, scf.toolAccess);
+    if (!group) {
+        rememberPeer(info.source, scf.toolAccess, scf.confidential());
     }
 
     return {SecureRxDisposition::Unwrapped, cipherLen};
@@ -397,6 +468,7 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
                                                           std::span<const uint8_t> tpdu)
 {
     if (tpdu.size() != kSyncRequestSize) {
+        registerCryptoFailure(info, scf.toolAccess, 0);
         return {SecureRxDisposition::Rejected, 0};
     }
 
@@ -452,7 +524,7 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
     if (decResult.isError()) {
         // §5.3.2 step 3: any verification error means no answer at all.
         KNX_LOGW(TAG, "S-A_Sync_Request from 0x%04X failed verification", info.source.raw);
-        _securityObject.logSecurityFailure(objects::SecurityFailure::DecryptionFailed, info.source.raw);
+        registerCryptoFailure(info, scf.toolAccess, seqLocal);
         return {SecureRxDisposition::Consumed, 0};
     }
 
@@ -526,7 +598,7 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
 
     _lastSyncResponseMs = now;
     _syncResponded = true;
-    rememberPeer(info.source, scf.toolAccess);
+    rememberPeer(info.source, scf.toolAccess, true);
 
     if (_sink) {
         auto sendResult = _sink(outgoing, response);
@@ -568,6 +640,7 @@ util::Result<size_t> SecureApplicationLayer::processOutgoing(const SecureFrameIn
                                                         : _inbound.peer);
 
     bool toolAccess = false;
+    bool confidentiality = true;
     if (!group) {
         // Answering the request we are currently handling: mirror its
         // protection exactly. This is the only signal available for a broadcast
@@ -579,6 +652,7 @@ util::Result<size_t> SecureApplicationLayer::processOutgoing(const SecureFrameIn
                 return static_cast<size_t>(0);
             }
             toolAccess = _inbound.toolAccess;
+            confidentiality = _inbound.confidentiality;
         } else if (broadcast) {
             // Not an answer: a spontaneous broadcast is never secured.
             return static_cast<size_t>(0);
@@ -588,6 +662,7 @@ util::Result<size_t> SecureApplicationLayer::processOutgoing(const SecureFrameIn
                 return static_cast<size_t>(0);
             }
             toolAccess = context->toolAccess;
+            confidentiality = context->confidentiality;
         }
     }
 
@@ -604,6 +679,8 @@ util::Result<size_t> SecureApplicationLayer::processOutgoing(const SecureFrameIn
 
     SecurityControlField scf;
     scf.toolAccess = toolAccess;
+    scf.algorithm = confidentiality ? SecurityControlField::kAlgorithmAuthConf
+                                    : SecurityControlField::kAlgorithmAuthOnly;
     scf.service = SecureService::Data;
 
     // A number that could not be reserved is not taken: the send fails rather
@@ -621,29 +698,35 @@ util::Result<size_t> SecureApplicationLayer::processOutgoing(const SecureFrameIn
     secureOut[2] = scf.encode();
     std::memcpy(secureOut.data() + 3, nonce.data(), nonce.size());
 
-    auto encResult = ccmEncrypt(keyResult.value(),
-                                blockContext(info),
-                                std::span<const uint8_t, 6>(nonce),
-                                scf.encode(),
-                                {},
-                                plainTpdu,
-                                secureOut.subspan(3 + kSequenceSize));
+    const auto body = secureOut.subspan(3 + kSequenceSize);
+    util::Result<void> encResult = util::Result<void>::ok();
+    if (confidentiality) {
+        encResult = ccmEncrypt(keyResult.value(), blockContext(info), std::span<const uint8_t, 6>(nonce),
+                               scf.encode(), {}, plainTpdu, body);
+    } else {
+        std::copy(plainTpdu.begin(), plainTpdu.end(), body.begin());
+        encResult = authenticationMac(keyResult.value(), blockContext(info), std::span<const uint8_t, 6>(nonce),
+                                      scf.encode(), plainTpdu,
+                                      std::span<uint8_t, kMacSize>(body.data() + plainTpdu.size(), kMacSize));
+    }
     if (encResult.isError()) {
         return encResult.error();
     }
     return secureLen;
 }
 
-void SecureApplicationLayer::rememberPeer(const IndividualAddress& peer, bool toolAccess) {
+void SecureApplicationLayer::rememberPeer(const IndividualAddress& peer, bool toolAccess, bool confidentiality) {
     for (auto& entry : _peers) {
         if (entry.valid && entry.address == peer.raw) {
             entry.toolAccess = toolAccess;
+            entry.confidentiality = confidentiality;
             return;
         }
     }
     auto& slot = _peers[_nextPeerSlot];
     slot.address = peer.raw;
     slot.toolAccess = toolAccess;
+    slot.confidentiality = confidentiality;
     slot.valid = true;
     _nextPeerSlot = (_nextPeerSlot + 1) % kPeerContexts;
 }

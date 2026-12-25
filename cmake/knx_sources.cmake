@@ -256,6 +256,7 @@ set(KNX_SOURCES_COUPLER
 
 # The Security Interface Object (CONFIG_KNX_ENABLE_SECURITY).
 set(KNX_SOURCES_SECURITY_OBJECT
+    "src/objects/security_failure_log.cpp"
     "src/objects/security_interface_object.cpp"
 )
 

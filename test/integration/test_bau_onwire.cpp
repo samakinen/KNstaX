@@ -1830,6 +1830,55 @@ void test_bau_power_fail_request_saves_replay_state(void) {
     clearPersistenceStore();
 }
 
+// The security failures log changes at the will of whoever is on the bus, so
+// it must not cost a write per failure: a week of failures without a pause
+// writes it a handful of times, and a power failure still saves the rest.
+void test_bau_security_failures_log_survives_and_spares_the_flash(void) {
+    clearPersistenceStore();
+    using knx::objects::SecurityFailure;
+    uint32_t nowMs = 1000u;
+    uint32_t failures = 0;
+    {
+        auto device = startPersistentTestDevice();
+        device.bau->setTimeSource([&nowMs]() { return nowMs; });
+        auto& security = device.bau->securityObject();
+        device.bau->loop();
+        uint32_t writes = 0;
+        constexpr uint32_t kStepMs = 20000u;
+        for (uint32_t t = 0; t < 7u * 86400000u; t += kStepMs) {
+            security.logSecurityFailure(SecurityFailure::Cryptographic, 0x1234, ++failures);
+            nowMs += kStepMs;
+            device.bau->loop();
+            writes += security.failureLogDirty() ? 0u : 1u;
+        }
+        TEST_ASSERT_TRUE(writes >= 7u);
+        TEST_ASSERT_TRUE(writes <= 17u);
+
+        security.logSecurityFailure(SecurityFailure::AccessOrRole, 0xAFFE, 0x55u);
+        device.bau->loop();
+        TEST_ASSERT_TRUE(security.failureLogDirty());
+        device.bau->requestPowerFailSave();
+        device.bau->loop();
+        TEST_ASSERT_FALSE(security.failureLogDirty());
+        security.setSecurityReportEnabled(true);  // a property: stored with the others
+        device.bau->markParameterImageChanged();
+        device.bau->flushPendingPersistence();
+        device.bau->close();
+    }
+    {
+        auto device = startPersistentTestDevice();
+        auto& security = device.bau->securityObject();
+        TEST_ASSERT_EQUAL_UINT32(failures, security.failureCount(SecurityFailure::Cryptographic));
+        TEST_ASSERT_EQUAL_UINT32(1u, security.failureCount(SecurityFailure::AccessOrRole));
+        TEST_ASSERT_EQUAL_HEX16(0xAFFE, security.failureLog().latest(0)->source);
+        TEST_ASSERT_TRUE(security.securityFailureReported());
+        TEST_ASSERT_TRUE(security.securityReportEnabled());
+        TEST_ASSERT_FALSE(security.failureLogDirty());  // a start-up writes nothing
+        device.bau->close();
+    }
+    clearPersistenceStore();
+}
+
 // A debounced loss of bus power on a TP1 medium saves the replay state by
 // itself: the product need not call requestPowerFailSave(). The owner is woken
 // so that loop() runs within the hold-up time, and only on the transition.
@@ -2298,6 +2347,7 @@ int main(void) {
     RUN_TEST(test_bau_secure_sending_sequence_never_reused_after_power_cut);
     RUN_TEST(test_bau_replay_checkpoint_waits_for_its_interval);
     RUN_TEST(test_bau_power_fail_request_saves_replay_state);
+    RUN_TEST(test_bau_security_failures_log_survives_and_spares_the_flash);
     RUN_TEST(test_bau_bus_power_loss_saves_replay_state_by_itself);
     RUN_TEST(test_bau_incoming_group_value_write_decodes_to_service_and_payload);
     RUN_TEST(test_bau_incoming_group_value_write_reaches_seventeen_objects_on_one_address);

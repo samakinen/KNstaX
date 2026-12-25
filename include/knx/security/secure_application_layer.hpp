@@ -52,14 +52,15 @@ enum class SecureService : uint8_t {
 struct SecurityControlField {
     /// CCM with authentication only.
     static constexpr uint8_t kAlgorithmAuthOnly = 0;
-    /// CCM with authentication and confidentiality — the only mode KNX uses
-    /// for the services implemented here.
+    /// CCM with authentication and confidentiality.
     static constexpr uint8_t kAlgorithmAuthConf = 1;
 
     bool toolAccess{false};
     uint8_t algorithm{kAlgorithmAuthConf};
     bool systemBroadcast{false};
     SecureService service{SecureService::Data};
+
+    [[nodiscard]] bool confidential() const noexcept { return algorithm == kAlgorithmAuthConf; }
 
     [[nodiscard]] uint8_t encode() const noexcept;
 
@@ -100,6 +101,18 @@ struct SecureRxResult {
 };
 
 class SecureApplicationLayer {
+    /// The request currently being answered. A device answers on the same
+    /// protection it received (§5.5), and for a broadcast answer this is the
+    /// only thing that identifies which peer — and therefore which key — the
+    /// exchange belongs to.
+    struct InboundContext {
+        bool valid{false};
+        bool secured{false};
+        bool toolAccess{false};
+        bool confidentiality{true};
+        uint16_t peer{0};
+    };
+
 public:
     using Key = std::array<uint8_t, 16>;
     using SerialNumber = std::array<uint8_t, 6>;
@@ -149,12 +162,32 @@ public:
                                          std::span<const uint8_t> plainTpdu,
                                          std::span<uint8_t> secureOut);
 
+    /**
+     * @brief While this exists, a broadcast is the device's own and leaves in
+     *        plain, not as an answer protected like the last request.
+     */
+    class SpontaneousSend {
+    public:
+        explicit SpontaneousSend(SecureApplicationLayer& layer) : _layer(layer), _saved(layer._inbound)
+        {
+            layer._inbound = InboundContext{};
+        }
+        ~SpontaneousSend() { _layer._inbound = _saved; }
+        SpontaneousSend(const SpontaneousSend&) = delete;
+        SpontaneousSend& operator=(const SpontaneousSend&) = delete;
+
+    private:
+        SecureApplicationLayer& _layer;
+        InboundContext _saved;
+    };
+
 private:
     /// What secured the last request from a peer, so the answer can match it.
     struct PeerContext {
         uint16_t address{0};
         bool valid{false};
         bool toolAccess{false};
+        bool confidentiality{true};
     };
     static constexpr size_t kPeerContexts = 4;
 
@@ -202,6 +235,27 @@ private:
                                   std::span<const uint8_t> plain,
                                   std::span<uint8_t> cipherOut);
 
+    /// The MAC of an S-A_Data with authentication only (§5.1.3.4), which
+    /// carries @p plain unencrypted.
+    util::Result<void> authenticationMac(const Key& key,
+                                         const SecureBlockContext& ctx,
+                                         std::span<const uint8_t, 6> nonce,
+                                         uint8_t scf,
+                                         std::span<const uint8_t> plain,
+                                         std::span<uint8_t, kMacSize> macOut);
+    /// Its check; copies @p plain out when the MAC is right.
+    util::Result<void> verifyAuthenticated(const Key& key,
+                                           const SecureBlockContext& ctx,
+                                           std::span<const uint8_t, 6> nonce,
+                                           uint8_t scf,
+                                           std::span<const uint8_t> plain,
+                                           std::span<const uint8_t, kMacSize> mac,
+                                           std::span<uint8_t> plainOut);
+
+    /// 03/03/07 §5.4: a wrong MAC or a length no secure frame has. Senders
+    /// ETS did not list are ignored without a trace (§5.2.1.1).
+    void registerCryptoFailure(const SecureFrameInfo& info, bool toolAccess, uint64_t sequence);
+
     SecureRxResult handleData(const SecureFrameInfo& info,
                               const SecurityControlField& scf,
                               std::span<const uint8_t> tpdu,
@@ -211,19 +265,9 @@ private:
                                      const SecurityControlField& scf,
                                      std::span<const uint8_t> tpdu);
 
-    void rememberPeer(const IndividualAddress& peer, bool toolAccess);
+    void rememberPeer(const IndividualAddress& peer, bool toolAccess, bool confidentiality);
     [[nodiscard]] const PeerContext* findPeer(const IndividualAddress& peer) const;
 
-    /// The request currently being answered. A device answers on the same
-    /// protection it received (§5.5), and for a broadcast answer this is the
-    /// only thing that identifies which peer — and therefore which key — the
-    /// exchange belongs to.
-    struct InboundContext {
-        bool valid{false};
-        bool secured{false};
-        bool toolAccess{false};
-        uint16_t peer{0};
-    };
     InboundContext _inbound{};
 
     objects::SecurityInterfaceObject& _securityObject;

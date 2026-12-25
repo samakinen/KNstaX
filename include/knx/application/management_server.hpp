@@ -192,6 +192,17 @@ public:
     void setSecurityModeProvider(SecurityModeProvider provider) { _securityModeProvider = std::move(provider); }
     bool securityModeEnabled() const { return _securityModeProvider && _securityModeProvider(); }
 
+    using AccessFailureCallback = util::InplaceFunction<void(const IndividualAddress& source), ::knx::config::callbackBytes(32)>;
+
+    /// Told once per request the Access Policies refused, for the Security
+    /// Failures Log (03/04/01 §6.3).
+    void setAccessFailureCallback(AccessFailureCallback callback) { _accessFailureCallback = std::move(callback); }
+
+#if KNX_SECURE_ENABLED
+    /// Broadcast PID_SECURITY_REPORT with DMP_InterfaceObjectInfoReport_RCl.
+    util::Result<void> sendSecurityReport(uint8_t report);
+#endif
+
     /**
      * Whether a plain request from a partner that has not authorised may make
      * this property access: the Access Policy for an unsecured request, and
@@ -249,6 +260,10 @@ private:
     PointToPointMode responseMode() const;
     RequestSecurity requestSecurity() const;
     SecurityModeProvider _securityModeProvider{};
+    AccessFailureCallback _accessFailureCallback{};
+    /// Set by the policy while a request is served; see handle().
+    bool _accessRefused{false};
+    void reportAccessFailure(const IndividualAddress& source);
 
     /// A management server response, sent with the service response options
     /// on the active request's path. A failed send is logged: nothing retries it.

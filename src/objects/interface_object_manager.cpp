@@ -162,6 +162,7 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         // it is downloaded alongside the key tables and is just as useless if
         // it does not survive the restart that immediately follows.
         {security, static_cast<PID>(SecurityProperty::GoSecurityFlags)},
+        {security, static_cast<PID>(SecurityProperty::SecurityReportControl)},
 #endif
 #if KNX_FEATURE_REFERENCE_OBJECTS
         // PID_ROUTING_MULTICAST_ADDRESS: 03_08_03 §2.5.17 lets it be set at
@@ -1202,6 +1203,19 @@ size_t InterfaceObjectManager::saveSecuritySequenceState() {
     return saved;
 }
 
+void InterfaceObjectManager::saveSecurityFailureLog() {
+    if (!_persistenceEnabled || !_persistenceManager || _securityObjectPtr == nullptr
+        || !_securityObjectPtr->failureLogDirty()) {
+        return;
+    }
+    SecurityFailureLog::Record buffer;
+    const auto record = _securityObjectPtr->takeFailureLogRecord(buffer);
+    if (const auto res = _persistence->saveById(kSecurityFailureLogKeyId, record); res.isError()) {
+        KNX_LOGW(TAG, "Failed to store the security failures log: %s", util::errorCodeToString(res.error()));
+        _securityObjectPtr->markFailureLogDirty();
+    }
+}
+
 util::Result<void> InterfaceObjectManager::saveSendingSequenceCeiling(uint64_t ceiling) {
     if (!_persistenceEnabled || !_persistenceManager) {
         return util::ErrorCode::NotInitialized;
@@ -1247,6 +1261,11 @@ bool InterfaceObjectManager::loadSecuritySequenceState() {
         // firmware before the record existed): reserve from the restored
         // counter on the first send.
         _securityObjectPtr->restoreSendingReserveCeiling(0u);
+    }
+
+    stored.clear();
+    if (_persistence->loadById(kSecurityFailureLogKeyId, stored).isOk()) {
+        found = _securityObjectPtr->restoreFailureLog(stored) || found;
     }
     return found;
 }

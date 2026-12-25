@@ -283,12 +283,35 @@ void BusAccessUnit::loop() {
         _stackPort->executePendingRestart();
         _stackPort->processBackgroundWork();
     }
+#if KNX_SECURE_ENABLED
+    pumpSecurityReport();
+#endif
 
     _groups->processInboundGroupEvents();
     _groups->pumpReadOnInit();
     _groups->pumpGroupObjectTransmissions(_groups->nowMs());
     _groups->refreshWorkAvailabilityState();
 }
+
+#if KNX_SECURE_ENABLED
+bool BusAccessUnit::securityReportDue(uint32_t nowMs) const {
+    return _stackPort && _securityObject.securityReportPending()
+        && (!_securityReportSent || nowMs - _securityReportSentMs >= kSecurityReportIntervalMs);
+}
+
+void BusAccessUnit::pumpSecurityReport() {
+    const uint32_t now = _groups->nowMs();
+    if (!securityReportDue(now) || !_securityObject.takeSecurityReportPending()) {
+        return;
+    }
+    _securityReportSent = true;
+    _securityReportSentMs = now;
+    if (const auto sent = _stackPort->sendSecurityReport(1u); sent.isError()) {
+        // Not repeated: the flag stays readable in PID_SECURITY_REPORT.
+        KNX_LOGW(TAG, "Security report not sent: %s", util::errorCodeToString(sent.error()));
+    }
+}
+#endif
 
 void BusAccessUnit::flushPendingPersistence() {
     _model->flushPersistenceIfDirty();
@@ -308,6 +331,9 @@ BusAccessUnit::OwnerWorkHint BusAccessUnit::ownerWorkHint() const {
     OwnerWorkHint hint = _groups->ownerWorkHint();
 #if KNX_SECURE_ENABLED
     if (_model->powerFailSavePending()) {
+        ++hint.pendingLoopWorkItems;
+    }
+    if (securityReportDue(_groups->nowMs())) {
         ++hint.pendingLoopWorkItems;
     }
 #endif

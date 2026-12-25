@@ -514,6 +514,15 @@ private:
 #if KNX_SECURE_ENABLED
     /// The stack port's bus power lost listener: requestPowerFailSave() and wake the owner.
     static void onBusPowerLost(void* context);
+
+    /// PID_SECURITY_REPORT_CONTROL on: every failure is reported on the bus,
+    /// those within one interval together, so that a flood of bad telegrams
+    /// does not become a flood of urgent broadcasts.
+    static constexpr uint32_t kSecurityReportIntervalMs = 1000u;
+    bool securityReportDue(uint32_t nowMs) const;
+    void pumpSecurityReport();
+    uint32_t _securityReportSentMs{0};
+    bool _securityReportSent{false};
 #endif
 
     platform::Platform& _platform;

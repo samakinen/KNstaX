@@ -466,8 +466,10 @@ void ManagementServer::wireAccessPolicy() {
         if (use == PropertyUse::Enumerate && !securityModeEnabled()) {
             return true;
         }
-        return isPropertyAccessPermitted(objectType, propertyId, use == PropertyUse::Write,
-                                         requestSecurity());
+        const bool permitted = isPropertyAccessPermitted(objectType, propertyId, use == PropertyUse::Write,
+                                                         requestSecurity());
+        _accessRefused = _accessRefused || !permitted;
+        return permitted;
     });
 
     // A_Authorize levels (03/03/07 §3.5.7). The authorisation service holds
@@ -1152,7 +1154,7 @@ bool ManagementServer::isPropertyAccessPermitted(uint16_t objectType,
         // Independent of the Security Mode: 03/05/01 §6.3.5 binds the write
         // side of PID_SECURITY_MODE to secure communication "regardless of its
         // value", and key material is never readable in plain either.
-        return securityObjectAccessPermitted(propertyId, write, security);
+        return securityObjectAccessPermitted(propertyId, write, securityModeEnabled(), security);
     }
 #if KNX_FEATURE_NETIP
     if (objectType == kKnxNetIpParameterObjectType) {
@@ -1323,7 +1325,14 @@ bool ManagementServer::handle(const ADataFrame& frame, const RequestContext& con
     // request finishes still leave on the outer request's path.
     const RequestContext* const outer = _activeRequest;
     _activeRequest = &context;
+    const bool outerRefused = _accessRefused;
+    _accessRefused = false;
     const bool handled = dispatch(frame);
+    // One failure per request, however many questions the policy was asked.
+    if (_accessRefused) {
+        reportAccessFailure(frame.source);
+    }
+    _accessRefused = outerRefused;
     _activeRequest = outer;
     return handled;
 }
@@ -1333,7 +1342,29 @@ void ManagementServer::refuse(const ADataFrame& frame, const RequestContext& con
     _activeRequest = &context;
     sendRefusal(frame);
     _activeRequest = outer;
+    reportAccessFailure(frame.source);
 }
+
+void ManagementServer::reportAccessFailure(const IndividualAddress& source) {
+    if (_accessFailureCallback) {
+        _accessFailureCallback(source);
+    }
+}
+
+#if KNX_SECURE_ENABLED
+util::Result<void> ManagementServer::sendSecurityReport(uint8_t report) {
+    // A_NetworkParameter_InfoReport shares its APCI with the response:
+    // object_type | PID | test_info (00h) | test_result (03/05/01 §6.3.11.4).
+    constexpr uint8_t kPidSecurityReport = 57;
+    const std::array<uint8_t, 5> payload{static_cast<uint8_t>(kSecurityInterfaceObjectType >> 8),
+                                         static_cast<uint8_t>(kSecurityInterfaceObjectType & 0xFFu),
+                                         kPidSecurityReport, 0x00u, report};
+    SendOptions options = _serviceResponseSendOptions;
+    options.priority = Priority::Urgent;
+    return _send.sendData(GroupAddress(0), APCIService::NetworkParameterResponse, payload, AddressType::Group,
+                          options);
+}
+#endif
 
 void ManagementServer::sendRefusal(const ADataFrame& frame) {
     const std::span<const uint8_t> request(frame.data.data(), frame.data.size());

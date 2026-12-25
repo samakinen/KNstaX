@@ -277,6 +277,11 @@ private:
 #endif
 #if KNX_SECURE_ENABLED
     void checkpointSecuritySequenceState();
+    /// The above and the Security Failures Log.
+    void checkpointSecurityState();
+    /// Store the log on its own timer: whoever is on the bus can change it, so
+    /// the writes must not follow the changes.
+    void pumpSecurityFailureLog(uint32_t nowMs);
     /// SecurityInterfaceObject::SendingReserveWriter: stores the ceiling.
     static bool storeSendingCeiling(void* context, uint64_t ceiling);
 #endif
@@ -343,6 +348,8 @@ private:
 #if KNX_SECURE_ENABLED
     static constexpr uint32_t kSequenceCheckpointMs = config::SECURE_REPLAY_CHECKPOINT_MS;
     uint32_t _sequenceCheckpointDueMs{kSequenceCheckpointMs};
+    static constexpr uint32_t kFailureLogFirstSaveMs = 60000u;
+    objects::EscalatingSaveTimer _failureLogTimer{kFailureLogFirstSaveMs, config::SECURITY_FAILURE_LOG_SAVE_MAX_MS};
     // A failed sending-ceiling top-up is retried no faster than a failed save.
     uint32_t _sendingTopUpRetryDueMs{0};
     bool _sendingTopUpRetryPending{false};

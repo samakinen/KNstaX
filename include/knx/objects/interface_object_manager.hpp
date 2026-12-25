@@ -134,6 +134,12 @@ public:
     /// Number Sending (03/03/07 §5).
     static constexpr uint16_t kSendingSequenceCeilingKeyId = 0x11F1u;
 
+    /// Reserved persistence key holding the Security Failures Log and the
+    /// Security Report flag (SecurityFailureLog::encode()): one record that
+    /// changes at the will of whoever is on the bus, so apart from the
+    /// commissioned state and stored on a timer of its own.
+    static constexpr uint16_t kSecurityFailureLogKeyId = 0x11F2u;
+
     /// Reserved persistence key holding the A_Authorize / A_Key_Write key
     /// table (03/03/07 §3.5.8, Figure 88).
     ///
@@ -285,9 +291,13 @@ public:
      */
     size_t saveSecuritySequenceState();
 
+    /// Store the Security Failures Log if it changed. A failed write leaves
+    /// it dirty.
+    void saveSecurityFailureLog();
+
     /// Restore the Sequence Number for Tool Access written by the last
-    /// checkpoint and the sending ceiling (kSendingSequenceCeilingKeyId), each
-    /// on its own. The per-partner numbers ride along inside
+    /// checkpoint, the sending ceiling (kSendingSequenceCeilingKeyId) and the
+    /// Security Failures Log, each on its own. The per-partner numbers ride along inside
     /// PID_SECURITY_INDIVIDUAL_ADDRESS_TABLE and need no separate step.
     /// @return true when at least one stored value was found and adopted.
     bool loadSecuritySequenceState();

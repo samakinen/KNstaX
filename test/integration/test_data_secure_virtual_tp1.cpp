@@ -145,10 +145,15 @@ std::vector<uint8_t> secureTpdu(const security::SecureApplicationLayer::Key& key
     security::writeSecureU48BE(std::span<uint8_t, 6>(nonce), sequence);
 
     std::array<uint8_t, 16> block0{};
-    TEST_ASSERT_TRUE(security::buildSecureBlock0(ctx, nonce, plainTpdu.size(), block0).isOk());
-    const std::array<uint8_t, 1> associated{scf};
+    const bool confidential = (scf & 0x10u) != 0u;
+    std::vector<uint8_t> associated{scf};
+    const std::span<const uint8_t> payload = confidential ? plainTpdu : std::span<const uint8_t>{};
+    if (!confidential) {
+        associated.insert(associated.end(), plainTpdu.begin(), plainTpdu.end());
+    }
+    TEST_ASSERT_TRUE(security::buildSecureBlock0(ctx, nonce, payload.size(), block0).isOk());
     security::Aes128CbcMac::Block mac{};
-    TEST_ASSERT_TRUE(security::Aes128CbcMac::compute(key, block0, associated, plainTpdu, mac).isOk());
+    TEST_ASSERT_TRUE(security::Aes128CbcMac::compute(key, block0, associated, payload, mac).isOk());
 
     std::array<uint8_t, 16> counter0{};
     TEST_ASSERT_TRUE(security::buildSecureCounter0(ctx, nonce, counter0).isOk());
@@ -160,7 +165,11 @@ std::vector<uint8_t> secureTpdu(const security::SecureApplicationLayer::Key& key
     std::vector<uint8_t> tpdu{security::DataSecureSession::APCI_SEC_HIGH,
                               security::DataSecureSession::APCI_SEC_LOW, scf};
     tpdu.insert(tpdu.end(), nonce.begin(), nonce.end());
-    tpdu.insert(tpdu.end(), enciphered.begin() + 4, enciphered.end());   // payload first
+    if (confidential) {
+        tpdu.insert(tpdu.end(), enciphered.begin() + 4, enciphered.end());   // payload first
+    } else {
+        tpdu.insert(tpdu.end(), plainTpdu.begin(), plainTpdu.end());
+    }
     tpdu.insert(tpdu.end(), enciphered.begin(), enciphered.begin() + 4); // then the MAC
     return tpdu;
 }
@@ -216,6 +225,7 @@ void setUp(void) {
     device->setGroupObjectWriteCallback([](GroupObjectIndex, std::span<const uint8_t> data) {
         groupWrites.emplace_back(data.begin(), data.end());
     });
+    device->setTimeSource([] { return runtime->platform().millis(); });
     TEST_ASSERT_TRUE(device->init(kDevice).isOk());
 
     device->deviceObject().setSerialNumber(kSerial);
@@ -265,7 +275,7 @@ void test_secured_group_write_over_virtual_tp1_reaches_the_group_object(void) {
     // Plain first: refused, because the address has a group key.
     inject(tp1Frame(kPeer, kSecuredGroup.raw, true, plainWrite));
     TEST_ASSERT_FALSE(runDeviceUntil([] { return !groupWrites.empty(); }, 100u));
-    TEST_ASSERT_EQUAL_UINT32(1u, device->securityObject().getFailureCount());
+    TEST_ASSERT_EQUAL_UINT32(1u, device->securityObject().failureCount(objects::SecurityFailure::AccessOrRole));
 
     const auto secured = secureTpdu(kGroupKey, kScfGroupData, 0x000000000020ULL, kPeer,
                                     kSecuredGroup.raw, true, plainWrite);
@@ -280,13 +290,24 @@ void test_secured_group_write_over_virtual_tp1_reaches_the_group_object(void) {
     // The sender's Last Valid SeqNr moved, so the same telegram again is a
     // replay and is dropped.
     TEST_ASSERT_EQUAL_UINT64(0x20u, device->securityObject().getPeerSequence(kPeer));
-    const uint32_t failuresBefore = device->securityObject().getFailureCount();
     inject(tp1Frame(kPeer, kSecuredGroup.raw, true, secured));
     TEST_ASSERT_FALSE(runDeviceUntil([] { return groupWrites.size() > 1u; }, 100u));
     // Dropped by the S-AL as a replay, not lost on the bus.
-    TEST_ASSERT_EQUAL_UINT32(failuresBefore + 1u, device->securityObject().getFailureCount());
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(objects::SecurityFailure::SequenceNumberInvalid),
-                          static_cast<int>(device->securityObject().getLastFailure()));
+    // The same number again may be a repetition by the data link layer, so it is
+    // no failure (03/03/07 §5.3); an older one is.
+    TEST_ASSERT_EQUAL_UINT32(0u, device->securityObject().failureCount(objects::SecurityFailure::SequenceNumber));
+    inject(tp1Frame(kPeer, kSecuredGroup.raw, true,
+                    secureTpdu(kGroupKey, kScfGroupData, 0x1Fu, kPeer, kSecuredGroup.raw, true, plainWrite)));
+    TEST_ASSERT_FALSE(runDeviceUntil([] { return groupWrites.size() > 1u; }, 100u));
+    TEST_ASSERT_EQUAL_UINT32(1u, device->securityObject().failureCount(objects::SecurityFailure::SequenceNumber));
+
+    // Neither authentication alone nor the Tool Key reaches a secured group.
+    inject(tp1Frame(kPeer, kSecuredGroup.raw, true,
+                    secureTpdu(kGroupKey, 0x00, 0x21u, kPeer, kSecuredGroup.raw, true, plainWrite)));
+    inject(tp1Frame(kPeer, kSecuredGroup.raw, true,
+                    secureTpdu(kToolKey, kScfToolAccessData, 0x22u, kPeer, kSecuredGroup.raw, true, plainWrite)));
+    TEST_ASSERT_FALSE(runDeviceUntil([] { return groupWrites.size() > 1u; }, 100u));
+    TEST_ASSERT_EQUAL_UINT32(3u, device->securityObject().failureCount(objects::SecurityFailure::AccessOrRole));
 }
 
 // ETS reads a property under the Tool Key; the device answers on the same
@@ -507,6 +528,170 @@ void test_plain_writes_without_a_negative_answer_are_ignored(void) {
     TEST_ASSERT_TRUE(tpduOf(takeAcknowledgedFrame()) == expected);
 }
 
+#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
+using Tpdu = std::vector<uint8_t>;
+constexpr uint8_t kScfToolAuthOnly = 0x80;
+uint64_t toolSequence = 0;
+
+void sendUnderToolKey(const Tpdu& plain, uint8_t scf, uint64_t sequence,
+                      const security::SecureApplicationLayer::Key& key = kToolKey) {
+    inject(tp1Frame(kPeer, kDevice.raw, false, secureTpdu(key, scf, sequence, kPeer, kDevice.raw, false, plain)));
+}
+
+/// The device's answer to @p request under the Tool Key, verified and in
+/// plain; its protection must be that of the request.
+Tpdu toolAnswerTo(const Tpdu& request, uint8_t scf = kScfToolAccessData) {
+    sendUnderToolKey(request, scf, ++toolSequence);
+    const auto tpdu = tpduOf(takeAcknowledgedFrame());
+    TEST_ASSERT_EQUAL_HEX8(0xF1, tpdu[1]);
+    TEST_ASSERT_EQUAL_HEX8(scf, tpdu[2]);
+    objects::SecurityInterfaceObject peerSecurity;
+    peerSecurity.setToolKey(kToolKey);
+    security::SecureApplicationLayer peer(peerSecurity, [] { return 1000u; }, [](std::span<uint8_t>) {});
+    security::SecureFrameInfo info;
+    info.source = kDevice;
+    info.destination = kPeer.raw;
+    info.destinationType = AddressType::Individual;
+    std::array<uint8_t, 64> plain{};
+    const auto result = peer.processIncoming(info, tpdu, plain);
+    TEST_ASSERT_TRUE(result.disposition == security::SecureRxDisposition::Unwrapped);
+    return Tpdu(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(result.plainLength));
+}
+
+/// Nothing may be sent for @p ms.
+void expectSilence(uint32_t ms = 150u) {
+    driver->clearSentFrames();
+    TEST_ASSERT_FALSE(runDeviceUntil([] { return driver->sentFrameCount() > 0u; }, ms));
+}
+
+void expectAnswer(const char* what, const Tpdu& answer, const Tpdu& expected) {
+    if (answer != expected) {
+        std::printf("%s: got", what);
+        for (const uint8_t octet : answer) std::printf(" %02X", octet);
+        std::printf("\n");
+    }
+    TEST_ASSERT_TRUE(answer == expected);
+}
+
+/// PID_SECURITY_FAILURES_LOG, extended service @p apci (D4 command, D5 read).
+Tpdu logRequest(uint8_t apci, const Tpdu& data) {
+    Tpdu request{0x01, apci, 0x00, 0x11, 0x00, 0x10, 0x37};
+    request.insert(request.end(), data.begin(), data.end());
+    return request;
+}
+Tpdu logAnswer(const Tpdu& data) { return logRequest(0xD6, data); }
+
+const Tpdu kReadSendingSequence{0x01, 0xCC, 0x00, 0x11, 0x00, 0x10, 0x3B, 0x01, 0x00, 0x00};
+
+// Data Secure conformance tests 3.8.12.7 and 3.8.12.8: one failure of each
+// kind, the log that results, and what the log answers to bad requests.
+void test_security_failures_log_as_in_the_conformance_tests(void) {
+    toolSequence = 0x100;
+    expectAnswer("clear", toolAnswerTo(logRequest(0xD4, {0x00, 0x00, 0x00})), logAnswer({0x00, 0x00}));
+    expectAnswer("no failure yet", toolAnswerTo(logRequest(0xD5, {0x00, 0x01, 0x00})), logAnswer({0xF8, 0x01}));
+
+    const security::SecureApplicationLayer::Key wrongKey{};
+    sendUnderToolKey(logRequest(0xD5, {0x00, 0x00}), kScfToolAccessData, ++toolSequence, wrongKey);
+    expectSilence();
+    // A instead of A+C.
+    expectAnswer("authentication only", toolAnswerTo(kReadSendingSequence, kScfToolAuthOnly),
+                 {0x01, 0xCD, 0x00, 0x11, 0x00, 0x10, 0x3B, 0x00, 0x00, 0x00, 0xFC});
+    sendUnderToolKey(logRequest(0xD5, {0x00, 0x00, 0x00}), kScfToolAccessData, 0u);
+    expectSilence();
+
+    const Tpdu counters = logAnswer({0x00, 0x00, 0x00, 0, 0, 0, 1, 0, 1, 0, 1});
+    const Tpdu latest = logAnswer({0x00, 0x01, 0x00, static_cast<uint8_t>(kPeer.raw >> 8),
+                                   static_cast<uint8_t>(kPeer.raw), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02});
+    expectAnswer("counters", toolAnswerTo(logRequest(0xD5, {0x00, 0x00, 0x00})), counters);
+    expectAnswer("latest", toolAnswerTo(logRequest(0xD5, {0x00, 0x01, 0x00})), latest);
+
+    expectAnswer("read, unknown service", toolAnswerTo(logRequest(0xD5, {0x00, 0x05, 0x00})), logAnswer({0xF2, 0x05}));
+    expectAnswer("read, wrong info", toolAnswerTo(logRequest(0xD5, {0x00, 0x00, 0x11})), logAnswer({0xF8, 0x00}));
+    expectAnswer("read, unknown index", toolAnswerTo(logRequest(0xD5, {0x00, 0x01, 0x08})), logAnswer({0xF8, 0x01}));
+    expectAnswer("read, too short", toolAnswerTo(logRequest(0xD5, {0x00})), logAnswer({0xF8, 0x00}));
+    expectAnswer("command, unknown service", toolAnswerTo(logRequest(0xD4, {0x00, 0x05, 0x00})), logAnswer({0xF2, 0x05}));
+    expectAnswer("command, wrong info", toolAnswerTo(logRequest(0xD4, {0x00, 0x00, 0x11})), logAnswer({0xF8, 0x00}));
+    expectAnswer("command, too short", toolAnswerTo(logRequest(0xD4, {0x00})), logAnswer({0xF8, 0x00}));
+
+    // None of them is a security failure.
+    expectAnswer("counters after", toolAnswerTo(logRequest(0xD5, {0x00, 0x00, 0x00})), counters);
+    expectAnswer("latest after", toolAnswerTo(logRequest(0xD5, {0x00, 0x01, 0x00})), latest);
+
+    // Every plain request the Access Policies refuse counts, once each.
+    (void)plainAnswerTo(logRequest(0xD5, {0x00, 0x00, 0x00}));
+    (void)plainAnswerTo({0x03, 0x00});
+    TEST_ASSERT_EQUAL_UINT32(3u, device->securityObject().failureCount(objects::SecurityFailure::AccessOrRole));
+}
+
+Tpdu extWrite(uint8_t pid, uint8_t value) { return {0x01, 0xCE, 0x00, 0x11, 0x00, 0x10, pid, 0x01, 0x00, 0x01, value}; }
+Tpdu extWritten(uint8_t pid) { return {0x01, 0xCF, 0x00, 0x11, 0x00, 0x10, pid, 0x01, 0x00, 0x01, 0x00}; }
+Tpdu extRead(uint8_t pid) { return {0x01, 0xCC, 0x00, 0x11, 0x00, 0x10, pid, 0x01, 0x00, 0x01}; }
+Tpdu extValue(uint8_t pid, uint8_t value) { return {0x01, 0xCD, 0x00, 0x11, 0x00, 0x10, pid, 0x01, 0x00, 0x01, value}; }
+
+void provokeSequenceError() { sendUnderToolKey(extRead(0x3A), kScfToolAccessData, 1u); }
+
+// Conformance test 3.8.14.1, with Security Mode on and then off: failures are
+// flagged always and broadcast, in plain, while PID_SECURITY_REPORT_CONTROL is
+// on; only a tool takes the flag back.
+void test_security_report_as_in_the_conformance_tests(void) {
+    toolSequence = 0x100;
+    for (const uint8_t mode : {uint8_t{1}, uint8_t{0}}) {
+        device->securityObject().setSecurityMode(mode != 0u ? objects::SecurityMode::Enabled
+                                                            : objects::SecurityMode::Disabled);
+        expectAnswer("off at first", toolAnswerTo(extRead(0x3A)), extValue(0x3A, 0));
+        expectAnswer("control on", toolAnswerTo(extWrite(0x3A, 1)), extWritten(0x3A));
+        expectAnswer("control reads on", toolAnswerTo(extRead(0x3A)), extValue(0x3A, 1));
+
+        driver->clearSentFrames();
+        provokeSequenceError();
+        TEST_ASSERT_TRUE(runDeviceUntil([] { return driver->sentFrameCount() > 0u; }));
+        const auto report = driver->sentFrame(0);
+        TEST_ASSERT_EQUAL_HEX8(0xB8, report[0] & 0xFCu);  // urgent
+        TEST_ASSERT_EQUAL_HEX8(0x00, report[3] | report[4]);  // broadcast
+        TEST_ASSERT_EQUAL_HEX8(0xE6, report[5]);
+        expectAnswer("report", tpduOf(report), {0x03, 0xDB, 0x00, 0x11, 0x39, 0x00, 0x01});
+        (void)runDeviceUntil([] { return false; }, 50u);
+
+        // A burst is one more report, a second after the last.
+        for (int i = 0; i < 5; ++i) {
+            provokeSequenceError();
+        }
+        driver->clearSentFrames();
+        (void)runDeviceUntil([] { return false; }, 2500u);
+        // Nobody acknowledges here, so the data link layer repeats each one;
+        // a repetition has the repeat flag (b5) of its control field cleared.
+        uint32_t reports = 0;
+        for (size_t i = 0; i < driver->sentFrameCount(); ++i) {
+            reports += (driver->sentFrame(i)[0] & 0x20u) != 0u ? 1u : 0u;
+        }
+        TEST_ASSERT_EQUAL_UINT32(1u, reports);
+
+        expectAnswer("report cleared", toolAnswerTo(extWrite(0x39, 0)), extWritten(0x39));
+        expectAnswer("report reads clear", toolAnswerTo(extRead(0x39)), extValue(0x39, 0));
+        expectAnswer("control off", toolAnswerTo(extWrite(0x3A, 0)), extWritten(0x3A));
+        provokeSequenceError();
+        expectSilence(1500u);
+        expectAnswer("still flagged", toolAnswerTo(extRead(0x39)), extValue(0x39, 1));
+    }
+}
+
+// 15F/04C: with Security Mode off the Tool may switch it on with
+// authentication alone, and then not off again.
+void test_security_mode_takes_authentication_alone_only_while_off(void) {
+    toolSequence = 0x100;
+    device->securityObject().setSecurityMode(objects::SecurityMode::Disabled);
+    const Tpdu on{0x01, 0xD4, 0x00, 0x11, 0x00, 0x10, 0x33, 0x00, 0x00, 0x01};
+    const Tpdu off{0x01, 0xD4, 0x00, 0x11, 0x00, 0x10, 0x33, 0x00, 0x00, 0x00};
+    expectAnswer("plain", plainAnswerTo(on), {0x01, 0xD6, 0x00, 0x11, 0x00, 0x10, 0x33, 0xFC});
+    TEST_ASSERT_FALSE(device->securityObject().isSecurityEnabled());
+    expectAnswer("on", toolAnswerTo(on, kScfToolAuthOnly), {0x01, 0xD6, 0x00, 0x11, 0x00, 0x10, 0x33, 0x00, 0x00});
+    TEST_ASSERT_TRUE(device->securityObject().isSecurityEnabled());
+    expectAnswer("off", toolAnswerTo(off, kScfToolAuthOnly), {0x01, 0xD6, 0x00, 0x11, 0x00, 0x10, 0x33, 0xFC});
+    TEST_ASSERT_TRUE(device->securityObject().isSecurityEnabled());
+    TEST_ASSERT_EQUAL_UINT32(2u, device->securityObject().failureCount(objects::SecurityFailure::AccessOrRole));
+}
+#endif
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_secured_group_write_over_virtual_tp1_reaches_the_group_object);
@@ -514,5 +699,10 @@ int main(void) {
     RUN_TEST(test_plain_management_writes_get_the_negative_answer_of_their_service);
     RUN_TEST(test_plain_reads_get_the_negative_answer_of_their_service);
     RUN_TEST(test_plain_writes_without_a_negative_answer_are_ignored);
+#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
+    RUN_TEST(test_security_failures_log_as_in_the_conformance_tests);
+    RUN_TEST(test_security_report_as_in_the_conformance_tests);
+    RUN_TEST(test_security_mode_takes_authentication_alone_only_while_off);
+#endif
     return UNITY_END();
 }

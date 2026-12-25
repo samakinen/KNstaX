@@ -125,6 +125,8 @@ public:
     void setIndividualAddressUpdateCallback(application::ApplicationLayer::IndividualAddressUpdateCallback callback);
 #if KNX_SECURE_ENABLED
     void configureDataSecure(objects::SecurityInterfaceObject& securityObject);
+    /// Broadcast PID_SECURITY_REPORT, in plain whatever was served last.
+    util::Result<void> sendSecurityReport(uint8_t report);
 #endif
 #if KNX_FEATURE_FUNCTION_PROPERTIES
     /// Install the handler for the function property services, classic and

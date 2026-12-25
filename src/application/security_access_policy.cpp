@@ -35,6 +35,7 @@ enum : uint16_t {
 
 bool securityObjectAccessPermitted(uint16_t propertyId,
                                    bool write,
+                                   bool securityModeEnabled,
                                    const RequestSecurity& security) noexcept
 {
     // Role "Tool" with authentication and confidentiality: the single client
@@ -45,9 +46,19 @@ bool securityObjectAccessPermitted(uint16_t propertyId,
 
     // No unprotected write reaches any property of this object — not the key
     // tables, not the Tool Key, and above all not PID_SECURITY_MODE, whose
-    // §6.3.5 wording holds "regardless of its value".
+    // §6.3.5 wording holds "regardless of its value". With Security Mode off
+    // authentication alone is enough for the ones below.
     if (write) {
-        return false;
+        switch (propertyId) {
+            case kPidLoadStateControl:  // 15F/04C
+            case kPidSecurityMode:
+                return !securityModeEnabled && security.secured && security.toolAccess;
+            case kPidSecurityFailuresLog:  // 1FF/0CC
+            case kPidSecurityReport:
+                return security.confidential() || (!securityModeEnabled && security.secured);
+            default:
+                return false;
+        }
     }
 
     switch (propertyId) {

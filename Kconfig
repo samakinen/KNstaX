@@ -471,6 +471,32 @@ menu "KNX Stack Configuration"
                 be replayed once. A shorter interval narrows that window and
                 costs more writes.
 
+        config KNX_SECURITY_FAILURE_LOG_ENTRIES
+            int "Latest security failures kept (PID_SECURITY_FAILURES_LOG)"
+            depends on KNX_ENABLE_SECURITY
+            default 4
+            range 1 8
+            help
+                Besides a counter per failure type, the device keeps who caused
+                the latest failures. KNX asks for at least one. 16 octets of
+                RAM and 9 octets of the stored record each.
+
+        config KNX_SECURITY_FAILURE_LOG_SAVE_MAX_S
+            int "Longest wait before the security failures log is stored (s)"
+            depends on KNX_ENABLE_SECURITY
+            default 86400
+            range 60 604800
+            help
+                Anyone on the bus can cause security failures, so storing each
+                would let them wear out the flash. The log is stored when bus
+                power is lost and before a planned restart. For a crash there
+                is a timer too: one minute after the first failure, then twice
+                as long after every save, up to this value. Failures that never
+                stop cost one write per this value, whatever their rate.
+
+                What a crash or a power loss without warning can lose is the
+                failures since the last save.
+
         # Capacities of the Security Interface Object. Each table is a fixed
         # array in its wire format, so the RAM is taken whether ETS fills it or
         # not, and a write past it gets a negative response, never an

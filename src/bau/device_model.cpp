@@ -675,7 +675,7 @@ void DeviceModel::flushPersistenceIfDirty()
         (void)saveToPersistence();  // a failure is logged and left dirty there
     }
 #if KNX_SECURE_ENABLED
-    checkpointSecuritySequenceState();
+    checkpointSecurityState();
 #endif
 }
 
@@ -702,6 +702,24 @@ bool DeviceModel::loadSecuritySequenceState()
     return _interfaceObjectManager && _interfaceObjectManager->loadSecuritySequenceState();
 }
 
+void DeviceModel::checkpointSecurityState()
+{
+    // The replay state first: a hold-up time may end after it.
+    checkpointSecuritySequenceState();
+    if (_interfaceObjectManager) {
+        _interfaceObjectManager->saveSecurityFailureLog();
+    }
+}
+
+void DeviceModel::pumpSecurityFailureLog(uint32_t nowMs)
+{
+    const bool dirty = _interfaceObjectManager && _securityObject.failureLogDirty();
+    if (_failureLogTimer.due(nowMs, dirty)) {
+        _interfaceObjectManager->saveSecurityFailureLog();
+        _failureLogTimer.saved(nowMs);
+    }
+}
+
 void DeviceModel::checkpointSecuritySequenceState()
 {
     if (!_interfaceObjectManager || !_securityObject.sequenceStateDirty()) {
@@ -721,16 +739,18 @@ bool DeviceModel::storeSendingCeiling(void* context, uint64_t ceiling)
 void DeviceModel::pumpSecuritySequenceCheckpoint(uint32_t nowMs)
 {
     // A reported power failure goes first: the hold-up time is short. Only the
-    // replay state is written. The sending ceiling is always stored before a
+    // replay state and the failures log are written. The sending ceiling is always stored before a
     // number below it is used, so it owes nothing, and a full save of the
     // commissioned state would not fit a hold-up window.
     if (_powerFailSaveRequested.exchange(false, std::memory_order_relaxed)) {
-        if (_securityObject.sequenceStateDirty()) {
-            checkpointSecuritySequenceState();
-            KNX_LOGW(TAG, "Power failure reported: Data Secure replay state saved");
+        if (_securityObject.sequenceStateDirty() || _securityObject.failureLogDirty()) {
+            checkpointSecurityState();
+            KNX_LOGW(TAG, "Power failure reported: Data Secure state saved");
         }
         _sequenceCheckpointDueMs = nowMs + kSequenceCheckpointMs;
     }
+
+    pumpSecurityFailureLog(nowMs);
 
     // Store a new sending ceiling before the reserved window runs out, so that
     // a send waits for a write only after a start-up.
@@ -829,6 +849,7 @@ void DeviceModel::restoreFactorySecurityDefaults()
     _securityObject.loadControlReset();
     _securityObject.setToolKey(_factorySecurity.toolKey);
     _securityObject.setSecurityMode(_factorySecurity.securityMode);
+    _securityObject.resetSecurityFailures();
     applySecurityKeyTables();
 }
 

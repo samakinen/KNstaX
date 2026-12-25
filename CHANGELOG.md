@@ -47,6 +47,14 @@ change the API, and **Changed** and **Removed** say what to do about it.
   stack knows, over 300, and new codecs: DPT 23, 25, 26, 27, 29 (64-bit
   energy), 30, 206, 217, 219, 221, 222, 225, 235, 238, 249 to 254 (tunable
   white, RGBW, relative colour control) and 255.
+- **The security failures log and report** of Data Secure as the standard
+  describes them: `PID_SECURITY_FAILURES_LOG` counts failures by type, keeps
+  the latest ones and can be cleared; `PID_SECURITY_REPORT` flags them, and
+  with `PID_SECURITY_REPORT_CONTROL` on they are broadcast. The log survives a
+  power cut, and failures cannot wear out the flash: endless ones cost about
+  one write a day (`KNX_SECURITY_FAILURE_LOG_SAVE_MAX_S`).
+- Data Secure requests with authentication only are verified and answered
+  alike. With Security Mode off the Tool may switch it on that way.
 
 ### Changed
 
@@ -61,6 +69,10 @@ change the API, and **Changed** and **Removed** say what to do about it.
   management and Data Secure. On ESP-IDF, set
   `CONFIG_ESP_MAIN_TASK_STACK_SIZE` (the examples use 12288) when `app_main`
   calls `loop()`.
+- `SecurityFailure` has the standard's error types, and
+  `SecurityInterfaceObject::getFailureCount()`, `getLastFailure()` and
+  `getLastFailureSource()` gave way to `failureCount(type)` and
+  `failureLog()`.
 - One error type, `util::ErrorCode`, in every `Result`.
 - **Datapoint types are C++ types**, `application::dpt::Temperature`. A port
   names only that, and its value type follows: drop the value type argument of

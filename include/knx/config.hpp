@@ -261,6 +261,22 @@ constexpr uint16_t RESTART_PROCESS_TIME_S = CONFIG_KNX_RESTART_PROCESS_TIME_S;
     constexpr uint32_t SECURE_REPLAY_CHECKPOINT_MS = 900000u;
 #endif
 
+// Security failures log: entries kept, and the longest wait before a changed
+// log is stored (docs/design/data-secure-sequence-persistence.md §3.6).
+#ifdef CONFIG_KNX_SECURITY_FAILURE_LOG_ENTRIES
+    constexpr size_t SECURITY_FAILURE_LOG_ENTRIES = CONFIG_KNX_SECURITY_FAILURE_LOG_ENTRIES;
+#else
+    constexpr size_t SECURITY_FAILURE_LOG_ENTRIES = 4;
+#endif
+    static_assert(SECURITY_FAILURE_LOG_ENTRIES >= 1 && SECURITY_FAILURE_LOG_ENTRIES <= 8,
+                  "KNX_SECURITY_FAILURE_LOG_ENTRIES must be 1 to 8");
+#ifdef CONFIG_KNX_SECURITY_FAILURE_LOG_SAVE_MAX_S
+    constexpr uint32_t SECURITY_FAILURE_LOG_SAVE_MAX_MS =
+        static_cast<uint32_t>(CONFIG_KNX_SECURITY_FAILURE_LOG_SAVE_MAX_S) * 1000u;
+#else
+    constexpr uint32_t SECURITY_FAILURE_LOG_SAVE_MAX_MS = 86400000u;
+#endif
+
 // Capacities of the Security Interface Object (Kconfig "Security
 // Configuration"; data-secure-small-target.md D3). They depend on
 // KNX_ENABLE_SECURITY, so a build without it takes the fallbacks, which are
