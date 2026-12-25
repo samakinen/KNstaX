@@ -287,6 +287,7 @@ auto startProduct()
                                             std::move(stackPort), std::move(options));
     TEST_ASSERT_TRUE(started.isOk());
     auto product = std::move(started.value());
+    product->setTimeSource([] { return gPlatform->millis(); });
     gLoop = [raw = product.get()] { raw->loop(); };
     (void)pump(20);
     return product;
@@ -335,6 +336,36 @@ void test_the_tables_load_in_the_order_ets_loads_them(void)
     product.reset();
 }
 
+// A tool that compares a device with its project reads the tables from memory,
+// also long after the download: they read as written after a restart.
+void test_the_segments_read_as_written_after_a_restart(void)
+{
+    const auto expectSegment = [](EtsSession& ets, uint16_t base, std::span<const uint8_t> content) {
+        const auto read = ets.memoryRead(base, static_cast<uint8_t>(content.size()));
+        TEST_ASSERT_EQUAL_UINT(content.size(), read.size());
+        TEST_ASSERT_EQUAL_MEMORY(content.data(), read.data(), content.size());
+    };
+
+    auto product = startProduct();
+    {
+        EtsSession ets;
+        ets.loadTable(kGroupObjectTableIndex, kGroupObjectBase, kGroupObjects);
+        ets.loadTable(kAddressTableIndex, kAddressBase, kAddresses);
+        ets.loadTable(kAssociationTableIndex, kAssociationBase, kAssociations);
+    }
+    (void)pump(700);  // saved once the writes have stopped for 400 ms
+    product.reset();
+
+    product = startProduct();
+    {
+        EtsSession ets;
+        expectSegment(ets, kAddressBase, kAddresses);
+        expectSegment(ets, kAssociationBase, kAssociations);
+        expectSegment(ets, kGroupObjectBase, kGroupObjects);
+    }
+    product.reset();
+}
+
 // One table at a time also loads.
 void test_the_tables_load_one_at_a_time(void)
 {
@@ -354,5 +385,6 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_the_tables_load_in_the_order_ets_loads_them);
     RUN_TEST(test_the_tables_load_one_at_a_time);
+    RUN_TEST(test_the_segments_read_as_written_after_a_restart);
     return UNITY_END();
 }

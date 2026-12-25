@@ -17,8 +17,9 @@
  *  - group address table: the segment is staging for the native entries the
  *    data link layers read, and the buffer a save encodes them into
  *    (AddressTableObject);
- *  - group object table: accepted, not applied (DeviceModel), as long as the
- *    product's group objects need.
+ *  - group object table: accepted, not applied, as long as the product's
+ *    group objects need (GroupObjectTableObject).
+ * After a restart every segment reads back as it was downloaded.
  *
  * Segment layout: big-endian u16 entry count followed by the entries.
  */
@@ -51,7 +52,8 @@ static_assert(kAssociationTableBase + kAssociationTableSize <= 0x5000u,
 
 // Group object table (object index 3): count + one 2-byte descriptor per
 // group object. Content is accepted but not applied — the group objects are
-// firmware-defined — and kept only so that ETS reads back what it wrote. The
+// firmware-defined — and kept (and persisted) only so that a tool reads back
+// what it wrote. The
 // segment is as long as the device's group objects need
 // (groupObjectTableSize()); the address map keeps room for 256
 // (GroupObjectTableDomain::kMaxObjects).

@@ -104,6 +104,7 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
     constexpr auto device = InterfaceObjectType::device();
     constexpr auto addressTable = InterfaceObjectType::addressTable();
     constexpr auto associationTable = InterfaceObjectType::associationTable();
+    constexpr auto groupObjectTable = InterfaceObjectType::groupObjectTable();
     constexpr auto applicationProgram = InterfaceObjectType::applicationProgram();
 #if KNX_SECURE_ENABLED
     constexpr auto security = InterfaceObjectType::security();
@@ -139,6 +140,7 @@ std::span<const InterfaceObjectManager::PersistedProperty> InterfaceObjectManage
         {device, static_cast<PID>(DeviceProperty::RunStateControl)},
         {addressTable, static_cast<PID>(AddressTableProperty::TableData)},
         {associationTable, static_cast<PID>(AssociationTableProperty::TableData)},
+        {groupObjectTable, static_cast<PID>(GroupObjectTableProperty::TableData)},
         {applicationProgram, static_cast<PID>(AppProgramProperty::ProgramVersion)},
         {applicationProgram, static_cast<PID>(AppProgramProperty::ProgramData)},
 #if KNX_SECURE_ENABLED
@@ -700,11 +702,21 @@ size_t InterfaceObjectManager::loadPersistedProperties(std::optional<InterfaceOb
             }
             return;
         }
+        if (objectType == InterfaceObjectType::groupObjectTable()) {
+            // What the tool wrote, for it to read back; not applied, as when
+            // it was downloaded.
+            _groupObjectTablePtr->restoreLoadSegment(data);
+            ++loaded;
+            return;
+        }
         const auto writeResult = writeProperty(objectType, instance, propertyId, 1, data);
         if (writeResult.isError()) {
             KNX_LOGW(TAG, "Loaded keyId=0x%04x but property write failed: %s", keyId,
                      util::errorCodeToString(writeResult.error()));
             return;
+        }
+        if (objectType == InterfaceObjectType::addressTable()) {
+            _addressTablePtr->updateLoadSegment();
         }
         KNX_LOGD(TAG,
                  "Restored persistence objectType=0x%02X propertyId=0x%02X bytes=%zu data=%s",
@@ -1022,6 +1034,11 @@ util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
             if (objectType == InterfaceObjectType::associationTable() &&
                 propertyId == static_cast<application::PropertyID>(AssociationTableProperty::TableData)) {
                 saveProp(objectType, propertyId, _associationTablePtr->persistenceRecord());
+                return;
+            }
+
+            if (objectType == InterfaceObjectType::groupObjectTable()) {
+                saveProp(objectType, propertyId, _groupObjectTablePtr->persistenceRecord());
                 return;
             }
 

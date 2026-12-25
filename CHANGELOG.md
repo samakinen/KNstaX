@@ -125,6 +125,13 @@ change the API, and **Changed** and **Removed** say what to do about it.
   follows the log is not blank.
 - Closing a tunnel could hang for a keepalive interval.
 - Several DPT codecs encoded or decoded values wrongly.
+- After a restart the group address table and the group object table read as
+  zeros from memory until the next download, so a tool that compares a device
+  with its project saw a difference. Both now read as they were downloaded.
+- A product file states the default content of the parameter segment (`<Data>`).
+  A full download writes every octet of it, also those of parameters it does not
+  show; BusForge refused one without. **Every ETS product changes: raise its
+  application version.**
 - A TP1 backend of the product's own that did not call the queue notify callback
   was looked at only every 10 seconds on a platform with a receive task.
   `Tp1MediumBackend::setQueueNotifyCallback()` now returns whether the backend

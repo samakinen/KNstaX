@@ -7,7 +7,7 @@
  * Writes the three sections tools/knxprod_exporter/exporter.py reads for a
  * product with a parameter layout (docs/design/parameter-model.md §3.8):
  *
- *   "parameterImage":  size and fingerprint of the image
+ *   "parameterImage":  size, fingerprint and default content (hex) of the image
  *   "optionTypes":     every option list once, however many parameters use it
  *   "parameterBlocks": the blocks with base, stride and repeat count, their
  *                      parameters with the offset in the block, and their
@@ -146,7 +146,13 @@ std::string parameterLayoutToJson(const params::ParameterLayout<Rs...>& layout)
     }
 
     std::ostringstream o;
-    o << "\"parameterImage\":{\"size\":" << Layout::kSize << ",\"fingerprint\":" << Layout::kFingerprint << "}";
+    o << "\"parameterImage\":{\"size\":" << Layout::kSize << ",\"fingerprint\":" << Layout::kFingerprint
+      << ",\"defaults\":\"";
+    for (const uint8_t octet : params::defaultImage(layout)) {
+        constexpr char kHex[] = "0123456789abcdef";
+        o << kHex[octet >> 4] << kHex[octet & 0x0Fu];
+    }
+    o << "\"}";
 
     o << ",\"optionTypes\":[";
     for (size_t i = 0; i < optionTypes.size(); ++i) {

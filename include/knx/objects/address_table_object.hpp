@@ -285,6 +285,10 @@ public:
      */
     std::span<const uint8_t> persistenceRecord();
 
+    /// Encode the table in force into the load segment, so that it reads back
+    /// from memory what a tool wrote there, also after a restart.
+    void updateLoadSegment();
+
 private:
     AddressTableDomain _table;
     ValidationPolicy _validationPolicy{ValidationPolicy::OnWrite};

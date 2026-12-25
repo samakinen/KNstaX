@@ -332,6 +332,11 @@ std::span<const uint8_t> AddressTableObject::persistenceRecord() {
     if (_table.loadState() == loadstate::kLoading) {
         return {};
     }
+    updateLoadSegment();
+    return std::span<const uint8_t>(_segment.data() + 2u, 2u * _table.size());
+}
+
+void AddressTableObject::updateLoadSegment() {
     static_assert(tableseg::kGroupAddressTableSize == 2u + 2u * AddressTableDomain::kMaxEntries,
                   "the segment holds the whole table");
     const uint16_t count = _table.size();
@@ -342,7 +347,6 @@ std::span<const uint8_t> AddressTableObject::persistenceRecord() {
         _segment[2u + 2u * i] = static_cast<uint8_t>(raw >> 8);
         _segment[3u + 2u * i] = static_cast<uint8_t>(raw & 0xFFu);
     }
-    return std::span<const uint8_t>(_segment.data() + 2u, 2u * count);
 }
 
 } // namespace objects

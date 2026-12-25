@@ -216,8 +216,27 @@ public:
     };
     Statistics getStatistics() const;
 
+    // === ETS download and persistence ===
+
+    /**
+     * @brief The memory-mapped load segment (table_segments.hpp)
+     *
+     * A big-endian count, then one descriptor per group object. It is what the
+     * tool wrote, kept so that it reads back the same, also after a restart;
+     * the group objects themselves are the firmware's. Sized on first use for
+     * the objects the device has then, and never moved after that: the memory
+     * service points at it.
+     */
+    std::span<uint8_t> loadSegment();
+
+    /// The segment up to its last descriptor; empty when no table is loaded.
+    std::span<const uint8_t> persistenceRecord() const;
+    void restoreLoadSegment(std::span<const uint8_t> record);
+    void clearLoadSegment();
+
 private:
     GroupObjectTableDomain _table;
+    std::vector<uint8_t> _segment;
     ValidationPolicy _validationPolicy{ValidationPolicy::OnWrite};
     static constexpr uint16_t MAX_OBJECTS = GroupObjectTableDomain::kMaxObjects;
 };

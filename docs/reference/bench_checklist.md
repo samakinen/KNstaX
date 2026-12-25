@@ -1,8 +1,8 @@
 # Bench checklist
 
 What host tests cannot show: run it on hardware before a release, or after a change to the
-data link layer, persistence, the property services or the load procedure. Written for
-`db11056` with the H8i8o (TP-UART2, bare metal) and Habinari (ESP32-C6, bit-bang TP1 or
+data link layer, persistence, the property services or the load procedure. Written
+with the H8i8o (TP-UART2, bare metal) and Habinari (ESP32-C6, bit-bang TP1 or
 KNXnet/IP) firmwares; any other product runs the lines that apply to it.
 
 Note the firmware commit, the ETS version and the result of each line. For a failure keep the
@@ -15,7 +15,8 @@ device log and the ETS group or bus monitor recording from the same minute.
       `tools/scripts/rtt_console.sh`. Send `s` now and at the end, and keep both outputs.
 - [ ] Habinari TP1: `tools/build_variants.sh knx`, then `idf.py -B build_knx flash monitor`.
 - [ ] Habinari IP: `tools/build_variants.sh knxip`, then `idf.py -B build_knxip flash monitor`.
-- [ ] The ETS products did not change (`product.lock`): no new import is needed.
+- [ ] Import the new product files into ETS (H8i8o application version 6, Habinari 11) and change
+      the application program of the devices in the project. Objects and parameters are the same.
 - [ ] First start on a device that was commissioned before: address, parameters and links are
       still there. A routing count stored by older firmware reads as 6.
 
@@ -83,14 +84,9 @@ device log and the ETS group or bus monitor recording from the same minute.
 [BusForge](https://github.com/busforge/busforge) (tried: v0.4.317) can run the TP1 device parts of
 sections 1 to 3 through a KNXnet/IP or USB interface, from its page or its HTTP API. It is a
 second, independent tool; it does not replace ETS, whose own download is what lines 1.2, 3.1 and
-5.x check. It cannot test KNX IP Secure, and has never been shown with a KNX IP device.
+5.x check. After each write it restarts the device and compares it with the project octet by octet. It cannot test KNX IP Secure, and has never been shown with a KNX IP device.
 
-Tried against a simulated KNstaX device (`knstax_device_peer`):
-
-- The product XML KNstaX generates imports as it is.
-- Its full download is refused, because the product file gives the parameter segment no default
-  `<Data>`. With `<Data>` added by hand the download ran, and the parameters and links survived
-  the restart.
-- Its check after the restart then fails: **the address table and the group object table read as
-  zeros from memory after a restart** until the next download. The device works from its own copy
-  of both. Until this is corrected, a tool that compares the tables reports a difference.
+Tried against a simulated KNstaX device (`knstax_device_peer`, with the product file its build
+makes): the import, a full download, partial downloads of parameters and of group addresses, the
+check after each restart, and group telegrams both ways all pass. Data Secure and real hardware
+have not been tried.

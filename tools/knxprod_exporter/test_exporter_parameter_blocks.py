@@ -9,6 +9,7 @@ of them: one set of parameters and one page per instance, offsets taken from
 the layout, one ParameterType per shared option list, and the visibility
 conditions ETS understands.
 """
+import base64
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -36,7 +37,7 @@ def _doc(blocks, option_types=(), image_size=None):
             'readable': True, 'writable': False, 'transmit': True, 'receivable': False,
             'readOnInit': False, 'communication': True, 'persisted': False}],
         'parameters': [],
-        'parameterImage': {'size': image_size, 'fingerprint': 1},
+        'parameterImage': {'size': image_size, 'fingerprint': 1, 'defaults': bytes(range(image_size)).hex()},
         'optionTypes': list(option_types),
         'parameterBlocks': blocks,
     }
@@ -106,6 +107,8 @@ def test_offsets_are_base_plus_instance_times_stride_plus_offset():
 def test_the_segment_and_the_download_are_the_size_of_the_image():
     root = _root([_device_block(), _input_block(3)], [FUNCTION_OPTIONS, ACTION_OPTIONS])
     assert _find(root, 'RelativeSegment')[0].get('Size') == '17'
+    data = _find(root, 'RelativeSegment')[0].find('k:Data', NS)
+    assert base64.b64decode(data.text) == bytes(range(17))
     assert _find(root, 'LdCtrlRelSegment')[0].get('Size') == '17'
     assert _find(root, 'LdCtrlWriteRelMem')[0].get('Size') == '17'
 

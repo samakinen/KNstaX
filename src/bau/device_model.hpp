@@ -348,11 +348,6 @@ private:
     bool _sendingTopUpRetryPending{false};
     std::atomic<bool> _powerFailSaveRequested{false};
 #endif
-
-    // The group object table's load segment (registered with the memory
-    // service in bind(), sized there by the group objects the device has).
-    // The address and association table segments belong to their objects.
-    std::vector<uint8_t> _groupObjectSegment;
 };
 
 } // namespace bau

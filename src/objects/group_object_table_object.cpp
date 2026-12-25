@@ -441,5 +441,40 @@ GroupObjectTableObject::Statistics GroupObjectTableObject::getStatistics() const
     return {stats.totalObjects, stats.validObjects, stats.activeObjects, stats.uniqueAddresses};
 }
 
+std::span<uint8_t> GroupObjectTableObject::loadSegment() {
+    if (_segment.empty()) {
+        // One descriptor per group object the device has: a tool writes as
+        // many as the product declares (the .knxprod is made from the same
+        // declaration), and a write past them is refused like one past any
+        // segment. A product registers its objects before
+        // BusAccessUnit::init(); a device that adds them only later has none
+        // yet and gets room for the most a table can hold.
+        const uint16_t objects = objectCount();
+        _segment.resize(tableseg::groupObjectTableSize(objects != 0 ? objects : tableseg::kGroupObjectTableMaxObjects));
+    }
+    return _segment;
+}
+
+std::span<const uint8_t> GroupObjectTableObject::persistenceRecord() const {
+    if (_segment.empty() || _table.loadState() != loadstate::kLoaded) {
+        return {};
+    }
+    const size_t count = (static_cast<size_t>(_segment[0]) << 8) | _segment[1];
+    if (count == 0u) {
+        return {};
+    }
+    return std::span<const uint8_t>(_segment).first(std::min(_segment.size(), 2u + 2u * count));
+}
+
+void GroupObjectTableObject::restoreLoadSegment(std::span<const uint8_t> record) {
+    const auto segment = loadSegment();
+    clearLoadSegment();
+    std::copy_n(record.begin(), std::min(record.size(), segment.size()), segment.begin());
+}
+
+void GroupObjectTableObject::clearLoadSegment() {
+    std::fill(_segment.begin(), _segment.end(), uint8_t{0});
+}
+
 } // namespace objects
 } // namespace knx

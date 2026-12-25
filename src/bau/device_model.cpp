@@ -195,23 +195,13 @@ void DeviceModel::bind()
                                   objects::tableseg::kAssociationTableSize,
                                   application::MemoryAccessMode::ReadWrite, "AssocTable"},
         _associationTable.loadSegment());
-    // The group object table segment holds one descriptor per group object
-    // the device has: ETS writes as many as the product declares (the
-    // .knxprod is made from the same declaration), and a write past them is
-    // refused like one past any segment. A product registers its objects
-    // before BusAccessUnit::init(); a device that adds them only later has
-    // none yet and gets room for the most a table can hold, as before.
-    // Sized once: the region keeps pointing at this storage.
-    if (_groupObjectSegment.empty()) {
-        const uint16_t objectCount = _groupObjectTable.objectCount();
-        _groupObjectSegment.resize(objects::tableseg::groupObjectTableSize(
-            objectCount != 0 ? objectCount : objects::tableseg::kGroupObjectTableMaxObjects));
-    }
+    // The group object table's segment is only read back, not applied.
+    const auto groupObjectSegment = _groupObjectTable.loadSegment();
     (void)stackPort.registerMemoryRegion(
         application::MemoryRegion{MemoryAddress(objects::tableseg::kGroupObjectTableBase),
-                                  static_cast<uint32_t>(_groupObjectSegment.size()),
+                                  static_cast<uint32_t>(groupObjectSegment.size()),
                                   application::MemoryAccessMode::ReadWrite, "GrOT"},
-        std::span<uint8_t>(_groupObjectSegment));
+        groupObjectSegment);
     // The application code segment is the product's parameter image: a
     // single buffer that ETS writes and the product reads. A product without
     // parameters has none.

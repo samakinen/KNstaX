@@ -69,7 +69,7 @@ def _doc(views, count=2):
         'capacities': {'addressTableMaxEntries': 64, 'associationTableMaxEntries': 96},
         # Port 0: 1 bit, port 1: 1 byte, port 2: 1 bit without views.
         'communicationObjects': [_co(0, 'a', 1, 1, writable=True), _co(1, 'd', 5, 10), _co(2, 'plain', 1, 1)],
-        'parameterImage': {'size': count, 'fingerprint': 1},
+        'parameterImage': {'size': count, 'fingerprint': 1, 'defaults': '00' * count},
         'optionTypes': [FUNCTION_OPTIONS],
         'parameterBlocks': [
             {'index': 0, 'key': 'input', 'name': 'Input {n}', 'count': count, 'base': 0, 'stride': 1,

@@ -469,6 +469,9 @@ inserts each product `LoadProcedure` at the merge point with the same
 </LoadProcedures>
 ```
 
+The `RelativeSegment` these steps load carries the default parameter image as
+`<Data>`, so a full download states every octet of it.
+
 A `LoadProcedure` without a `MergeId` has no place in a merged procedure: ETS
 skips it, downloads the tables and completes the load, and the parameters
 never reach the device.

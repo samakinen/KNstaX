@@ -421,6 +421,7 @@ util::Result<void> DeviceManagement::applyMasterReset(application::EraseCode era
     }
 
     if (factoryReset) {
+        _model.groupObjectTable().clearLoadSegment();
         // Ex-factory, a Data Secure device has Security Mode off and only its
         // FDSK as Tool Key (03/05/03 §1.5.4.1): back to what the firmware set
         // before init(), which is all-zero and Disabled unless it set

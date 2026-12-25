@@ -13,6 +13,7 @@ If no input is provided the script will look for `pilot_a_export.json` and
 `pilot_b_export.json` in the current working directory.
 """
 import argparse
+import base64
 import json
 import sys
 import xml.etree.ElementTree as ET
@@ -828,7 +829,17 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
         rs.set('Name', 'Parameters')
         rs.set('LoadStateMachine', str(rs_load_state_machine))
         rs.set('Offset', str(rs_offset))
-        rs.set('Size', str(int(json_obj.get('parameterImage', {}).get('size', 0))))
+        image = json_obj.get('parameterImage', {})
+        image_size = int(image.get('size', 0))
+        rs.set('Size', str(image_size))
+        # The content of the segment with every parameter at its default. With
+        # it a download states every octet, also those of parameters it does
+        # not show; without it the tool leaves them as the device holds them.
+        defaults = bytes.fromhex(image.get('defaults', ''))
+        if len(defaults) != image_size:
+            raise SystemExit(f'the export carries {len(defaults)} octets of parameter defaults for an image of '
+                             f'{image_size}; regenerate the JSON')
+        ET.SubElement(rs, 'Data').text = base64.b64encode(defaults).decode('ascii')
 
     # Dynamic section is created before parameter emission so the parameter
     # blocks can be attached to it; XML sibling order within <ApplicationProgram>
