@@ -23,7 +23,6 @@ set(KNX_SOURCES_CORE
     "src/transport/transport_layer_send.cpp"
     "src/transport/transport_layer_receive.cpp"
     "src/transport/connection_state.cpp"
-    "src/transport/connection_table.cpp"
 
     # Application Layer
     "src/application/dpt.cpp"

@@ -462,8 +462,7 @@ void test_maximum_frame_rate(void) {
 
 void test_connection_table_overflow(void) {
     // Connection table must reject creating more than the configured maximum.
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
 
     ConnectionParams params;
     params.initialSequence = 0;

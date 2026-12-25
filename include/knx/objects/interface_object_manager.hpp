@@ -306,7 +306,7 @@ public:
     util::Result<void> saveSendingSequenceCeiling(uint64_t ceiling);
 
     /// True when commissioned state is written to persistent storage at all.
-    bool persistenceEnabled() const { return _persistenceEnabled && _persistenceManager; }
+    bool persistenceEnabled() const { return _persistenceEnabled && _persistence; }
 #endif
 
     /// Store the authorisation key table, as serialised by the application
@@ -575,7 +575,6 @@ private:
 
     // Persistence
     std::unique_ptr<ObjectPersistence> _persistence;
-    std::unique_ptr<PersistenceManager> _persistenceManager;
     /// Room for the records a save cannot take from where their value is: the
     /// parameter image record (reserved at its size when persistence starts),
     /// and a record carried over from the previous bank, which is one property

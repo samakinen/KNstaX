@@ -22,8 +22,7 @@ void tearDown(void) {}
 // ============================================================================
 
 void test_RetransmissionTimeout(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);
@@ -63,8 +62,7 @@ void test_RetransmissionTimeout(void) {
 }
 
 void test_AcknowledgeTimeoutIsFixed(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);
@@ -97,8 +95,7 @@ void test_AcknowledgeTimeoutIsFixed(void) {
 }
 
 void test_MaxRetries(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);
@@ -125,7 +122,7 @@ void test_MaxRetries(void) {
     // E18: repetitions used up. The connection is closed (A6) and reported so
     // the transport layer can send T_Disconnect. This test used to assert the
     // connection stayed open with its pending frame silently dropped.
-    knx::util::FixedVector<ClosedConnection, ConnectionTable::MAX_CONNECTIONS> closed;
+    BasicConnectionTable<4>::ClosedConnections closed;
     retransmits = table.processRetransmissions(400, &closed);
     TEST_ASSERT_EQUAL(0, retransmits.size()); // No more retransmits
     TEST_ASSERT_EQUAL(1, closed.size());
@@ -135,8 +132,7 @@ void test_MaxRetries(void) {
 }
 
 void test_ResetRetransmitState(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);
@@ -162,8 +158,7 @@ void test_ResetRetransmitState(void) {
 }
 
 void test_ConnectionTimeout(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);
@@ -219,8 +214,7 @@ void test_SequenceNumberWraparound(void) {
 }
 
 void test_DuplicateDetection(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);
@@ -243,8 +237,7 @@ void test_DuplicateDetection(void) {
 }
 
 void test_DuplicateDetectionWithWraparound(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);
@@ -263,8 +256,7 @@ void test_DuplicateDetectionWithWraparound(void) {
 }
 
 void test_SequenceMasking(void) {
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    BasicConnectionTable<4> table;
     
     ConnectionParams params;
     params.remoteAddress = IndividualAddress(0x1234);

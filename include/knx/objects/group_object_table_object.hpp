@@ -67,8 +67,8 @@ public:
     void reserve(uint16_t objects, size_t valueBytes = 0);
 
     /// The table-wide state: value pool, callbacks.
-    application::GroupObjectStore& store() { return *_store; }
-    const application::GroupObjectStore& store() const { return *_store; }
+    application::GroupObjectStore& store() { return _store; }
+    const application::GroupObjectStore& store() const { return _store; }
 
     util::Result<void> load(std::vector<std::unique_ptr<application::GroupObject>> objects);
 
@@ -88,7 +88,7 @@ public:
     /// Nth populated object in table order, or nullptr when `slot` is past the
     /// end.  Table order is what PID_TABLE descriptor indices refer to.
     application::GroupObject* objectAt(size_t slot) {
-        return slot < _store->size() ? _store->at(static_cast<uint16_t>(slot)) : nullptr;
+        return slot < _store.size() ? _store.at(static_cast<uint16_t>(slot)) : nullptr;
     }
 
     // KNX 03.05.02 load state (PID_LOAD_STATE_CONTROL), driven by the ETS
@@ -101,7 +101,7 @@ public:
 
 private:
     uint16_t countUniqueAddresses() const;
-    std::unique_ptr<application::GroupObjectStore> _store{std::make_unique<application::GroupObjectStore>()};
+    application::GroupObjectStore _store;
     uint8_t _loadState{1};  // loadstate::kLoaded — firmware boots with usable objects
 };
 
@@ -123,8 +123,9 @@ public:
     // Disable copy, enable move
     GroupObjectTableObject(const GroupObjectTableObject&) = delete;
     GroupObjectTableObject& operator=(const GroupObjectTableObject&) = delete;
-    GroupObjectTableObject(GroupObjectTableObject&&) = default;
-    GroupObjectTableObject& operator=(GroupObjectTableObject&&) = default;
+    // The group objects point at the store inside the table.
+    GroupObjectTableObject(GroupObjectTableObject&&) = delete;
+    GroupObjectTableObject& operator=(GroupObjectTableObject&&) = delete;
 
     // === Object Management ===
     

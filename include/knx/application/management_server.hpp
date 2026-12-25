@@ -234,16 +234,16 @@ public:
     util::Result<void> registerMemoryRegion(const MemoryRegion& region, std::span<uint8_t> storage,
                                             MemoryWriteGuard writeGuard = {});
 
-    DeviceDescriptorService& deviceDescriptorService() { return *_deviceDescriptorService; }
-    PropertyServices& propertyServices() { return *_propertyServices; }
+    DeviceDescriptorService& deviceDescriptorService() { return _services->deviceDescriptor; }
+    PropertyServices& propertyServices() { return _services->property; }
 #if KNX_FEATURE_PROPERTY_EXT
-    PropertyExtServices& propertyExtServices() { return *_propertyExtServices; }
+    PropertyExtServices& propertyExtServices() { return _services->propertyExt; }
 #endif
-    MemoryService& memoryService() { return *_memoryService; }
-    AuthorizationService& authorizationService() { return *_authorizationService; }
-    RestartService& restartService() { return *_restartService; }
-    NetworkParameterService& networkParameterService() { return *_networkParameterService; }
-    AddressSpace& addressSpace() { return *_addressSpace; }
+    MemoryService& memoryService() { return _services->memory; }
+    AuthorizationService& authorizationService() { return _services->authorization; }
+    RestartService& restartService() { return _services->restart; }
+    NetworkParameterService& networkParameterService() { return _services->networkParameter; }
+    AddressSpace& addressSpace() { return _services->addressSpace; }
 
 private:
     void wireServiceCallbacks();
@@ -319,27 +319,46 @@ private:
 
     ASendPipeline& _send;
 
-    // Service handler dependencies
-    std::unique_ptr<DeviceDescriptor> _deviceDescriptor;
-    /// The memory-mapped regions and the RAM behind each (registerMemoryRegion()).
-    std::unique_ptr<AddressSpace> _addressSpace;
-
     /// Shared by the property services below, which hold a reference to it.
     PropertyGateway _propertyGateway;
 
-    // Service handlers (created in init())
-    std::unique_ptr<DeviceDescriptorService> _deviceDescriptorService;
-    std::unique_ptr<PropertyServices> _propertyServices;
+    /// The service objects and what they answer from: one block inside the
+    /// server, built by init() (a second init() starts them afresh).
+    struct Services {
+        explicit Services(PropertyGateway& gateway)
+            : property(gateway)
 #if KNX_FEATURE_PROPERTY_EXT
-    std::unique_ptr<PropertyExtServices> _propertyExtServices;
+            , propertyExt(gateway)
 #endif
-    std::unique_ptr<MemoryService> _memoryService;
-    std::unique_ptr<AuthorizationService> _authorizationService;
-    std::unique_ptr<RestartService> _restartService;
 #if KNX_FEATURE_FUNCTION_PROPERTIES
-    std::unique_ptr<FunctionPropertyServices> _functionPropertyServices;
+            , functionProperty(gateway)
 #endif
-    std::unique_ptr<NetworkParameterService> _networkParameterService;
+        {
+        }
+        // The services hold references to one another.
+        Services(const Services&) = delete;
+        Services& operator=(const Services&) = delete;
+
+        DeviceDescriptor descriptor{DeviceDescriptor::createDefault()};
+        /// The memory-mapped regions and the RAM behind each (registerMemoryRegion()).
+        AddressSpace addressSpace{};
+        DeviceDescriptorService deviceDescriptor{descriptor};
+        PropertyServices property;
+#if KNX_FEATURE_PROPERTY_EXT
+        PropertyExtServices propertyExt;
+#endif
+        MemoryService memory{addressSpace};
+        AuthorizationService authorization{};
+        RestartService restart{};
+#if KNX_FEATURE_FUNCTION_PROPERTIES
+        FunctionPropertyServices functionProperty;
+#endif
+        /// In every build, KNX_ENABLE_NETWORK_PARAMETER or not: it also answers
+        /// the serial-number services, which commission a device without its
+        /// programming button. Only its A_NetworkParameter_* part follows the option.
+        NetworkParameterService networkParameter{};
+    };
+    std::optional<Services> _services{};
 
     /// The current access level of whoever requested the pending Master
     /// Reset, taken when it was requested: 03/05/02 §3.7.1.2.3.2.3 resets the

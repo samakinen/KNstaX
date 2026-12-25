@@ -219,53 +219,53 @@ util::Result<GroupObjectTableDomain::Index> toDomainIndex(GroupObjectIndex index
 // === GroupObjectTableDomain ===
 
 util::Result<GroupObjectTableDomain::Index> GroupObjectTableDomain::add(const application::GroupObjectConfig& config) {
-    if (_store->append(config) == nullptr) {
+    if (_store.append(config) == nullptr) {
         return util::Result<GroupObjectTableDomain::Index>(util::ErrorCode::InvalidParameter);
     }
-    return Index{static_cast<uint16_t>(_store->size() - 1u)};
+    return Index{static_cast<uint16_t>(_store.size() - 1u)};
 }
 
 util::Result<GroupObjectTableDomain::Index> GroupObjectTableDomain::add(std::unique_ptr<application::GroupObject> obj) {
-    if (!obj || _store->appendCopy(*obj) == nullptr) {
+    if (!obj || _store.appendCopy(*obj) == nullptr) {
         return util::Result<GroupObjectTableDomain::Index>(util::ErrorCode::InvalidParameter);
     }
-    return Index{static_cast<uint16_t>(_store->size() - 1u)};
+    return Index{static_cast<uint16_t>(_store.size() - 1u)};
 }
 
 util::Result<void> GroupObjectTableDomain::remove(Index index) {
-    if (!_store->erase(index.value)) {
+    if (!_store.erase(index.value)) {
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
     return util::Result<void>::ok();
 }
 
 application::GroupObject* GroupObjectTableDomain::get(Index index) {
-    return _store->at(index.value);
+    return _store.at(index.value);
 }
 
 const application::GroupObject* GroupObjectTableDomain::get(Index index) const {
-    return _store->at(index.value);
+    return _store.at(index.value);
 }
 
 uint16_t GroupObjectTableDomain::size() const {
-    return _store->size();
+    return _store.size();
 }
 
 void GroupObjectTableDomain::clear() {
-    _store->clear();
+    _store.clear();
 }
 
 void GroupObjectTableDomain::reserve(uint16_t objects, size_t valueBytes) {
-    _store->reserve(objects, valueBytes);
+    _store.reserve(objects, valueBytes);
 }
 
 util::Result<void> GroupObjectTableDomain::load(std::vector<std::unique_ptr<application::GroupObject>> objects) {
     if (objects.size() > kMaxObjects) {
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
-    _store->clear();
+    _store.clear();
     for (auto& obj : objects) {
-        if (!obj || _store->appendCopy(*obj) == nullptr) {
+        if (!obj || _store.appendCopy(*obj) == nullptr) {
             return util::Result<void>::err(util::ErrorCode::InvalidParameter);
         }
     }
@@ -274,8 +274,8 @@ util::Result<void> GroupObjectTableDomain::load(std::vector<std::unique_ptr<appl
 
 util::Result<size_t> GroupObjectTableDomain::findAllByAddress(const GroupAddress& address, std::span<GroupObjectIndex> out) const {
     size_t required = 0;
-    for (uint16_t i = 0; i < _store->size(); ++i) {
-        if (_store->at(i)->getAddress() == address) {
+    for (uint16_t i = 0; i < _store.size(); ++i) {
+        if (_store.at(i)->getAddress() == address) {
             ++required;
         }
     }
@@ -289,8 +289,8 @@ util::Result<size_t> GroupObjectTableDomain::findAllByAddress(const GroupAddress
     }
 
     size_t written = 0;
-    for (uint16_t i = 0; i < _store->size(); ++i) {
-        if (_store->at(i)->getAddress() == address) {
+    for (uint16_t i = 0; i < _store.size(); ++i) {
+        if (_store.at(i)->getAddress() == address) {
             out[written++] = GroupObjectIndex(i);
         }
     }
@@ -298,20 +298,20 @@ util::Result<size_t> GroupObjectTableDomain::findAllByAddress(const GroupAddress
 }
 
 util::Result<size_t> GroupObjectTableDomain::getAllAddresses(std::span<GroupAddress> out) const {
-    const size_t count = _store->size();
+    const size_t count = _store.size();
     if (out.empty()) return count;
     if (out.size() < count) {
         return util::ErrorCode::BufferTooSmall;
     }
     for (uint16_t i = 0; i < count; ++i) {
-        out[i] = _store->at(i)->getAddress();
+        out[i] = _store.at(i)->getAddress();
     }
     return count;
 }
 
 bool GroupObjectTableDomain::isValid() const {
-    for (uint16_t i = 0; i < _store->size(); ++i) {
-        if (!_store->at(i)->isValid()) {
+    for (uint16_t i = 0; i < _store.size(); ++i) {
+        if (!_store.at(i)->isValid()) {
             return false;
         }
     }
@@ -324,8 +324,8 @@ GroupObjectTableDomain::Statistics GroupObjectTableDomain::getStatistics() const
     stats.validObjects = 0;
     stats.activeObjects = 0;
 
-    for (uint16_t i = 0; i < _store->size(); ++i) {
-        const auto* obj = _store->at(i);
+    for (uint16_t i = 0; i < _store.size(); ++i) {
+        const auto* obj = _store.at(i);
         if (obj->isValid()) {
             stats.validObjects++;
             if (!obj->getRawValue().empty()) {
@@ -342,13 +342,13 @@ uint16_t GroupObjectTableDomain::countUniqueAddresses() const {
     // An address counts at its first occurrence. Quadratic in the number of
     // objects (at most kMaxObjects), but it allocates nothing, so it stays
     // usable after the heap lock, and it runs only for statistics.
-    const uint16_t count = _store->size();
+    const uint16_t count = _store.size();
     uint16_t unique = 0;
     for (uint16_t i = 0; i < count; ++i) {
-        const uint16_t raw = _store->at(i)->getAddress().raw;
+        const uint16_t raw = _store.at(i)->getAddress().raw;
         bool seenBefore = false;
         for (uint16_t j = 0; j < i && !seenBefore; ++j) {
-            seenBefore = _store->at(j)->getAddress().raw == raw;
+            seenBefore = _store.at(j)->getAddress().raw == raw;
         }
         if (!seenBefore) {
             ++unique;

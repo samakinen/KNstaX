@@ -26,8 +26,8 @@ util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
             && frame.destinationType == AddressType::Individual
             && !frame.tpdu.empty()) {
         ConnectionEntry* candidate = _connectionTable.findConnection(IndividualAddress(frame.destination.raw));
-        if (candidate && candidate->stateMachine
-                && candidate->stateMachine->state() == ConnectionState::Connected) {
+        if (candidate
+                && candidate->stateMachine.state() == ConnectionState::Connected) {
             connection = candidate;
             info.securityTpci6 = connectedTxTpci6(candidate->remoteAddress);
         }
@@ -126,7 +126,7 @@ void TransportLayer::commitConnectedSeqNoSend(const ConnectedTxCommit& commit) {
 
 uint8_t TransportLayer::connectedTxTpci6(const IndividualAddress& peer) const {
     const ConnectionEntry* conn = _connectionTable.findConnection(peer);
-    if (!conn || !conn->stateMachine || conn->stateMachine->state() != ConnectionState::Connected) {
+    if (!conn || conn->stateMachine.state() != ConnectionState::Connected) {
         return 0;
     }
     return static_cast<uint8_t>(
@@ -265,8 +265,8 @@ util::Result<ConnectionIndex> TransportLayer::connect(const IndividualAddress& r
     }
 
     ConnectionEntry* entry = _connectionTable.getConnection(connIdx);
-    if (entry && entry->stateMachine) {
-        (void)entry->stateMachine->handleEvent(ConnectionEvent::ConnectRequest);
+    if (entry) {
+        (void)entry->stateMachine.handleEvent(ConnectionEvent::ConnectRequest);
         _connectionTable.updateActivityTime(connIdx, nowMs());
     }
 
@@ -352,8 +352,8 @@ util::Result<TransportLayer::ControlSendProgressState> TransportLayer::pollConne
             return ControlSendProgressState::Pending;
         case network::NetworkLayer::TxProgressState::Success: {
             ConnectionEntry* entry = _connectionTable.getConnection(_connectOperation.connectionIndex);
-            if (entry && entry->stateMachine) {
-                (void)entry->stateMachine->handleEvent(ConnectionEvent::ConnectRequest);
+            if (entry) {
+                (void)entry->stateMachine.handleEvent(ConnectionEvent::ConnectRequest);
                 _connectionTable.updateActivityTime(_connectOperation.connectionIndex, nowMs());
             }
             finishConnectOperation();
@@ -401,10 +401,8 @@ util::Result<void> TransportLayer::disconnect(ConnectionIndex connectionIndex) {
         return sendRes.error();
     }
 
-    if (entry->stateMachine) {
-        (void)entry->stateMachine->handleEvent(ConnectionEvent::DisconnectRequest);
-        _connectionTable.updateActivityTime(connectionIndex, nowMs());
-    }
+    (void)entry->stateMachine.handleEvent(ConnectionEvent::DisconnectRequest);
+    _connectionTable.updateActivityTime(connectionIndex, nowMs());
 
     KNX_LOGI(TAG, "Disconnecting from 0x%04X (connection %d)", remoteAddr.raw, connectionIndex.value());
     return util::Result<void>::ok();
@@ -419,10 +417,10 @@ util::Result<void> TransportLayer::sendConnectedData(ConnectionIndex connectionI
     }
 
     ConnectionEntry* entry = _connectionTable.getConnection(connectionIndex);
-    if (!entry || !entry->stateMachine) {
+    if (!entry) {
         return util::ErrorCode::InvalidParameter;
     }
-    if (!entry->stateMachine->isConnected()) {
+    if (!entry->stateMachine.isConnected()) {
         KNX_LOGW(TAG, "Connection %d not established", connectionIndex.value());
         return util::ErrorCode::OperationNotReady;
     }
@@ -483,10 +481,10 @@ util::Result<void> TransportLayer::beginSendConnectedData(ConnectionIndex connec
     }
 
     ConnectionEntry* entry = _connectionTable.getConnection(connectionIndex);
-    if (!entry || !entry->stateMachine) {
+    if (!entry) {
         return util::ErrorCode::InvalidParameter;
     }
-    if (!entry->stateMachine->isConnected()) {
+    if (!entry->stateMachine.isConnected()) {
         KNX_LOGW(TAG, "Connection %d not established", connectionIndex.value());
         return util::ErrorCode::OperationNotReady;
     }
@@ -548,7 +546,7 @@ util::Result<TransportLayer::ConnectedSendProgressState> TransportLayer::pollCon
             return ConnectedSendProgressState::Pending;
         case network::NetworkLayer::TxProgressState::Success: {
             ConnectionEntry* entry = _connectionTable.getConnection(_connectedSendOperation.connectionIndex);
-            if (!entry || !entry->stateMachine || !entry->stateMachine->isConnected()) {
+            if (!entry || !entry->stateMachine.isConnected()) {
                 finishConnectedSendOperation();
                 return util::ErrorCode::OperationFailed;
             }
@@ -583,10 +581,10 @@ util::Result<TransportLayer::ConnectedSendProgressState> TransportLayer::pollCon
 
 bool TransportLayer::isConnected(ConnectionIndex connectionIndex) const {
     const ConnectionEntry* entry = _connectionTable.getConnection(connectionIndex);
-    if (!entry || !entry->stateMachine) {
+    if (!entry) {
         return false;
     }
-    return entry->stateMachine->isConnected();
+    return entry->stateMachine.isConnected();
 }
 
 void TransportLayer::processRetransmissions(uint32_t currentTimeMs) {
@@ -600,7 +598,7 @@ void TransportLayer::processRetransmissions(uint32_t currentTimeMs) {
 void TransportLayer::runConnectionTimers(uint32_t currentTimeMs) {
     _timebaseMs = currentTimeMs;
 
-    util::FixedVector<ClosedConnection, ConnectionTable::MAX_CONNECTIONS> exhausted;
+    ConnectionTable::ClosedConnections exhausted;
     auto needsRetransmit = _connectionTable.processRetransmissions(currentTimeMs, &exhausted);
     disconnectClosedConnections(exhausted);
     for (ConnectionIndex connIdx : needsRetransmit) {
@@ -638,7 +636,7 @@ void TransportLayer::runConnectionTimers(uint32_t currentTimeMs) {
 }
 
 void TransportLayer::disconnectClosedConnections(
-    const util::FixedVector<ClosedConnection, ConnectionTable::MAX_CONNECTIONS>& closed) {
+    const ConnectionTable::ClosedConnections& closed) {
     // E16 (connection timeout) and E18 (repetitions used up) both lead to A6,
     // which sends T_Disconnect before closing. Closing silently left the
     // partner in OPEN_IDLE until its own 6 s timer ran out, and a partner that
@@ -671,7 +669,7 @@ util::Result<void> TransportLayer::beginProcessRetransmissions(uint32_t currentT
     _retransmissionOperation.active = true;
     _retransmissionOperation.currentTimeMs = currentTimeMs;
 
-    util::FixedVector<ClosedConnection, ConnectionTable::MAX_CONNECTIONS> exhausted;
+    ConnectionTable::ClosedConnections exhausted;
     auto needsRetransmit = _connectionTable.processRetransmissions(currentTimeMs, &exhausted);
     disconnectClosedConnections(exhausted);
     for (size_t i = 0; i < needsRetransmit.size() && i < _retransmissionOperation.pending.size(); ++i) {

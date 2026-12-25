@@ -63,12 +63,7 @@ util::Result<void> TransportLayer::init(const IndividualAddress& ownAddress) {
         return netInit;
     }
 
-    auto tableInit = _connectionTable.init();
-    if (!tableInit) {
-        KNX_LOGE(TAG, "Failed to initialize connection table: %s",
-                 util::errorCodeToString(tableInit.error()));
-        return tableInit;
-    }
+    _connectionTable.init();
 
     _network.setReceiveCallback([this](datalink::LDataFrame& frame) {
         receiveFrame(frame);

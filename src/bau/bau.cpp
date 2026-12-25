@@ -109,10 +109,6 @@ util::Result<void> BusAccessUnit::init(const IndividualAddress& ownAddress,
         KNX_LOGE(TAG, "Cannot initialize BAU without a stack port");
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
-    if (!_groups->inboundQueueReady()) {
-        KNX_LOGE(TAG, "Cannot initialize BAU without an inbound group event queue");
-        return util::Result<void>::err(util::ErrorCode::ResourceUnavailable);
-    }
 
     // Phase 1 — clean slate for the group runtime.
     _groups->resetQueues();

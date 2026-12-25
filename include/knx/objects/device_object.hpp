@@ -19,10 +19,12 @@
 #include "knx/util/inplace_function.hpp"
 #include "knx/util/result.hpp"
 #include <algorithm>
+#include <array>
+#include <concepts>
 #include <cstdint>
-#include <string>
-#include <vector>
 #include <span>
+#include <string>
+#include <string_view>
 
 namespace knx {
 namespace objects {
@@ -176,8 +178,12 @@ public:
     ManufacturerId getManufacturerId() const { return _manufacturerId; }
 
     // PID_HARDWARE_TYPE (78)
-    void setHardwareType(std::span<const uint8_t> type) { _hardwareType.assign(type.begin(), type.end()); }
-    std::span<const uint8_t> getHardwareType() const { return _hardwareType; }
+    /// Octets past the property's six are not kept.
+    static constexpr size_t kHardwareTypeBytes = 6;
+    void setHardwareType(std::span<const uint8_t> type) {
+        (void)_hardwareType.assign(type.first(std::min(type.size(), kHardwareTypeBytes)));
+    }
+    std::span<const uint8_t> getHardwareType() const { return _hardwareType.span(); }
 
     // PID_FIRMWARE_REVISION (9)
     void setFirmwareRevision(uint8_t revision) { _firmwareRevision = revision; }
@@ -190,6 +196,8 @@ public:
     // the real (e.g. MAC-derived) serial only *after* the stack has started.
     // Without the callback those services keep answering with the all-zero
     // placeholder captured at init.
+    /// Six octets; anything else is refused and logged.
+    static constexpr size_t kSerialNumberBytes = 6;
     void setSerialNumber(std::span<const uint8_t> serial);
     std::span<const uint8_t> getSerialNumber() const { return _serialNumber; }
     void registerSerialNumberCallback(SerialNumberCallback callback);
@@ -201,8 +209,11 @@ public:
     std::span<InterfaceObject* const> interfaceObjects() const { return _interfaceObjects; }
 
     // PID_ORDER_INFO (15)
-    void setOrderInfo(const std::string& order) { _orderInfo = order; }
-    const std::string& getOrderInfo() const { return _orderInfo; }
+    /// @p order is not copied: it is the product's, and outlives the device.
+    void setOrderInfo(std::string_view order) { _orderInfo = order; }
+    template <typename T> requires std::same_as<T, std::string>
+    void setOrderInfo(T&&) = delete;  // a temporary would not outlive the call
+    std::string_view getOrderInfo() const { return _orderInfo; }
 
     // PID_VERSION (25), encoded as DPT_Version (217.001): U5 magic,
     // U5 version, U6 revision packed big-endian into two octets
@@ -231,10 +242,6 @@ public:
         _maxApduLength = length > config::MAX_APDU_LENGTH ? static_cast<uint16_t>(config::MAX_APDU_LENGTH) : length;
     }
     uint16_t getMaxApduLength() const { return _maxApduLength; }
-
-    // PID_DESCRIPTION (21)
-    void setDescription(const std::string& desc) { _description = desc; }
-    const std::string& getDescription() const { return _description; }
 
     // PID_ROUTING_COUNT (51): the hop count of the frames this device sends,
     // 0...7. The property carries it in bits 6...4 (03/05/01 §4.3.2).
@@ -318,11 +325,10 @@ public:
 private:
     // Device identification
     ManufacturerId _manufacturerId{};
-    std::vector<uint8_t> _hardwareType;
+    util::FixedVector<uint8_t, kHardwareTypeBytes> _hardwareType;
     uint8_t _firmwareRevision{0};
-    std::vector<uint8_t> _serialNumber;
-    std::string _orderInfo;
-    std::string _description;
+    std::array<uint8_t, kSerialNumberBytes> _serialNumber{};
+    std::string_view _orderInfo{};
     uint16_t _version{0};
     std::span<InterfaceObject* const> _interfaceObjects{};  // PID_IO_LIST
 

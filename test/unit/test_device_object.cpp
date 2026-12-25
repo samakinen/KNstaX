@@ -165,12 +165,17 @@ void test_DeviceObject_RoutingCountProperty() {
     TEST_ASSERT_EQUAL_UINT8(7, device->getRoutingCount());
 }
 
+void test_DeviceObject_SerialNumberHasSixOctets() {
+    const std::array<uint8_t, 6> serial{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+    device->setSerialNumber(serial);
+    device->setSerialNumber(std::span<const uint8_t>(serial).first(5));
+    TEST_ASSERT_EQUAL_INT(6, device->getSerialNumber().size());
+    TEST_ASSERT_EQUAL_MEMORY(serial.data(), device->getSerialNumber().data(), 6);
+}
+
 void test_DeviceObject_Strings() {
     device->setOrderInfo("TP1-123456");
-    TEST_ASSERT_EQUAL_STRING("TP1-123456", device->getOrderInfo().c_str());
-    
-    device->setDescription("KNX Test Device");
-    TEST_ASSERT_EQUAL_STRING("KNX Test Device", device->getDescription().c_str());
+    TEST_ASSERT_TRUE(device->getOrderInfo() == "TP1-123456");
 }
 
 // === Load State Machine Tests ===
@@ -844,6 +849,7 @@ int main(int argc, char** argv) {
     RUN_TEST(test_DeviceObject_PropertyAccess_OrderInfo);
     RUN_TEST(test_DeviceObject_PropertyAccess_Version);
     RUN_TEST(test_DeviceObject_HardwareType);
+    RUN_TEST(test_DeviceObject_SerialNumberHasSixOctets);
     RUN_TEST(test_DeviceObject_SerialNumber);
     RUN_TEST(test_DeviceObject_IndividualAddress);
     RUN_TEST(test_DeviceObject_MaxApduLength);

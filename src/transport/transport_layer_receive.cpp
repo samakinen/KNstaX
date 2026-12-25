@@ -52,7 +52,7 @@ void TransportLayer::receiveFrame(datalink::LDataFrame& frame) {
     if (tpciType == protocol::TPCI::UnnumberedControl) {
         if (tpci.isControl(protocol::TPCIControl::Connect)) {
             ConnectionEntry* entry = _connectionTable.findConnection(remoteAddr);
-            if (entry && entry->stateMachine && entry->stateMachine->state() == ConnectionState::Connecting) {
+            if (entry && entry->stateMachine.state() == ConnectionState::Connecting) {
                 handleConnectResponse(remoteAddr);
             } else {
                 handleConnectRequest(remoteAddr, frame.priority, frame.repeated);
@@ -60,7 +60,7 @@ void TransportLayer::receiveFrame(datalink::LDataFrame& frame) {
             return;
         } else if (tpci.isControl(protocol::TPCIControl::Disconnect)) {
             ConnectionEntry* entry = _connectionTable.findConnection(remoteAddr);
-            if (entry && entry->stateMachine && entry->stateMachine->state() == ConnectionState::Disconnecting) {
+            if (entry && entry->stateMachine.state() == ConnectionState::Disconnecting) {
                 handleDisconnectResponse(remoteAddr);
             } else if (entry) {
                 // Per KNX spec E02 in CLOSED state -> A0: ignore when no connection
@@ -126,10 +126,10 @@ void TransportLayer::handleConnectRequest(const IndividualAddress& remoteAddress
 
     ConnectionEntry* entry = _connectionTable.findConnection(remoteAddress);
 
-    if (entry && entry->stateMachine) {
+    if (entry) {
         entry->priority = priority;
 
-        if (repeatedFrame && entry->stateMachine->state() == ConnectionState::Connected) {
+        if (repeatedFrame && entry->stateMachine.state() == ConnectionState::Connected) {
             // DL-level retransmit of the T_CONNECT that opened this connection
             // (our L2 ACK was lost). Nothing to re-initialise: just refresh the
             // connection timeout. This is E00 → A0.
@@ -160,7 +160,7 @@ void TransportLayer::handleConnectRequest(const IndividualAddress& remoteAddress
         entry->lastTxTimeMs = nowMs();
         // Back to Idle so the common accept path below drives the same
         // Idle → Connecting → Connected transitions a new connection takes.
-        entry->stateMachine->reset();
+        entry->stateMachine.reset();
     }
 
     if (!entry) {
@@ -190,13 +190,13 @@ void TransportLayer::handleConnectRequest(const IndividualAddress& remoteAddress
         }
     }
 
-    if (entry && entry->stateMachine) {
+    if (entry) {
         // Server role: accept the connection silently (no T_Connect echo on bus).
         // KNX 03.03.04 §5.1 server state machine goes E00→E03 with no outbound frame.
         // Firing ConnectRequest+ConnectResponse advances the local state to Connected.
         entry->priority = priority;
-        (void)entry->stateMachine->handleEvent(ConnectionEvent::ConnectRequest);
-        (void)entry->stateMachine->handleEvent(ConnectionEvent::ConnectResponse);
+        (void)entry->stateMachine.handleEvent(ConnectionEvent::ConnectRequest);
+        (void)entry->stateMachine.handleEvent(ConnectionEvent::ConnectResponse);
         _connectionTable.updateActivityTime(entry->index, nowMs());
     }
 }
@@ -205,8 +205,8 @@ void TransportLayer::handleConnectResponse(const IndividualAddress& remoteAddres
     KNX_LOGD(TAG, "Received T_Connect response from 0x%04X", remoteAddress.raw);
 
     ConnectionEntry* entry = _connectionTable.findConnection(remoteAddress);
-    if (entry && entry->stateMachine) {
-        (void)entry->stateMachine->handleEvent(ConnectionEvent::ConnectResponse);
+    if (entry) {
+        (void)entry->stateMachine.handleEvent(ConnectionEvent::ConnectResponse);
         _connectionTable.updateActivityTime(entry->index, nowMs());
         KNX_LOGI(TAG, "Connection established with 0x%04X", remoteAddress.raw);
     }
@@ -223,8 +223,8 @@ void TransportLayer::handleDisconnectResponse(const IndividualAddress& remoteAdd
     KNX_LOGD(TAG, "Received T_Disconnect response from 0x%04X", remoteAddress.raw);
 
     ConnectionEntry* entry = _connectionTable.findConnection(remoteAddress);
-    if (entry && entry->stateMachine) {
-        (void)entry->stateMachine->handleEvent(ConnectionEvent::DisconnectResponse);
+    if (entry) {
+        (void)entry->stateMachine.handleEvent(ConnectionEvent::DisconnectResponse);
         _connectionTable.updateActivityTime(entry->index, nowMs());
     }
 
@@ -234,7 +234,7 @@ void TransportLayer::handleDisconnectResponse(const IndividualAddress& remoteAdd
 void TransportLayer::handleNumberedData(const IndividualAddress& remoteAddress, uint8_t seqNum,
                                         std::span<uint8_t> tpdu, Priority priority) {
     ConnectionEntry* entry = _connectionTable.findConnection(remoteAddress);
-    if (!entry || !entry->stateMachine) {
+    if (!entry) {
         KNX_LOGW(TAG, "Numbered data from unconnected device 0x%04X - dropped",
                  remoteAddress.raw);
         // Dropped, not refused. 03/03/04 answers a T_Data_Connected in the

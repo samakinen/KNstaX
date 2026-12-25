@@ -12,10 +12,10 @@
 using namespace knx::transport;
 using namespace knx;
 
-static ConnectionTable table;
+static BasicConnectionTable<16> table;
 
 void setUp(void) {
-    TEST_ASSERT_TRUE(table.init(16).isOk());
+    table.init();
 }
 
 void tearDown(void) {
@@ -114,9 +114,9 @@ void test_TimeoutDetection(void) {
     
     // Set activity time to 100ms, check at time 2000ms (elapsed = 1900ms > 1000ms timeout)
     table.updateActivityTime(idx, 100);
-    size_t timedOut = table.checkTimeouts(2000, 1000);
-    
-    TEST_ASSERT_EQUAL(1, timedOut);
+    const auto timedOut = table.processTimeouts(2000, 1000);
+
+    TEST_ASSERT_EQUAL(1, timedOut.size());
     TEST_ASSERT(table.findConnection(IndividualAddress(0x1234)) == nullptr);
 }
 
@@ -143,9 +143,8 @@ void test_DefaultsToASingleConnection(void) {
     // a time." An end device has one. Accepting a second would let two
     // management clients interleave downloads into the same device, each
     // believing it had exclusive access — commissioning corrupted in silence.
+    static_assert(ConnectionTable::kCapacity == 1u, "KNX_TRANSPORT_CONNECTIONS defaults to 1");
     ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init().isOk());
-    TEST_ASSERT_EQUAL(1u, table.maxConnections());
 
     ConnectionParams params{};
     const auto first = table.createConnection(IndividualAddress(1, 1, 1), params);
@@ -159,9 +158,8 @@ void test_DefaultsToASingleConnection(void) {
 
 void test_CouplersCanRaiseTheBound(void) {
     // Couplers and IP interfaces legitimately multiplex, so the bound is a
-    // default rather than a hard limit.
-    ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init(4).isOk());
+    // default (KNX_TRANSPORT_CONNECTIONS) rather than a hard limit.
+    BasicConnectionTable<4> table;
 
     ConnectionParams params{};
     for (uint8_t device = 1; device <= 4; ++device) {
@@ -175,7 +173,6 @@ void test_SlotIsReusableAfterRelease(void) {
     // The bound must not be a one-shot: once the first client disconnects, the
     // next one has to be able to commission the device.
     ConnectionTable table;
-    TEST_ASSERT_TRUE(table.init().isOk());
 
     ConnectionParams params{};
     const auto first = table.createConnection(IndividualAddress(1, 1, 1), params);
@@ -185,11 +182,9 @@ void test_SlotIsReusableAfterRelease(void) {
     TEST_ASSERT_TRUE(table.createConnection(IndividualAddress(1, 1, 2), params).isValid());
 }
 
-// A closed connection's entry is kept for the next one (the table allocates its
-// entries when it is initialised, not while the device runs), so a reused entry
-// must come back in its initial state.
+// The table's entries are reused, so one must come back in its initial state.
 void test_ReusedEntryStartsClean(void) {
-    TEST_ASSERT_TRUE(table.init(1).isOk());
+    ConnectionTable table;
     ConnectionParams params;
     params.timeoutMs = 3000;
     params.maxRetries = 3;
@@ -210,12 +205,53 @@ void test_ReusedEntryStartsClean(void) {
     }
 }
 
+// An unfinished send keeps its connection's index. With one connection the next
+// takes the same entry, and must not be taken for the one that closed.
+void test_AClosedConnectionsIndexDoesNotNameTheNextOne(void) {
+    ConnectionTable table;
+    ConnectionParams params{};
+    const auto first = table.createConnection(IndividualAddress(1, 1, 1), params);
+    TEST_ASSERT_TRUE(table.removeConnection(first).isOk());
+    const auto second = table.createConnection(IndividualAddress(1, 1, 2), params);
+    TEST_ASSERT_TRUE(second.isValid());
+    TEST_ASSERT_NULL(table.getConnection(first));
+    TEST_ASSERT_EQUAL(util::ErrorCode::OperationFailed, table.removeConnection(first).error());
+    TEST_ASSERT_NOT_NULL(table.getConnection(second));
+}
+
+void test_EveryWayOfClosingIsReported(void) {
+    static uint16_t closed[8];
+    static size_t count;
+    count = 0;
+    BasicConnectionTable<4> table;
+    table.setClosedObserver([](const IndividualAddress& remote) { closed[count++] = remote.raw; });
+    ConnectionParams params{};
+    const auto a = table.createConnection(IndividualAddress(0x1101), params);
+    (void)table.createConnection(IndividualAddress(0x1102), params);
+    const auto c = table.createConnection(IndividualAddress(0x1103), params);
+    (void)table.createConnection(IndividualAddress(0x1104), params);
+    TEST_ASSERT_TRUE(table.removeConnection(a).isOk());
+    // By the entry's own field, which the caller may well pass.
+    TEST_ASSERT_TRUE(table.removeConnectionByAddress(table.findConnection(IndividualAddress(0x1102))->remoteAddress).isOk());
+    table.updateActivityTime(c, 5000);
+    TEST_ASSERT_EQUAL(1, table.processTimeouts(6000, 6000).size());  // 1104h, idle since 0
+    table.clear();
+    TEST_ASSERT_EQUAL(4, count);
+    TEST_ASSERT_EQUAL_HEX16(0x1101, closed[0]);
+    TEST_ASSERT_EQUAL_HEX16(0x1102, closed[1]);
+    TEST_ASSERT_EQUAL_HEX16(0x1104, closed[2]);
+    TEST_ASSERT_EQUAL_HEX16(0x1103, closed[3]);
+    TEST_ASSERT_EQUAL(0, table.activeConnectionCount());
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_DefaultsToASingleConnection);
     RUN_TEST(test_CouplersCanRaiseTheBound);
     RUN_TEST(test_SlotIsReusableAfterRelease);
     RUN_TEST(test_ReusedEntryStartsClean);
+    RUN_TEST(test_AClosedConnectionsIndexDoesNotNameTheNextOne);
+    RUN_TEST(test_EveryWayOfClosingIsReported);
     
     RUN_TEST(test_CanCreateConnection);
     RUN_TEST(test_RejectsInvalidAddress);

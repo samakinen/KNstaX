@@ -71,7 +71,7 @@ DeviceModel::~DeviceModel()
 util::Result<void> DeviceModel::init(std::string_view persistenceNamespace, uint16_t schemaVersion)
 {
     if (!_interfaceObjectManager) {
-        _interfaceObjectManager = std::make_unique<objects::InterfaceObjectManager>(
+        _interfaceObjectManager.emplace(
             _deviceObject,
             _addressTable,
             _associationTable,
@@ -732,7 +732,7 @@ void DeviceModel::checkpointSecuritySequenceState()
 bool DeviceModel::storeSendingCeiling(void* context, uint64_t ceiling)
 {
     auto* self = static_cast<DeviceModel*>(context);
-    return self != nullptr && self->_interfaceObjectManager
+    return self != nullptr && self->_interfaceObjectManager.has_value()
         && self->_interfaceObjectManager->saveSendingSequenceCeiling(ceiling).isOk();
 }
 

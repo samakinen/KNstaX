@@ -919,7 +919,7 @@ public:
             device.setSerialNumber(serial);
         }
 
-        device.setOrderInfo(std::string(_definition.identity.orderNumber));
+        device.setOrderInfo(_definition.identity.orderNumber);
 
         // PID_VERSION as DPT_Version: magic 0 (no versioning scheme change),
         // version = hardware version, revision = firmware revision.

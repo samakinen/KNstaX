@@ -3,15 +3,12 @@
 
 /**
  * @file connection_table.hpp
- * @brief Transport layer connection table management
- * 
- * Manages multiple simultaneous connections with per-connection state tracking.
- * Each connection has its own sequence number, timeout, and retry state.
- * 
- * Limits:
- * - Maximum 16 simultaneous connections (typical for small devices)
- * - One connection per remote device address
- * - Automatic cleanup on timeout
+ * @brief The transport connections a device holds open, and their state
+ *
+ * Each connection has its own sequence numbers, timeout and repetition state;
+ * there is one per partner address. The entries are part of the table, so the
+ * memory for every connection is reserved when the device is built and opening
+ * or closing one allocates nothing.
  */
 
 #pragma once
@@ -20,74 +17,73 @@
 #include "knx/constants.hpp"
 #include "knx/config.hpp"
 #include "knx/util/fixed_vector.hpp"
-#include "knx/util/result.hpp"
-#include <cstdint>
 #include "knx/util/inplace_function.hpp"
-#include <vector>
-#include <memory>
-#include <optional>
+#include "knx/util/log.hpp"
+#include "knx/util/result.hpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
 namespace knx {
 namespace transport {
 
-/**
- * @brief Connection entry in the connection table
- * 
- * Represents a single connection with all its state and metadata.
- */
+/// One connection with its state.
 struct ConnectionEntry {
-    /// Connection state machine
-    std::unique_ptr<ConnectionStateMachine> stateMachine;
-    
-    /// Connection index (0-15)
-    ConnectionIndex index;
-    
+    /// Whether this slot of the table holds a connection.
+    bool open{false};
+
+    ConnectionStateMachine stateMachine{};
+
+    /// Which connection this is: see BasicConnectionTable::kIndexValues.
+    ConnectionIndex index{ConnectionIndex::invalid()};
+
     /// Remote device address
-    IndividualAddress remoteAddress;
-    
+    IndividualAddress remoteAddress{};
+
     /// Sequence number for this connection (TX)
-    uint8_t sequenceNumber;
+    uint8_t sequenceNumber{0};
 
     /// Expected receive sequence number (RX)
-    uint8_t expectedRxSeq;
+    uint8_t expectedRxSeq{0};
 
     /// Sequence number of pending (un-ACKed) TX packet
-    uint8_t pendingSeq;
+    uint8_t pendingSeq{0};
 
     /// Maximum retransmission attempts for this connection
-    uint8_t maxRetries;
-    
+    uint8_t maxRetries{0};
+
     /// Last received sequence number (for duplicate detection)
-    uint8_t lastReceivedSeq;
-    
+    uint8_t lastReceivedSeq{0xFF};
+
     /// Time last activity occurred (for timeout detection)
-    uint32_t lastActivityTimeMs;
-    
+    uint32_t lastActivityTimeMs{0};
+
     /// Pending retransmission flag
-    bool pendingRetransmission;
-    
+    bool pendingRetransmission{false};
+
     /// Data waiting for ACK
     util::FixedVector<uint8_t, config::MAX_APDU_LENGTH> pendingData;
 
     /// APCI for pending retransmission (raw 10-bit value)
-    uint16_t pendingApciRaw;
+    uint16_t pendingApciRaw{0};
 
     /// Telegram priority for this connection, mirrored from the remote's frames.
     /// All frames we send on the connection (T_ACK/T_NAK/T_Disconnect/data) use it.
-    Priority priority;
+    Priority priority{Priority::System};
 
     /// Priority the pending (un-ACKed) TX packet was originally sent with
-    Priority pendingPriority;
-    
+    Priority pendingPriority{Priority::System};
+
     /// Retransmission count for current packet
-    uint8_t retransmitCount;
-    
+    uint8_t retransmitCount{0};
+
     /// Time of last transmission (for retransmit timeout)
-    uint32_t lastTxTimeMs;
-    
+    uint32_t lastTxTimeMs{0};
+
     /// Acknowledge timeout in milliseconds. 03_03_04 §5 has one fixed
     /// acknowledge timeout (3 s) for every repetition; it does not back off.
-    uint32_t retransmitTimeoutMs;
+    uint32_t retransmitTimeoutMs{constants::timing::ACK_TIMEOUT_MS};
 };
 
 /**
@@ -103,228 +99,32 @@ struct ClosedConnection {
 };
 
 /**
- * @brief Connection table for managing multiple connections
- * 
- * Handles creation, lookup, and management of connection entries.
- * Provides automatic timeout detection and cleanup.
- * 
- * @thread_safety NOT thread-safe - must be synchronized externally
- * @warning Do not access from multiple threads without external synchronization
- * @note Future: Add internal mutex or use lock-free design
+ * @brief Up to @p Capacity transport connections
+ *
+ * The device's own table is ConnectionTable, sized by KNX_TRANSPORT_CONNECTIONS.
+ *
+ * KNX 03/03/04: "This state machine is designed for only one connection at a
+ * time. To use more than one connection at a time several state machines are
+ * needed, one for each connection." An end device has one. Accepting a second
+ * would let two management clients interleave downloads into the same device,
+ * each believing it had exclusive access: a failure that corrupts commissioning
+ * silently. Only a device that legitimately multiplexes raises the number.
+ *
+ * @thread_safety NOT thread-safe: used by the stack's owner task only.
  */
-class ConnectionTable {
+template <size_t Capacity>
+class BasicConnectionTable {
 public:
-    /// Maximum number of simultaneous connections
-    /// Upper bound on concurrently tracked connections. Only a coupler or an
-    /// interface ever needs more than one; see kDefaultMaxConnections.
-    static constexpr size_t MAX_CONNECTIONS = 16;
+    /// Values a connection index takes, one after the other. More than the
+    /// table holds: an index kept by an unfinished send must not name the
+    /// connection that took the closed one's place.
+    static constexpr uint8_t kIndexValues = 16;
+    static_assert(Capacity >= 1 && Capacity <= kIndexValues, "between 1 and 16 connections");
 
-    /// Connections a plain KNX device accepts at once.
-    ///
-    /// KNX 03/03/04: "This state machine is designed for only one connection at
-    /// a time. To use more than one connection at a time several state machines
-    /// are needed, one for each connection." An end device has one. Accepting a
-    /// second would let two management clients interleave downloads into the
-    /// same device, each believing it had exclusive access — a failure mode that
-    /// corrupts commissioning silently.
-    ///
-    /// Couplers and IP interfaces legitimately multiplex; they raise this by
-    /// passing a larger value to init().
-    static constexpr size_t kDefaultMaxConnections = 1;
-    
-    /**
-     * @brief Initialize connection table
-     * 
-     * @param maxConnections Maximum connections allowed (default 16)
-    * @return Result<void> indicating success or error
-     */
-    util::Result<void> init(size_t maxConnections = kDefaultMaxConnections);
-    
-    /**
-     * @brief Get current number of active connections
-     * @return Number of connections in table
-     */
-    size_t activeConnectionCount() const { return _connections.size(); }
-    
-    /**
-     * @brief Get maximum allowed connections
-     * @return Max connections
-     */
-    size_t maxConnections() const { return _maxConnections; }
-    
-    /**
-     * @brief Check if a connection can be created
-     * @param remoteAddress Remote device address
-     * @return true if table has space and connection doesn't exist
-     */
-    util::Result<void> canCreateConnection(const IndividualAddress& remoteAddress) const;
-    
-    /**
-     * @brief Check and handle acknowledge timeouts
-     *
-     * Should be called periodically (e.g., 100ms intervals).
-     * Returns list of connection indices needing retransmission (E17 → A9).
-     * A connection whose repetitions are used up (E18) is removed from the
-     * table and reported in @p closed, so the caller can send the T_Disconnect
-     * that action A6 requires.
-     *
-     * @param currentTimeMs Current system time in milliseconds
-     * @param closed Receives the connections closed by E18 (may be null)
-     * @return Vector of connection indices that need retransmission
-     */
-    util::FixedVector<ConnectionIndex, MAX_CONNECTIONS> processRetransmissions(
-        uint32_t currentTimeMs,
-        util::FixedVector<ClosedConnection, MAX_CONNECTIONS>* closed = nullptr);
+    static constexpr size_t kCapacity = Capacity;
 
-    /**
-     * @brief Check for connection timeouts
-     *
-     * Removes connections that have exceeded maximum idle time (E16).
-     * Default timeout is 6000ms per KNX spec. The caller sends the
-     * T_Disconnect of action A6 for each connection returned.
-     *
-     * @param currentTimeMs Current system time in milliseconds
-     * @param timeoutMs Maximum idle time (default 6000ms)
-     * @return The connections that timed out and were removed
-     */
-    util::FixedVector<ClosedConnection, MAX_CONNECTIONS> processTimeouts(uint32_t currentTimeMs,
-                    uint32_t timeoutMs = constants::timing::CONNECTION_TIMEOUT_MS);
-    
-    /**
-     * @brief Mark connection data as sent
-     * 
-     * Updates transmission time and increments retry counter.
-     * 
-     * @param index Connection index
-    * @return Result<void> indicating success or error
-     */
-    util::Result<void> markDataSent(ConnectionIndex index);
-    
-    /**
-     * @brief Reset retransmit state for connection
-     * 
-     * Called when ACK is received to clear pending retransmission.
-     * 
-     * @param index Connection index
-    * @return Result<void> indicating success or error
-     */
-    util::Result<void> resetRetransmitState(ConnectionIndex index);
-    
-    /**
-     * @brief Get retransmit count for connection
-     * 
-     * @param index Connection index
-     * @return Retransmit count (0 if connection not found)
-     */
-    uint8_t getRetransmitCount(ConnectionIndex index) const;
-    
-    /**
-     * @brief Check if received sequence number is a duplicate
-     * 
-     * Compares received sequence with last received to detect retransmissions.
-     * Updates lastReceivedSeq if not a duplicate.
-     * 
-     * @param index Connection index
-     * @param seqNum Received sequence number (0-15)
-     * @return true if duplicate (same as last received), false if new
-     */
-    util::Result<bool> isDuplicate(ConnectionIndex index, uint8_t seqNum);
-    
-    /**
-     * @brief Create a new connection
-     * 
-     * Creates connection entry with initialized state machine.
-     * Returns false if table is full or connection already exists.
-     * 
-     * @param remoteAddress Remote device address
-     * @param params Connection parameters
-    * @return Connection index on success, invalid on failure
-     * 
-     * @pre remoteAddress must be valid (not 0xFFFF)
-     * @pre Connection must not already exist for this address
-     * @pre Table must not be full
-     */
-    ConnectionIndex createConnection(const IndividualAddress& remoteAddress, const ConnectionParams& params);
-    
-    /**
-     * @brief Get connection by index
-     * 
-     * @param index Connection index (0-15)
-     * @return Pointer to connection entry, or nullptr if not found
-     */
-    ConnectionEntry* getConnection(ConnectionIndex index);
-    const ConnectionEntry* getConnection(ConnectionIndex index) const;
-    
-    /**
-     * @brief Get connection by remote address
-     * 
-     * @param remoteAddress Remote device address
-     * @return Pointer to connection entry, or nullptr if not found
-     */
-    ConnectionEntry* findConnection(const IndividualAddress& remoteAddress);
-    const ConnectionEntry* findConnection(const IndividualAddress& remoteAddress) const;
-    
-    /**
-     * @brief Remove a connection
-     * 
-     * Closes the connection and removes from table.
-     * Called when connection is closed or times out.
-     * 
-     * @param index Connection index
-     * @return true if removed, false if not found
-     */
-    util::Result<void> removeConnection(ConnectionIndex index);
-    
-    /**
-     * @brief Remove connection by address
-     * 
-     * @param remoteAddress Remote device address
-     * @return true if removed, false if not found
-     */
-    util::Result<void> removeConnectionByAddress(const IndividualAddress& remoteAddress);
-    
-    /**
-     * @brief Check for timed-out connections
-     * 
-     * Removes any connections that have exceeded their timeout period.
-     * Called periodically by transport layer.
-     * 
-     * @param currentTimeMs Current system time in milliseconds
-     * @param timeoutMs Timeout period in milliseconds
-     * @return Number of connections that timed out
-     */
-    size_t checkTimeouts(uint32_t currentTimeMs, uint32_t timeoutMs);
-    
-    /**
-     * @brief Update connection activity time
-     * 
-     * Called when data is sent or received on the connection.
-     * Used for timeout detection.
-     * 
-     * @param index Connection index
-     * @param timeMs Current time in milliseconds
-     */
-    void updateActivityTime(ConnectionIndex index, uint32_t timeMs);
-    
-    /**
-     * @brief Get all connections (for iteration)
-     * 
-     * @return Vector of connection entries
-     */
-    const std::vector<std::unique_ptr<ConnectionEntry>>& allConnections() const {
-        return _connections;
-    }
-    
-    /**
-     * @brief Clear all connections
-     */
-    void clear() {
-        for (auto& entry : _connections) {
-            notifyClosed(entry->remoteAddress);
-            recycle(std::move(entry));
-        }
-        _connections.clear();
-    }
+    using ClosedConnections = util::FixedVector<ClosedConnection, Capacity>;
+    using ConnectionIndices = util::FixedVector<ConnectionIndex, Capacity>;
 
     /// Called with the partner's address whenever a connection leaves the
     /// table, whichever path closed it: T_Disconnect from either side, the
@@ -334,51 +134,273 @@ public:
     using ClosedObserver = util::InplaceFunction<void(const IndividualAddress&), ::knx::config::callbackBytes(32)>;
     void setClosedObserver(ClosedObserver observer) { _closedObserver = std::move(observer); }
 
-private:
-    using Entries = std::vector<std::unique_ptr<ConnectionEntry>>;
+    /// Empty the table without reporting anything closed: a (re)start.
+    void init() {
+        for (ConnectionEntry& entry : _entries) {
+            entry.open = false;
+        }
+        _nextIndex = 0;
+    }
 
-    Entries _connections;
-    /// Entries (with their state machines) not in use. init() builds one per
-    /// connection the table may hold, so opening and closing connections while
-    /// the device runs allocates nothing (KNX_HEAP_POLICY=init_only).
-    Entries _spare;
-
-    /// Keeps a closed entry for the next connection. _spare was reserved for
-    /// every entry the table can hold, so this never allocates.
-    void recycle(std::unique_ptr<ConnectionEntry> entry) {
-        if (entry && _spare.size() < _spare.capacity()) {
-            _spare.push_back(std::move(entry));
+    /// Close every connection, reporting each to the observer.
+    void clear() {
+        for (ConnectionEntry& entry : _entries) {
+            if (entry.open) {
+                close(entry);
+            }
         }
     }
-    Entries::iterator eraseEntry(Entries::iterator it) {
-        recycle(std::move(*it));
-        return _connections.erase(it);
-    }
-    ClosedObserver _closedObserver;
 
-    void notifyClosed(const IndividualAddress& remote) const {
+    size_t activeConnectionCount() const {
+        size_t count = 0;
+        for (const ConnectionEntry& entry : _entries) {
+            count += entry.open ? 1u : 0u;
+        }
+        return count;
+    }
+
+    /// ResourceUnavailable when the table is full, OperationFailed when the
+    /// partner already has a connection.
+    util::Result<void> canCreateConnection(const IndividualAddress& remoteAddress) const {
+        if (activeConnectionCount() >= Capacity) {
+            return util::ErrorCode::ResourceUnavailable;
+        }
+        if (findConnection(remoteAddress) != nullptr) {
+            return util::ErrorCode::OperationFailed;
+        }
+        return util::Result<void>::ok();
+    }
+
+    /// A new connection, its state machine initialised. An invalid index when
+    /// the address is not valid, the partner already has a connection, or the
+    /// table is full.
+    ConnectionIndex createConnection(const IndividualAddress& remoteAddress, const ConnectionParams& params) {
+        if (!remoteAddress.isValid()) {
+            KNX_LOGE(TAG, "Invalid remote address 0x%04X", remoteAddress.raw);
+            return ConnectionIndex::invalid();
+        }
+        ConnectionEntry* entry = nullptr;
+        for (ConnectionEntry& slot : _entries) {
+            if (!slot.open) {
+                entry = &slot;
+                break;
+            }
+        }
+        if (entry == nullptr) {
+            KNX_LOGE(TAG, "Connection table full (%u)", static_cast<unsigned>(Capacity));
+            return ConnectionIndex::invalid();
+        }
+        if (findConnection(remoteAddress) != nullptr) {
+            KNX_LOGW(TAG, "Connection already exists for address 0x%04X", remoteAddress.raw);
+            return ConnectionIndex::invalid();
+        }
+
+        ConnectionParams adjustedParams = params;
+        adjustedParams.remoteAddress = remoteAddress;
+        if (entry->stateMachine.init(adjustedParams).isError()) {
+            KNX_LOGE(TAG, "Failed to initialize state machine for 0x%04X", remoteAddress.raw);
+            return ConnectionIndex::invalid();
+        }
+
+        // Every field: the slot may have held another connection.
+        entry->index = ConnectionIndex(_nextIndex);
+        entry->remoteAddress = remoteAddress;
+        entry->sequenceNumber = params.initialSequence & 0x0F;
+        entry->expectedRxSeq = params.initialSequence & 0x0F;
+        entry->pendingSeq = 0;
+        entry->maxRetries = params.maxRetries;
+        entry->lastReceivedSeq = 0xFF;  // no sequence number: the first packet is not a duplicate
+        entry->lastActivityTimeMs = 0;
+        entry->pendingRetransmission = false;
+        entry->pendingData.clear();
+        entry->pendingApciRaw = 0;
+        // Connection-oriented traffic defaults to System priority (matches certified
+        // devices during commissioning); overwritten by the remote's actual priority
+        // as soon as a frame is received on the connection.
+        entry->priority = Priority::System;
+        entry->pendingPriority = Priority::System;
+        entry->retransmitCount = 0;
+        entry->lastTxTimeMs = 0;
+        entry->retransmitTimeoutMs = constants::timing::ACK_TIMEOUT_MS;
+        entry->open = true;
+
+        _nextIndex = static_cast<uint8_t>((_nextIndex + 1u) % kIndexValues);
+        KNX_LOGD(TAG, "Created connection %d to address 0x%04X", entry->index.value(), remoteAddress.raw);
+        return entry->index;
+    }
+
+    /// The connection with @p index, or nullptr. Valid until it is closed.
+    ConnectionEntry* getConnection(ConnectionIndex index) {
+        for (ConnectionEntry& entry : _entries) {
+            if (entry.open && entry.index == index) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+    const ConnectionEntry* getConnection(ConnectionIndex index) const {
+        return const_cast<BasicConnectionTable*>(this)->getConnection(index);
+    }
+
+    /// The connection to @p remoteAddress, or nullptr. Valid until it is closed.
+    ConnectionEntry* findConnection(const IndividualAddress& remoteAddress) {
+        for (ConnectionEntry& entry : _entries) {
+            if (entry.open && entry.remoteAddress.raw == remoteAddress.raw) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+    const ConnectionEntry* findConnection(const IndividualAddress& remoteAddress) const {
+        return const_cast<BasicConnectionTable*>(this)->findConnection(remoteAddress);
+    }
+
+    /// OperationFailed when there is no such connection.
+    util::Result<void> removeConnection(ConnectionIndex index) { return remove(getConnection(index)); }
+    util::Result<void> removeConnectionByAddress(const IndividualAddress& remoteAddress) {
+        return remove(findConnection(remoteAddress));
+    }
+
+    /**
+     * @brief Check acknowledge timeouts; call periodically
+     *
+     * @return The connections whose frame is to be repeated (E17 → A9)
+     * @param closed Receives the connections whose repetitions are used up
+     *        (E18), which are removed from the table: the caller sends the
+     *        T_Disconnect that action A6 requires. May be null.
+     */
+    ConnectionIndices processRetransmissions(uint32_t currentTimeMs, ClosedConnections* closed = nullptr) {
+        ConnectionIndices needsRetransmit;
+        for (ConnectionEntry& entry : _entries) {
+            // The acknowledge timeout is fixed (03_03_04 §5, A7/A9 "start the
+            // acknowledge timeout timer"); each repetition waits the same 3 s.
+            if (!entry.open || !entry.pendingRetransmission
+                || currentTimeMs - entry.lastTxTimeMs < entry.retransmitTimeoutMs) {
+                continue;
+            }
+            if (entry.retransmitCount < entry.maxRetries) {
+                // E17 → A9: repeat the stored frame.
+                (void)needsRetransmit.push_back(entry.index);
+                continue;
+            }
+            // E18 (acknowledge timeout with rep_count >= max_rep_count) → A6:
+            // CLOSED, with a T_Disconnect to the partner. Clearing the pending
+            // frame but keeping the connection, as this used to do, left OPEN_IDLE
+            // with a sequence number the partner never saw acknowledged, so every
+            // later frame on the connection was out of step.
+            KNX_LOGW(TAG, "Connection %d to 0x%04X: no T_ACK after %u repetitions, closing",
+                     entry.index.value(), entry.remoteAddress.raw,
+                     static_cast<unsigned>(entry.retransmitCount));
+            if (closed != nullptr) {
+                (void)closed->push_back(ClosedConnection{entry.index, entry.remoteAddress, entry.priority});
+            }
+            close(entry);
+        }
+        return needsRetransmit;
+    }
+
+    /**
+     * @brief Close the connections that have been idle too long (E16)
+     *
+     * @return Those closed: the caller sends the T_Disconnect of action A6 for each
+     */
+    ClosedConnections processTimeouts(uint32_t currentTimeMs,
+                                      uint32_t timeoutMs = constants::timing::CONNECTION_TIMEOUT_MS) {
+        ClosedConnections timedOut;
+        for (ConnectionEntry& entry : _entries) {
+            const uint32_t idleTime = currentTimeMs - entry.lastActivityTimeMs;
+            if (!entry.open || idleTime < timeoutMs) {
+                continue;
+            }
+            KNX_LOGW(TAG, "Connection %d timed out after %lums idle",
+                     entry.index.value(), static_cast<unsigned long>(idleTime));
+            (void)timedOut.push_back(ClosedConnection{entry.index, entry.remoteAddress, entry.priority});
+            close(entry);
+        }
+        return timedOut;
+    }
+
+    /// Data was sent or received on the connection at @p timeMs.
+    void updateActivityTime(ConnectionIndex index, uint32_t timeMs) {
+        if (ConnectionEntry* entry = getConnection(index)) {
+            entry->lastActivityTimeMs = timeMs;
+        }
+    }
+
+    /// The pending frame went out once more.
+    util::Result<void> markDataSent(ConnectionIndex index) {
+        ConnectionEntry* entry = getConnection(index);
+        if (entry == nullptr) {
+            return util::ErrorCode::InvalidParameter;
+        }
+        entry->retransmitCount++;
+        entry->lastTxTimeMs = 0;  // Will be set by transport layer timer
+        return util::Result<void>::ok();
+    }
+
+    /// The pending frame was acknowledged.
+    util::Result<void> resetRetransmitState(ConnectionIndex index) {
+        ConnectionEntry* entry = getConnection(index);
+        if (entry == nullptr) {
+            return util::ErrorCode::InvalidParameter;
+        }
+        entry->pendingRetransmission = false;
+        entry->retransmitCount = 0;
+        entry->lastTxTimeMs = 0;
+        entry->retransmitTimeoutMs = constants::timing::ACK_TIMEOUT_MS;
+        entry->pendingData.clear();
+        return util::Result<void>::ok();
+    }
+
+    /// 0 when there is no such connection.
+    uint8_t getRetransmitCount(ConnectionIndex index) const {
+        const ConnectionEntry* entry = getConnection(index);
+        return entry != nullptr ? entry->retransmitCount : uint8_t{0};
+    }
+
+    /// Whether @p seqNum repeats the last one received; a new one is recorded.
+    util::Result<bool> isDuplicate(ConnectionIndex index, uint8_t seqNum) {
+        ConnectionEntry* entry = getConnection(index);
+        if (entry == nullptr) {
+            KNX_LOGW(TAG, "isDuplicate: Connection %d not found", index.value());
+            return util::ErrorCode::InvalidParameter;
+        }
+        seqNum &= 0x0F;
+        if (entry->lastReceivedSeq == seqNum) {
+            return true;
+        }
+        entry->lastReceivedSeq = seqNum;
+        return false;
+    }
+
+private:
+    [[maybe_unused]] static constexpr const char* TAG = "KNX.Transport.ConnTable";
+
+    util::Result<void> remove(ConnectionEntry* entry) {
+        if (entry == nullptr) {
+            return util::ErrorCode::OperationFailed;
+        }
+        KNX_LOGD(TAG, "Removed connection %d (address 0x%04X)", entry->index.value(), entry->remoteAddress.raw);
+        close(*entry);
+        return util::Result<void>::ok();
+    }
+
+    /// Out of the table first, then reported: the observer finds it closed.
+    void close(ConnectionEntry& entry) {
+        entry.open = false;
+        const IndividualAddress remote = entry.remoteAddress;  // the observer may open another in its place
         if (_closedObserver) {
             _closedObserver(remote);
         }
     }
-    size_t _maxConnections;
-    uint8_t _nextIndex;
-    
-    /// Maximum idle time for a connection (6000ms per KNX spec)
-    static constexpr uint32_t CONNECTION_TIMEOUT_MS = constants::timing::CONNECTION_TIMEOUT_MS;
-    
-    /// Initial retransmit timeout (3000ms per KNX spec)
-    static constexpr uint32_t INITIAL_RETRANSMIT_TIMEOUT = constants::timing::ACK_TIMEOUT_MS;
-    
-    /// Maximum retransmit attempts per KNX spec
-    static constexpr uint8_t MAX_RETRANSMIT_COUNT = 3;
-    
-    /**
-     * @brief Find an available connection index
-     * @return Next available index, or 0xFF if none available
-     */
-    ConnectionIndex findAvailableIndex();
+
+    std::array<ConnectionEntry, Capacity> _entries{};
+    ClosedObserver _closedObserver;
+    uint8_t _nextIndex{0};
 };
+
+/// The connections a device accepts at once (KNX_TRANSPORT_CONNECTIONS).
+using ConnectionTable = BasicConnectionTable<config::TRANSPORT_CONNECTIONS>;
 
 } // namespace transport
 } // namespace knx

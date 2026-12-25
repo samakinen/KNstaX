@@ -32,30 +32,6 @@ constexpr const char* TAG = "KNX.BAU";
 /// rest of the owner context.
 constexpr size_t kMaxInboundGroupEventsPerLoop = 32u;
 
-/**
- * @brief One inbound group telegram, marshalled out of the lower-layer callback
- *        context onto the BAU owner context.
- *
- * Trivially copyable on purpose: it travels through a `platform::Queue`, which
- * moves raw bytes.
- *
- * It carries the group address only. The owner context resolves the
- * associated group objects from the tables when it processes the event, so
- * there is no cap on how many objects one address reaches (a fixed array of
- * 16 here used to drop the whole telegram for the 17th).
- */
-struct PendingInboundGroupEvent {
-    uint8_t kind{static_cast<uint8_t>(BusAccessUnit::MessageKind::Unknown)};
-    uint16_t destinationRaw{0u};
-    uint16_t dataLength{0u};
-    // A group object holds at most MAX_GROUP_OBJECT_PAYLOAD_BYTES, and only a
-    // value an object accepts reaches anything, so a slot needs no more.
-    std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> data{};
-};
-
-static_assert(std::is_trivially_copyable_v<PendingInboundGroupEvent>,
-              "PendingInboundGroupEvent travels through a byte queue");
-
 } // namespace
 
 GroupRuntime::GroupRuntime(platform::Platform& platform, BusAccessStackPort* stackPort, DeviceModel& model)
@@ -64,10 +40,6 @@ GroupRuntime::GroupRuntime(platform::Platform& platform, BusAccessStackPort* sta
     , _addressTable(model.addressTable())
     , _associationTable(model.associationTable())
     , _groupObjectTable(model.groupObjectTable())
-    , _inboundGroupEventQueue(std::make_unique<platform::Queue>(
-          platform,
-          sizeof(PendingInboundGroupEvent),
-          INBOUND_GROUP_EVENT_QUEUE_CAPACITY))
 {
     // One read-request sender for the whole group object table.
     _groupObjectTable.store().setReadRequestSender(
@@ -75,11 +47,6 @@ GroupRuntime::GroupRuntime(platform::Platform& platform, BusAccessStackPort* sta
 }
 
 // ─── Lifecycle ───────────────────────────────────────────────────────────────
-
-bool GroupRuntime::inboundQueueReady() const
-{
-    return _inboundGroupEventQueue && _inboundGroupEventQueue->handle();
-}
 
 void GroupRuntime::resetQueues()
 {
@@ -718,9 +685,6 @@ bool GroupRuntime::enqueueInboundGroupEvent(MessageKind kind,
                                             const GroupAddress& destination,
                                             std::span<const uint8_t> data)
 {
-    if (!_inboundGroupEventQueue) {
-        return false;
-    }
     if (data.size() > config::MAX_GROUP_OBJECT_PAYLOAD_BYTES) {
         // Longer than any group object can hold: no object would accept it.
         ++_droppedInboundGroupEvents;
@@ -729,20 +693,19 @@ bool GroupRuntime::enqueueInboundGroupEvent(MessageKind kind,
         return false;
     }
 
-    PendingInboundGroupEvent event{};
-    event.kind = static_cast<uint8_t>(kind);
-    event.destinationRaw = destination.raw;
-    event.dataLength = static_cast<uint16_t>(data.size());
-    std::copy(data.begin(), data.end(), event.data.begin());
-
-    const auto enqueueResult = _inboundGroupEventQueue->send(&event, 0u);
-    if (enqueueResult.isError()) {
+    if (_inboundGroupEventCount == _inboundGroupEvents.size()) {
         ++_droppedInboundGroupEvents;
-        KNX_LOGW(TAG, "Dropping inbound group event for %d/%d/%d: %s",
-                 destination.main(), destination.middle(), destination.sub(),
-                 util::errorCodeToString(enqueueResult.error()));
+        KNX_LOGW(TAG, "Dropping inbound group event for %d/%d/%d: queue full",
+                 destination.main(), destination.middle(), destination.sub());
         return false;
     }
+
+    PendingInboundGroupEvent& event =
+        _inboundGroupEvents[(_inboundGroupEventHead + _inboundGroupEventCount) % _inboundGroupEvents.size()];
+    event.kind = kind;
+    event.destination = destination;
+    (void)event.data.assign(data);
+    ++_inboundGroupEventCount;
 
     notifyWorkAvailableIfTransitioned();
 
@@ -751,23 +714,22 @@ bool GroupRuntime::enqueueInboundGroupEvent(MessageKind kind,
 
 size_t GroupRuntime::queuedInboundGroupEventCount() const
 {
-    return _inboundGroupEventQueue ? _inboundGroupEventQueue->count() : 0u;
+    return _inboundGroupEventCount;
 }
 
 void GroupRuntime::processInboundGroupEvents()
 {
-    if (!_inboundGroupEventQueue) {
-        return;
-    }
-
-    PendingInboundGroupEvent event{};
     size_t processedCount = 0u;
-    while (processedCount < kMaxInboundGroupEventsPerLoop
-           && _inboundGroupEventQueue->receive(&event, 0u).isOk()) {
+    while (processedCount < kMaxInboundGroupEventsPerLoop && _inboundGroupEventCount != 0u) {
         ++processedCount;
-        const auto kind = static_cast<MessageKind>(event.kind);
-        const GroupAddress destination(event.destinationRaw);
-        const auto data = std::span<const uint8_t>(event.data.data(), event.dataLength);
+        // A copy, and off the queue first: a callback below may receive another
+        // telegram into the slot, or reset the queue.
+        const PendingInboundGroupEvent event = _inboundGroupEvents[_inboundGroupEventHead];
+        _inboundGroupEventHead = (_inboundGroupEventHead + 1u) % _inboundGroupEvents.size();
+        --_inboundGroupEventCount;
+        const MessageKind kind = event.kind;
+        const GroupAddress destination = event.destination;
+        const std::span<const uint8_t> data = event.data.span();
 
         // Resolve GA → ASAP → group objects against the tables as they are
         // now, iterating the association table in place: any number of group
@@ -849,13 +811,8 @@ void GroupRuntime::processInboundGroupEvents()
 
 void GroupRuntime::clearInboundGroupEvents()
 {
-    if (!_inboundGroupEventQueue) {
-        return;
-    }
-
-    PendingInboundGroupEvent event{};
-    while (_inboundGroupEventQueue->receive(&event, 0u).isOk()) {
-    }
+    _inboundGroupEventHead = 0u;
+    _inboundGroupEventCount = 0u;
 }
 
 void GroupRuntime::handleApplicationFrame(const IndividualAddress& /*source*/,

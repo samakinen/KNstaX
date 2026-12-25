@@ -276,9 +276,6 @@ namespace memory {
     constexpr size_t STRING_BUFFER_SIZE = 256;              // General string buffer
     constexpr size_t LOG_BUFFER_SIZE = 256;                 // Logging buffer
     
-    // Connection limits
-    constexpr size_t MAX_CONNECTIONS = 4;                   // Max concurrent connections
-
     // Memory sizes
     constexpr size_t DEFAULT_MEMORY_SIZE = 4096;            // 4KB default memory
     constexpr size_t MAX_MEMORY_SIZE = 65536;               // 64KB max addressable

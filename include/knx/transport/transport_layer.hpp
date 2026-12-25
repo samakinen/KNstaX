@@ -356,7 +356,7 @@ private:
     struct RetransmissionOperationState {
         bool active{false};
         uint32_t currentTimeMs{0};
-        std::array<ConnectionIndex, ConnectionTable::MAX_CONNECTIONS> pending{};
+        std::array<ConnectionIndex, ConnectionTable::kCapacity> pending{};
         size_t pendingCount{0};
         size_t nextIndex{0};
         bool sendingCurrent{false};
@@ -382,7 +382,7 @@ private:
     /// Action A6 for connections the table has already removed: tell each
     /// partner with a T_Disconnect.
     void disconnectClosedConnections(
-        const util::FixedVector<ClosedConnection, ConnectionTable::MAX_CONNECTIONS>& closed);
+        const ConnectionTable::ClosedConnections& closed);
 
     /// Action A6 for a connection still in the table: send T_Disconnect and remove it.
     void closeConnectionWithDisconnect(ConnectionEntry& entry);

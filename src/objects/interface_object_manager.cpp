@@ -559,13 +559,13 @@ util::Result<void> InterfaceObjectManager::init(bool enablePersistence,
         auto initRes = _persistence->init(ns);
         if (initRes.isError()) {
             KNX_LOGE(TAG, "Failed to initialize persistence");
+            _persistence.reset();
             return initRes;
         }
 
         enforcePersistenceSchemaVersion(schemaVersion);
         _activeBank = readActivePersistenceBank();
 
-        _persistenceManager = std::make_unique<PersistenceManager>(*_persistence);
         // The parameter image record is the one a save has to build.
         const size_t imageRecord = _applicationProgramPtr->hasParameterImage()
             ? _applicationProgramPtr->parameterImage().size() + ApplicationProgramObject::kParameterImageRecordOverhead
@@ -642,7 +642,7 @@ void InterfaceObjectManager::enforcePersistenceSchemaVersion(uint16_t schemaVers
 }
 
 size_t InterfaceObjectManager::loadFromPersistence() {
-    if (!_persistenceEnabled || !_persistenceManager) {
+    if (!_persistenceEnabled || !_persistence) {
         KNX_LOGW(TAG, "Persistence not enabled");
         return 0;
     }
@@ -660,7 +660,7 @@ size_t InterfaceObjectManager::loadFromPersistence() {
 }
 
 size_t InterfaceObjectManager::loadObjectFromPersistence(InterfaceObjectType objectType) {
-    if (!_persistenceEnabled || !_persistenceManager) {
+    if (!_persistenceEnabled || !_persistence) {
         return 0;
     }
     return loadPersistedProperties(objectType);
@@ -883,7 +883,7 @@ void InterfaceObjectManager::eraseAllPersistence(const char* reason) {
 }
 
 util::Result<size_t> InterfaceObjectManager::saveToPersistence() {
-    if (!_persistenceEnabled || !_persistenceManager) {
+    if (!_persistenceEnabled || !_persistence) {
         KNX_LOGW(TAG, "Persistence not enabled");
         return util::ErrorCode::NotInitialized;
     }
@@ -1155,7 +1155,7 @@ std::optional<uint64_t> decodeSequence48(const std::vector<uint8_t>& stored)
 }  // namespace
 
 size_t InterfaceObjectManager::saveSecuritySequenceState() {
-    if (!_persistenceEnabled || !_persistenceManager || _securityObjectPtr == nullptr) {
+    if (!_persistenceEnabled || !_persistence || _securityObjectPtr == nullptr) {
         return 0;
     }
 
@@ -1204,7 +1204,7 @@ size_t InterfaceObjectManager::saveSecuritySequenceState() {
 }
 
 void InterfaceObjectManager::saveSecurityFailureLog() {
-    if (!_persistenceEnabled || !_persistenceManager || _securityObjectPtr == nullptr
+    if (!_persistenceEnabled || !_persistence || _securityObjectPtr == nullptr
         || !_securityObjectPtr->failureLogDirty()) {
         return;
     }
@@ -1217,7 +1217,7 @@ void InterfaceObjectManager::saveSecurityFailureLog() {
 }
 
 util::Result<void> InterfaceObjectManager::saveSendingSequenceCeiling(uint64_t ceiling) {
-    if (!_persistenceEnabled || !_persistenceManager) {
+    if (!_persistenceEnabled || !_persistence) {
         return util::ErrorCode::NotInitialized;
     }
     const auto encoded = encodeSequence48(ceiling);
@@ -1230,7 +1230,7 @@ util::Result<void> InterfaceObjectManager::saveSendingSequenceCeiling(uint64_t c
 }
 
 bool InterfaceObjectManager::loadSecuritySequenceState() {
-    if (!_persistenceEnabled || !_persistenceManager || _securityObjectPtr == nullptr) {
+    if (!_persistenceEnabled || !_persistence || _securityObjectPtr == nullptr) {
         return false;
     }
 
@@ -1272,7 +1272,7 @@ bool InterfaceObjectManager::loadSecuritySequenceState() {
 #endif  // KNX_SECURE_ENABLED
 
 util::Result<void> InterfaceObjectManager::saveAuthorizationKeyTable(std::span<const uint8_t> record) {
-    if (!_persistenceEnabled || !_persistenceManager) {
+    if (!_persistenceEnabled || !_persistence) {
         return util::ErrorCode::NotInitialized;
     }
     if (record.empty()) {
@@ -1287,7 +1287,7 @@ util::Result<void> InterfaceObjectManager::saveAuthorizationKeyTable(std::span<c
 
 std::vector<uint8_t> InterfaceObjectManager::loadAuthorizationKeyTable() {
     std::vector<uint8_t> stored;
-    if (!_persistenceEnabled || !_persistenceManager ||
+    if (!_persistenceEnabled || !_persistence ||
         _persistence->loadById(kAuthorizationKeyTableKeyId, stored).isError()) {
         stored.clear();
     }

@@ -78,6 +78,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
   transport layer's callback gets a `TDataIndication` and the data link layer's
   an `LDataFrame&`, both lent for the call: copy what you keep. The transforms
   are `TxTransform` and `RxTransform`.
+- **The device is built in half as many allocations** and 3 KiB less flash
+  (`tp1-small`). `KNX_TRANSPORT_CONNECTIONS` (1) says how many transport
+  connections it accepts at once; `ConnectionTable::init()` takes no number.
+  `DeviceObject::setOrderInfo()` keeps a view of the text, which must outlive
+  the device, and `setSerialNumber()` refuses anything but six octets.
 - One error type, `util::ErrorCode`, in every `Result`.
 - **Datapoint types are C++ types**, `application::dpt::Temperature`. A port
   names only that, and its value type follows: drop the value type argument of
@@ -122,6 +127,7 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Removed
 
+- `DeviceObject::setDescription()` and `getDescription()`: no property read it.
 - The old ESP32 TPUART backend. The new TP-UART2 backend has no ESP-IDF UART
   HAL.
 - `ObjectPersistence::listKeys()`. A storage backend of the product's own drops

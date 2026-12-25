@@ -82,6 +82,9 @@ namespace config {
 #ifndef CONFIG_KNX_MEMORY_REGIONS
 #   error "CONFIG_KNX_MEMORY_REGIONS is not defined: build with the KNstaX configuration (ESP-IDF Kconfig, or knx_configure() in CMake)"
 #endif
+#ifndef CONFIG_KNX_TRANSPORT_CONNECTIONS
+#   error "CONFIG_KNX_TRANSPORT_CONNECTIONS is not defined: build with the KNstaX configuration (ESP-IDF Kconfig, or knx_configure() in CMake)"
+#endif
 #ifndef CONFIG_KNX_AUTHORIZED_PARTNERS
 #   error "CONFIG_KNX_AUTHORIZED_PARTNERS is not defined: build with the KNstaX configuration (ESP-IDF Kconfig, or knx_configure() in CMake)"
 #endif
@@ -137,6 +140,8 @@ constexpr size_t ADDITIONAL_INDIVIDUAL_ADDRESSES = CONFIG_KNX_ADDITIONAL_INDIVID
 constexpr size_t MEMORY_REGIONS = CONFIG_KNX_MEMORY_REGIONS;
 static_assert(MEMORY_REGIONS >= 1, "KNX_MEMORY_REGIONS must be at least 1");
 /// Partners whose A_Authorize access level the device holds at once.
+/// Transport connections the device accepts at once (transport/connection_table.hpp).
+constexpr size_t TRANSPORT_CONNECTIONS = CONFIG_KNX_TRANSPORT_CONNECTIONS;
 constexpr size_t AUTHORIZED_PARTNERS = CONFIG_KNX_AUTHORIZED_PARTNERS;
 static_assert(AUTHORIZED_PARTNERS >= 1, "KNX_AUTHORIZED_PARTNERS must be at least 1");
 /// Send outcomes the application layer holds for the application to collect.

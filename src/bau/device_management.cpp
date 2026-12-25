@@ -615,7 +615,7 @@ void DeviceManagement::publishMediumInterfaceObjects()
         // The friendly name is what ETS shows in its discovery list.  The
         // device object's order info is the closest thing this stack has to a
         // product name that the integrator will recognise.
-        const auto& orderInfo = _model.deviceObject().getOrderInfo();
+        const std::string_view orderInfo = _model.deviceObject().getOrderInfo();
         if (!orderInfo.empty()) {
             (void)_model.setReferenceObjectProperty(
                 InterfaceObjectType::knxNetIpParameter(),

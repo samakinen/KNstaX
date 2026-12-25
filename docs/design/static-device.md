@@ -1,0 +1,90 @@
+# Design: the device as one object
+
+**Status:** step 1 done; steps 2–4 proposed. Continues P6 of
+[memory-reductions.md](memory-reductions.md) (R9, R10 and the part of R5 that is ownership).
+
+## 1. The problem
+
+A KNX device is built once, at start-up, and runs until power is lost. The stack nevertheless
+built it as a tree of separately allocated objects. Measured at `fdfa789` with the size gate
+(LTO, Arm GNU Toolchain 13.2.Rel1, QEMU for the heap):
+
+| | `tp1-small` M3 | `tp1-small` secure M3 | `tp1-standard` M4 |
+|---|---:|---:|---:|
+| Heap at the end of start-up | 7 108 B | 8 924 B | 9 572 B |
+| Allocations | 40 | 41 | 41 |
+| Flash, KNstaX | 77 965 B | 99 829 B | 91 580 B |
+| of which destructors | 2 520 B | 2 622 B | 2 650 B |
+| of which `unique_ptr`, `close()`, vector growth | 1 220 B | 1 240 B | 1 220 B |
+
+What that costs:
+
+- 8 B or more of allocator header per block, and a pointer to reach it.
+- Code to take the device apart, which a device never does.
+- RAM that is known only after running the device. A product that is 100 B too large links, is
+  flashed, and fails in `operator new`.
+
+## 2. Decision
+
+**The device is one object, and every part of it is a member.** Whoever creates the product
+decides where that object lives: in static storage on a small part, or on the heap where that is
+more convenient. The stack does not decide it.
+
+This is not a build option. There is one ownership structure for every target; ESP32 and host
+builds get the same smaller code and one allocation in place of dozens.
+
+### Options weighed
+
+| Option | Why not |
+|---|---|
+| An arena behind `operator new` | Declined before (small-target-profile.md §12, decision 2). It removes the headers but keeps the pointers and the teardown code, and the size is still known only at run time. |
+| Static objects inside the stack | One device per program. Couplers, tests and simulations hold several. |
+| Opaque storage in the product runtime, sized by a constant | Keeps the internal headers private, at the price of a number that has to be right for every configuration. |
+| **Members, with the headers visible to the product template** | Chosen. The compiler computes the size. The price is that three internal headers move under `include/knx/bau/`, marked internal. |
+
+## 3. Steps
+
+Each step builds, passes every suite and is measured on its own.
+
+1. **Parts that share their owner's life become members.** Management services, transport
+   connections, the group object store, the interface object manager, the inbound event queue.
+2. **The device in one block.** The types nested in `BusAccessUnit` that its own parts need move
+   to `bau_types.hpp` (the nested names stay as aliases), which ends the include cycle.
+   `DeviceModel`, `GroupRuntime`, `DeviceManagement`, the stack port and its layers become
+   members, and `BusAccessUnit` a member of the product runtime.
+3. **Tables sized by the product.** The group object array and its values are sized from the
+   product definition, which is `constexpr`, so they become arrays in the runtime.
+4. **Static placement.** A product may declare the storage itself. `startCommissionedProduct()`
+   stays as it is. A device in static storage is never destroyed, so its destructors are not
+   linked.
+
+What remains on the heap is what the product hands in as a `unique_ptr`: the bus driver backend
+and the storage backend. Step 4 decides whether those can be borrowed as well.
+
+## 4. Rules
+
+Those of memory-reductions.md §8.1 hold: one behaviour, every target gains, product code keeps
+compiling, everything is measured. `KNX_HEAP_POLICY` and `knx::heap::lock()` stay: a product's own
+code still allocates.
+
+## 5. Status
+
+### Step 1
+
+| | `tp1-small` M3 | `tp1-small` secure M3 | `tp1-standard` M4 |
+|---|---:|---:|---:|
+| Allocations | 40 → 18 | 41 → 20 | 41 → 18 |
+| Static RAM + heap | 7 402 → 7 102 B | 9 218 → 8 898 B | 11 061 → 10 745 B |
+| Flash, KNstaX | 77 965 → 74 805 B | 99 829 → 96 797 B | 91 580 → 88 106 B |
+
+- **Transport connections.** The capacity is `KNX_TRANSPORT_CONNECTIONS`, 1 by default, which is
+  what a device has by 03/03/04 and what the table was always initialised with. The lists the
+  connection timers return were sized for 16 and now follow it. Connection indices still run
+  through 16 values: with one entry, an index kept by an unfinished send would otherwise name the
+  next partner's connection.
+- **Inbound group events** no longer pass through a platform queue. Both ends are on the owner
+  task, so it protected nothing; on FreeRTOS it was a queue object per device.
+- **Found unused and removed:** the `PersistenceManager` the object manager allocated and only
+  compared with null, the device object's description, which no property read, and three
+  connection table functions.
+- **Order information** is a view of the product's text instead of a copy.

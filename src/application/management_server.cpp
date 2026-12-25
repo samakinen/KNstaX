@@ -64,26 +64,7 @@ ManagementServer::ManagementServer(ASendPipeline& send)
 }
 
 void ManagementServer::init() {
-    // Initialize dependencies
-    _deviceDescriptor = std::make_unique<DeviceDescriptor>(DeviceDescriptor::createDefault());
-    _addressSpace = std::make_unique<AddressSpace>();
-
-    // Initialize service handlers
-    _deviceDescriptorService = std::make_unique<DeviceDescriptorService>(*_deviceDescriptor);
-    _propertyServices = std::make_unique<PropertyServices>(_propertyGateway);
-#if KNX_FEATURE_PROPERTY_EXT
-    _propertyExtServices = std::make_unique<PropertyExtServices>(_propertyGateway);
-#endif
-    _memoryService = std::make_unique<MemoryService>(*_addressSpace);
-    _authorizationService = std::make_unique<AuthorizationService>();
-    _restartService = std::make_unique<RestartService>();
-#if KNX_FEATURE_FUNCTION_PROPERTIES
-    _functionPropertyServices = std::make_unique<FunctionPropertyServices>(_propertyGateway);
-#endif
-    // In every build, KNX_ENABLE_NETWORK_PARAMETER or not: it also answers
-    // the serial-number services, which commission a device without its
-    // programming button. Only its A_NetworkParameter_* part follows the option.
-    _networkParameterService = std::make_unique<NetworkParameterService>();
+    _services.emplace(_propertyGateway);
 
     // Wire service handler response callbacks to the send pipeline
     wireServiceCallbacks();
@@ -101,8 +82,8 @@ void ManagementServer::init() {
 }
 
 void ManagementServer::connectionClosed(const IndividualAddress& partner) {
-    if (_authorizationService) {
-        _authorizationService->clearAuthorization(partner);
+    if (_services) {
+        _services->authorization.clearAuthorization(partner);
     }
 }
 
@@ -125,7 +106,7 @@ util::Result<void> ManagementServer::registerMemoryRegion(const MemoryRegion& re
                                                           std::span<uint8_t> storage,
                                                           MemoryWriteGuard writeGuard)
 {
-    if (!_addressSpace || !_memoryService) {
+    if (!_services) {
         return util::Result<void>::err(util::ErrorCode::NotInitialized);
     }
     if (storage.size() < region.size) {
@@ -135,25 +116,25 @@ util::Result<void> ManagementServer::registerMemoryRegion(const MemoryRegion& re
     // The address space keeps the region together with its storage, so the
     // region A_Memory_* is validated against and the RAM it reaches cannot
     // disagree, and a region that does not fit is not half-registered.
-    auto addRes = _addressSpace->addRegion(region, storage, std::move(writeGuard));
+    auto addRes = _services->addressSpace.addRegion(region, storage, std::move(writeGuard));
     if (addRes.isError()) {
         return addRes;
     }
 
     // (Re)wire the storage router. Idempotent: the callbacks look the region
     // up in the address space at call time.
-    _memoryService->setReadCallback(
+    _services->memory.setReadCallback(
         [this](MemoryAddress address, uint8_t length, std::span<uint8_t> out) -> util::Result<void> {
             if (out.size() < length) {
                 return util::Result<void>::err(util::ErrorCode::BufferTooSmall);
             }
-            return _addressSpace->read(address, out.first(length));
+            return _services->addressSpace.read(address, out.first(length));
         });
-    _memoryService->setWriteCallback(
+    _services->memory.setWriteCallback(
         [this](MemoryAddress address, std::span<const uint8_t> data) -> util::Result<void> {
-            auto written = _addressSpace->write(address, data);
+            auto written = _services->addressSpace.write(address, data);
             if (written.isError() && written.error() == util::ErrorCode::AccessDenied) {
-                const MemoryRegion* refused = _addressSpace->findRegion(address);
+                const MemoryRegion* refused = _services->addressSpace.findRegion(address);
                 KNX_LOGW(TAG, "Write into %s at 0x%04X refused in its current load state",
                          refused != nullptr && refused->name != nullptr ? refused->name : "region",
                          static_cast<unsigned>(address.raw));
@@ -165,7 +146,7 @@ util::Result<void> ManagementServer::registerMemoryRegion(const MemoryRegion& re
 }
 
 void ManagementServer::wireServiceCallbacks() {
-    _deviceDescriptorService->setResponseCallback(
+    _services->deviceDescriptor.setResponseCallback(
         [this](const IndividualAddress& destination, uint8_t descriptorType, std::span<const uint8_t> data) {
             ResponsePayload payload;
             if (!appendPayloadByte(payload, descriptorType) || !appendPayloadBytes(payload, data)) {
@@ -175,7 +156,7 @@ void ManagementServer::wireServiceCallbacks() {
             sendServiceResponse(destination, APCIService::DeviceDescriptorResponse, payload);
         });
 
-    _memoryService->setResponseCallback(
+    _services->memory.setResponseCallback(
         [this](const IndividualAddress& destination, const MemoryResponse& response) {
             ResponsePayload payload;
             if (!appendPayloadByte(payload, response.count)
@@ -189,7 +170,7 @@ void ManagementServer::wireServiceCallbacks() {
         });
 
 #if KNX_FEATURE_MEMORY_EXT
-    _memoryService->setExtendedResponseCallback(
+    _services->memory.setExtendedResponseCallback(
         [this](const IndividualAddress& destination, const MemoryExtendedResponse& response) {
             // Layout differs from A_Memory_Response: return code first, then a
             // 3-octet address, then the data.  Nothing rides in the APCI.
@@ -219,7 +200,7 @@ void ManagementServer::wireServiceCallbacks() {
 #endif
 
 #if KNX_FEATURE_PROPERTY_EXT
-    _propertyExtServices->setValueResponseCallback(
+    _services->propertyExt.setValueResponseCallback(
         [this](const IndividualAddress& destination,
                APCIService service,
                const PropertyExtValueResponse& response) {
@@ -256,7 +237,7 @@ void ManagementServer::wireServiceCallbacks() {
 #endif
 
 #if KNX_FEATURE_PROPERTY_EXT
-    _propertyExtServices->setDescriptionResponseCallback(
+    _services->propertyExt.setDescriptionResponseCallback(
         [this](const IndividualAddress& destination, const PropertyExtDescriptionResponse& response) {
             ResponsePayload payload;
             uint8_t header[PropertyExtHeader::kEncodedLength]{};
@@ -286,7 +267,7 @@ void ManagementServer::wireServiceCallbacks() {
 #endif
 
 #if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
-    _propertyExtServices->setFunctionResponseCallback(
+    _services->propertyExt.setFunctionResponseCallback(
         [this](const IndividualAddress& destination, const FunctionPropertyExtResponse& response) {
             ResponsePayload payload;
             uint8_t header[PropertyExtHeader::kEncodedLength]{};
@@ -309,7 +290,7 @@ void ManagementServer::wireServiceCallbacks() {
 #endif
 
 #if KNX_FEATURE_FUNCTION_PROPERTIES
-    _functionPropertyServices->setResponseCallback(
+    _services->functionProperty.setResponseCallback(
         [this](const IndividualAddress& destination,
                InterfaceObjectIndex objectIndex,
                PropertyID propertyId,
@@ -340,7 +321,7 @@ void ManagementServer::wireServiceCallbacks() {
         });
 #endif
 
-    _networkParameterService->setSerialNumberResponseCallback(
+    _services->networkParameter.setSerialNumberResponseCallback(
         [this](const KnxSerialNumber& serialNumber, uint16_t domainAddress) {
             // Answered on the broadcast address: the requester reached us
             // without knowing our individual address, so it cannot be replied
@@ -357,7 +338,7 @@ void ManagementServer::wireServiceCallbacks() {
             broadcastServiceResponse(APCIService::IndividualAddressSerialNumberResponse, payload);
         });
 
-    _networkParameterService->setDomainAddressResponseCallback(
+    _services->networkParameter.setDomainAddressResponseCallback(
         [this](const KnxSerialNumber& serialNumber, std::span<const uint8_t> domainAddress) {
             // Figures 27/28/31: serial_number then the domain address at its
             // medium's width, and no reserved tail — unlike the individual
@@ -373,7 +354,7 @@ void ManagementServer::wireServiceCallbacks() {
         });
 
 #if KNX_FEATURE_NETWORK_PARAMETER
-    _networkParameterService->setNetworkParameterResponseCallback(
+    _services->networkParameter.setNetworkParameterResponseCallback(
         [this](InterfaceObjectType objectType,
                PropertyID propertyId,
                std::span<const uint8_t> value) {
@@ -389,7 +370,7 @@ void ManagementServer::wireServiceCallbacks() {
         });
 
 #endif
-    _networkParameterService->setAddressWriteCallback(
+    _services->networkParameter.setAddressWriteCallback(
         [this](const IndividualAddress& newAddress) -> util::Result<void> {
             // Same effect as A_IndividualAddress_Write, but reached without
             // programming mode because the serial number already identified us.
@@ -397,7 +378,7 @@ void ManagementServer::wireServiceCallbacks() {
             return util::Result<void>::ok();
         });
 
-    _authorizationService->setResponseCallback(
+    _services->authorization.setResponseCallback(
         [this](const IndividualAddress& destination, AccessLevel level) {
             ResponsePayload payload;
             if (!appendPayloadByte(payload, level)) {
@@ -407,7 +388,7 @@ void ManagementServer::wireServiceCallbacks() {
             sendServiceResponse(destination, APCIService::AuthorizeResponse, payload);
         });
 
-    _propertyServices->setValueResponseCallback(
+    _services->property.setValueResponseCallback(
         [this](const IndividualAddress& destination, const PropertyValueResponse& response) {
             ResponsePayload payload;
             if (!appendPayloadByte(payload, response.objectIndex.value())
@@ -423,7 +404,7 @@ void ManagementServer::wireServiceCallbacks() {
             sendServiceResponse(destination, APCIService::PropertyValueResponse, payload);
         });
 
-    _propertyServices->setDescriptionResponseCallback(
+    _services->property.setDescriptionResponseCallback(
         [this](const IndividualAddress& destination,
                InterfaceObjectIndex objectIndex,
                PropertyID propertyId,
@@ -477,10 +458,10 @@ void ManagementServer::wireAccessPolicy() {
     // the addressed Resource requires. With no key on any level every partner
     // is at level 0, so a device nobody has keyed is not gated at all.
     _propertyGateway.setAccessLevelQuery([this](const IndividualAddress& source) {
-        return _authorizationService->currentAccessLevel(source);
+        return _services->authorization.currentAccessLevel(source);
     });
-    _memoryService->setWritePermission([this](const IndividualAddress& source) {
-        return _authorizationService->currentAccessLevel(source) <= _memoryWriteAccessLevel;
+    _services->memory.setWritePermission([this](const IndividualAddress& source) {
+        return _services->authorization.currentAccessLevel(source) <= _memoryWriteAccessLevel;
     });
 }
 
@@ -528,7 +509,7 @@ void ManagementServer::handleFunctionProperty(const ADataFrame& frame) {
     }
     (void)request.data.assign(payload);
 
-    (void)_functionPropertyServices->handleRequest(frame.source, request);
+    (void)_services->functionProperty.handleRequest(frame.source, request);
 }
 #endif
 
@@ -538,7 +519,7 @@ void ManagementServer::handleIndividualAddressSerialNumberRead(const ADataFrame&
     }
     KnxSerialNumber serial{};
     std::copy_n(frame.data.begin(), kKnxSerialNumberBytes, serial.begin());
-    (void)_networkParameterService->handleSerialNumberRead(serial);
+    (void)_services->networkParameter.handleSerialNumberRead(serial);
 }
 
 void ManagementServer::handleIndividualAddressSerialNumberWrite(const ADataFrame& frame) {
@@ -551,7 +532,7 @@ void ManagementServer::handleIndividualAddressSerialNumberWrite(const ADataFrame
     request.newAddress = IndividualAddress(static_cast<uint16_t>(
         (static_cast<uint16_t>(frame.data[kKnxSerialNumberBytes]) << 8)
         | frame.data[kKnxSerialNumberBytes + 1u]));
-    (void)_networkParameterService->handleSerialNumberWrite(request);
+    (void)_services->networkParameter.handleSerialNumberWrite(request);
 }
 
 void ManagementServer::handleDomainAddressSerialNumberRead(const ADataFrame& frame) {
@@ -561,7 +542,7 @@ void ManagementServer::handleDomainAddressSerialNumberRead(const ADataFrame& fra
     }
     KnxSerialNumber serial{};
     std::copy_n(frame.data.begin(), kKnxSerialNumberBytes, serial.begin());
-    (void)_networkParameterService->handleDomainAddressSerialNumberRead(serial);
+    (void)_services->networkParameter.handleDomainAddressSerialNumberRead(serial);
 }
 
 void ManagementServer::handleDomainAddressSerialNumberWrite(const ADataFrame& frame) {
@@ -576,7 +557,7 @@ void ManagementServer::handleDomainAddressSerialNumberWrite(const ADataFrame& fr
     std::copy_n(frame.data.begin(), kKnxSerialNumberBytes, serial.begin());
     const auto domainAddress =
         std::span<const uint8_t>(frame.data).subspan(kKnxSerialNumberBytes);
-    (void)_networkParameterService->handleDomainAddressSerialNumberWrite(serial, domainAddress);
+    (void)_services->networkParameter.handleDomainAddressSerialNumberWrite(serial, domainAddress);
 }
 
 #if KNX_FEATURE_NETWORK_PARAMETER
@@ -607,7 +588,7 @@ void ManagementServer::handleNetworkParameterRead(const ADataFrame& frame) {
     if (!decodeNetworkParameterPayload(frame, request)) {
         return;
     }
-    (void)_networkParameterService->handleNetworkParameterRead(request);
+    (void)_services->networkParameter.handleNetworkParameterRead(request);
 }
 
 void ManagementServer::handleNetworkParameterWrite(const ADataFrame& frame) {
@@ -615,7 +596,7 @@ void ManagementServer::handleNetworkParameterWrite(const ADataFrame& frame) {
     if (!decodeNetworkParameterPayload(frame, request)) {
         return;
     }
-    (void)_networkParameterService->handleNetworkParameterWrite(request);
+    (void)_services->networkParameter.handleNetworkParameterWrite(request);
 }
 #endif
 
@@ -624,7 +605,7 @@ void ManagementServer::handleDeviceDescriptorRead(const ADataFrame& frame) {
         return;
     }
     uint8_t descriptorType = frame.data[0];
-    (void)_deviceDescriptorService->handleReadRequest(frame.source, descriptorType);
+    (void)_services->deviceDescriptor.handleReadRequest(frame.source, descriptorType);
 }
 
 void ManagementServer::handlePropertyValueRead(const ADataFrame& frame) {
@@ -636,7 +617,7 @@ void ManagementServer::handlePropertyValueRead(const ADataFrame& frame) {
     request.propertyId = static_cast<PropertyID>(frame.data[1]);
     request.elementCount = (frame.data[2] >> 4) & 0x0F;
     request.startIndex = static_cast<uint16_t>((static_cast<uint16_t>(frame.data[2] & 0x0F) << 8) | frame.data[3]);
-    (void)_propertyServices->handleValueRead(frame.source, request);
+    (void)_services->property.handleValueRead(frame.source, request);
 }
 
 void ManagementServer::handlePropertyValueWrite(const ADataFrame& frame) {
@@ -651,7 +632,7 @@ void ManagementServer::handlePropertyValueWrite(const ADataFrame& frame) {
     if (frame.data.size() > 4) {
         (void)request.data.assign(std::span<const uint8_t>(frame.data).subspan(4));
     }
-    (void)_propertyServices->handleValueWrite(frame.source, request);
+    (void)_services->property.handleValueWrite(frame.source, request);
 }
 
 void ManagementServer::handlePropertyDescriptionRead(const ADataFrame& frame) {
@@ -661,7 +642,7 @@ void ManagementServer::handlePropertyDescriptionRead(const ADataFrame& frame) {
     InterfaceObjectIndex objectIndex(frame.data[0]);
     PropertyID propertyId = static_cast<PropertyID>(frame.data[1]);
     PropertyIndex propertyIndex(frame.data[2]);
-    (void)_propertyServices->handleDescriptionRead(frame.source, objectIndex, propertyId, propertyIndex);
+    (void)_services->property.handleDescriptionRead(frame.source, objectIndex, propertyId, propertyIndex);
 }
 
 void ManagementServer::handleMemoryRead(const ADataFrame& frame) {
@@ -670,7 +651,7 @@ void ManagementServer::handleMemoryRead(const ADataFrame& frame) {
     }
     uint8_t count = frame.data[0];
     MemoryAddress address(static_cast<uint16_t>((static_cast<uint16_t>(frame.data[1]) << 8) | frame.data[2]));
-    (void)_memoryService->handleReadRequest(frame.source, count, address);
+    (void)_services->memory.handleReadRequest(frame.source, count, address);
 }
 
 void ManagementServer::handleMemoryWrite(const ADataFrame& frame) {
@@ -680,7 +661,7 @@ void ManagementServer::handleMemoryWrite(const ADataFrame& frame) {
     uint8_t count = frame.data[0];
     MemoryAddress address(static_cast<uint16_t>((static_cast<uint16_t>(frame.data[1]) << 8) | frame.data[2]));
     const auto writeData = std::span<const uint8_t>(frame.data.data() + 3, frame.data.size() - 3);
-    (void)_memoryService->handleWriteRequest(frame.source, count, address, writeData);
+    (void)_services->memory.handleWriteRequest(frame.source, count, address, writeData);
 }
 
 #if KNX_FEATURE_MEMORY_EXT
@@ -694,7 +675,7 @@ void ManagementServer::handleMemoryExtendedRead(const ADataFrame& frame) {
         (static_cast<uint32_t>(frame.data[1]) << 16)
         | (static_cast<uint32_t>(frame.data[2]) << 8)
         | static_cast<uint32_t>(frame.data[3]));
-    (void)_memoryService->handleExtendedReadRequest(frame.source, count, address);
+    (void)_services->memory.handleExtendedReadRequest(frame.source, count, address);
 }
 
 void ManagementServer::handleMemoryExtendedWrite(const ADataFrame& frame) {
@@ -707,7 +688,7 @@ void ManagementServer::handleMemoryExtendedWrite(const ADataFrame& frame) {
         | (static_cast<uint32_t>(frame.data[2]) << 8)
         | static_cast<uint32_t>(frame.data[3]));
     const auto writeData = std::span<const uint8_t>(frame.data.data() + 4, frame.data.size() - 4);
-    (void)_memoryService->handleExtendedWriteRequest(frame.source, count, address, writeData);
+    (void)_services->memory.handleExtendedWriteRequest(frame.source, count, address, writeData);
 }
 
 #endif
@@ -733,7 +714,7 @@ void ManagementServer::handlePropertyExtValueRead(const ADataFrame& frame) {
     }
     request.elementCount = frame.data[5];
     request.startIndex = static_cast<uint16_t>((static_cast<uint16_t>(frame.data[6]) << 8) | frame.data[7]);
-    (void)_propertyExtServices->handleValueRead(frame.source, request);
+    (void)_services->propertyExt.handleValueRead(frame.source, request);
 }
 
 void ManagementServer::handlePropertyExtValueWrite(const ADataFrame& frame, bool confirmed) {
@@ -746,7 +727,7 @@ void ManagementServer::handlePropertyExtValueWrite(const ADataFrame& frame, bool
     for (size_t i = 8; i < frame.data.size(); ++i) {
         (void)request.data.push_back(frame.data[i]);
     }
-    (void)_propertyExtServices->handleValueWrite(frame.source, request, confirmed);
+    (void)_services->propertyExt.handleValueWrite(frame.source, request, confirmed);
 }
 
 void ManagementServer::handlePropertyExtDescriptionRead(const ADataFrame& frame) {
@@ -758,7 +739,7 @@ void ManagementServer::handlePropertyExtDescriptionRead(const ADataFrame& frame)
     request.descriptionType = static_cast<uint8_t>((frame.data[5] >> 4) & 0x0Fu);
     request.propertyIndex =
         static_cast<uint16_t>((static_cast<uint16_t>(frame.data[5] & 0x0Fu) << 8) | frame.data[6]);
-    (void)_propertyExtServices->handleDescriptionRead(frame.source, request);
+    (void)_services->propertyExt.handleDescriptionRead(frame.source, request);
 }
 
 #endif
@@ -773,7 +754,7 @@ void ManagementServer::handleFunctionPropertyExt(const ADataFrame& frame,
         (void)request.data.push_back(frame.data[i]);
     }
     request.security = frame.security;
-    (void)_propertyExtServices->handleFunctionProperty(frame.source, request, invocation);
+    (void)_services->propertyExt.handleFunctionProperty(frame.source, request, invocation);
 }
 #endif
 
@@ -790,7 +771,7 @@ void ManagementServer::handleAuthorizeRequest(const ADataFrame& frame) {
     } else {
         return;
     }
-    _authorizationService->handleRequest(frame.source, key);
+    _services->authorization.handleRequest(frame.source, key);
 }
 
 void ManagementServer::handleKeyWrite(const ADataFrame& frame) {
@@ -800,7 +781,7 @@ void ManagementServer::handleKeyWrite(const ADataFrame& frame) {
     }
     AuthorizationKey key{};
     std::copy(frame.data.begin() + 1, frame.data.begin() + 5, key.begin());
-    const AccessLevel answered = _authorizationService->handleKeyWrite(frame.source, frame.data[0], key);
+    const AccessLevel answered = _services->authorization.handleKeyWrite(frame.source, frame.data[0], key);
 
     // Figure 90: A_Key_Response carries one octet, the level set, or FFh.
     ResponsePayload payload;
@@ -813,15 +794,15 @@ void ManagementServer::handleKeyWrite(const ADataFrame& frame) {
 
 util::Result<void> ManagementServer::applyMasterReset(EraseCode eraseCode, AccessLevel requesterLevel) {
     if (eraseCode == EraseCode::FactoryReset || eraseCode == EraseCode::FactoryResetWithoutIndividualAddress) {
-        _authorizationService->resetKeysFrom(requesterLevel);
+        _services->authorization.resetKeysFrom(requesterLevel);
     }
     return _masterResetHook ? _masterResetHook(eraseCode) : util::Result<void>::ok();
 }
 
 util::Result<void> ManagementServer::localMasterReset(EraseCode eraseCode) {
     // ConfirmedRestart (01h) resets nothing; only 02h..07h are Master Resets.
-    if (eraseCode == EraseCode::ConfirmedRestart || !_restartService
-        || !_restartService->isEraseCodeSupported(static_cast<uint8_t>(eraseCode))) {
+    if (eraseCode == EraseCode::ConfirmedRestart || !_services
+        || !_services->restart.isEraseCodeSupported(static_cast<uint8_t>(eraseCode))) {
         return util::ErrorCode::InvalidParameter;
     }
     return applyMasterReset(eraseCode, AuthorizationService::kMaximumAccessLevel);
@@ -829,21 +810,19 @@ util::Result<void> ManagementServer::localMasterReset(EraseCode eraseCode) {
 
 void ManagementServer::setHooks(Hooks hooks) {
     _masterResetHook = std::move(hooks.masterReset);
-    if (_restartService) {
+    if (_services) {
         // 03/05/02 §3.7.1.2.3.2.3: Erase Codes 02h and 07h "set the
         // Authorisation Keys of the access level to which the requesting MaC
         // is authorised and higher level (higher numerical value) to their
         // default settings"; the other codes leave them alone. The keys are
         // this server's, so they are reset here before the owner of the other
         // Resources does its part.
-        _restartService->setMasterResetCallback([this](EraseCode eraseCode) -> util::Result<void> {
+        _services->restart.setMasterResetCallback([this](EraseCode eraseCode) -> util::Result<void> {
             return applyMasterReset(eraseCode, _masterResetRequesterLevel);
         });
+        _services->memory.setVerifyModeProvider(std::move(hooks.verifyMode));
+        _services->authorization.setKeyTableChangedCallback(std::move(hooks.authorizationKeysChanged));
     }
-    if (_memoryService) {
-        _memoryService->setVerifyModeProvider(std::move(hooks.verifyMode));
-    }
-    _authorizationService->setKeyTableChangedCallback(std::move(hooks.authorizationKeysChanged));
 }
 
 /// APCI data of an A_Restart request for a Master Reset: restart_type = 1, and
@@ -884,8 +863,8 @@ void ManagementServer::handleRestart(const ADataFrame& frame) {
 
     if (!masterReset) {
         // A Basic Restart is not confirmed (§3.4.2.2).
-        if (_restartService->handleRequest(frame.source, RestartType::Basic).isOk()) {
-            _restartService->executePendingRestart();
+        if (_services->restart.handleRequest(frame.source, RestartType::Basic).isOk()) {
+            _services->restart.executePendingRestart();
         }
         return;
     }
@@ -894,9 +873,9 @@ void ManagementServer::handleRestart(const ADataFrame& frame) {
     const uint8_t channel = frame.data[1];
     // Taken now: the reset runs later, and by then the connection — and the
     // level that came with it — may be gone.
-    _masterResetRequesterLevel = _authorizationService->currentAccessLevel(frame.source);
+    _masterResetRequesterLevel = _services->authorization.currentAccessLevel(frame.source);
     const RestartErrorCode errorCode =
-        _restartService->handleMasterResetRequest(frame.source, eraseCode, channel);
+        _services->restart.handleMasterResetRequest(frame.source, eraseCode, channel);
     const bool accepted = (errorCode == RestartErrorCode::NoError);
 
     {
@@ -931,7 +910,7 @@ void ManagementServer::handleRestart(const ADataFrame& frame) {
     }
 
     if (accepted) {
-        _restartService->executePendingRestart();
+        _services->restart.executePendingRestart();
     }
 }
 
@@ -1059,7 +1038,7 @@ uint16_t ManagementServer::nextResponseDelayMs() {
     // two devices scanned together start from different states.
     if (_randomState == 0u) {
         uint32_t seed = 0x9E3779B9u;
-        for (const uint8_t octet : _networkParameterService->serialNumber()) {
+        for (const uint8_t octet : _services->networkParameter.serialNumber()) {
             seed = (seed ^ octet) * 0x01000193u;
         }
         _randomState = seed != 0u ? seed : 1u;
@@ -1095,7 +1074,7 @@ void ManagementServer::sendSerialNumberResponse(std::span<const uint8_t> paramet
     // the device's own KNX serial number (03/05/02 Figure 8).
     constexpr uint8_t kProgrammingModeOperand = 0x01u;
     ResponsePayload payload;
-    const auto& serial = _networkParameterService->serialNumber();
+    const auto& serial = _services->networkParameter.serialNumber();
     if (!appendPayloadBytes(payload, parameterType)
         || !appendPayloadByte(payload, kProgrammingModeOperand)
         || !appendPayloadBytes(payload, std::span<const uint8_t>(serial.data(), serial.size()))) {
@@ -1135,7 +1114,7 @@ bool ManagementServer::permitsAnonymousPropertyAccess(uint16_t objectType, uint1
     if (!isPropertyAccessPermitted(objectType, propertyId, write, RequestSecurity{})) {
         return false;
     }
-    const AccessLevel level = _authorizationService->hasKeys() ? _authorizationService->freeAccessLevel()
+    const AccessLevel level = _services->authorization.hasKeys() ? _services->authorization.freeAccessLevel()
                                                                : AuthorizationService::kMaximumAccessLevel;
     return level <= requiredLevel;
 }
@@ -1437,7 +1416,7 @@ void ManagementServer::sendRefusal(const ADataFrame& frame) {
             // number = 0 and the address. A write is confirmed only while
             // Verify Mode is on (§3.5.4), a refused one too.
             if (request.size() >= 3u
-                && (frame.service == APCIService::MemoryRead || _memoryService->verifyModeActive())
+                && (frame.service == APCIService::MemoryRead || _services->memory.verifyModeActive())
                 && appendPayloadByte(payload, 0u)
                 && appendPayloadBytes(payload, request.subspan(1, 2))) {
                 sendServiceResponse(frame.source, APCIService::MemoryResponse, payload);
@@ -1466,7 +1445,7 @@ void ManagementServer::sendRefusal(const ADataFrame& frame) {
             if (frame.apciData != kRestartMasterReset || request.size() < 2u) {
                 return;
             }
-            const RestartErrorCode error = _restartService->isEraseCodeSupported(request[0])
+            const RestartErrorCode error = _services->restart.isEraseCodeSupported(request[0])
                                                ? RestartErrorCode::AccessDenied
                                                : RestartErrorCode::UnsupportedEraseCode;
             const std::array<uint8_t, 3> answer{static_cast<uint8_t>(error), 0u, 0u};

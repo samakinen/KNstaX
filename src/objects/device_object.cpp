@@ -37,7 +37,6 @@ const char* loadStateName(LoadState state) {
 DeviceObject::DeviceObject()
     : _manufacturerId()
     , _firmwareRevision(0)
-    , _serialNumber(6, 0u)
     , _individualAddress(0)
     // Up to the configured APDU length (254, L_Data_Extended, at the most).
     , _maxApduLength(static_cast<uint16_t>(config::MAX_APDU_LENGTH))
@@ -201,7 +200,12 @@ void DeviceObject::registerIndividualAddressCallback(IndividualAddressCallback c
 }
 
 void DeviceObject::setSerialNumber(std::span<const uint8_t> serial) {
-    _serialNumber.assign(serial.begin(), serial.end());
+    if (serial.size() != _serialNumber.size()) {
+        KNX_LOGE("KNX.DeviceObj", "A KNX serial number has %u octets, not %u",
+                 static_cast<unsigned>(_serialNumber.size()), static_cast<unsigned>(serial.size()));
+        return;
+    }
+    std::copy(serial.begin(), serial.end(), _serialNumber.begin());
     if (_serialNumberCallback) {
         _serialNumberCallback(_serialNumber);
     }
@@ -225,7 +229,7 @@ void DeviceObject::registerSerialNumberCallback(SerialNumberCallback callback) {
     _serialNumberCallback = std::move(callback);
     // Adopt the current value immediately: registration usually happens after
     // the serial number was already set from persistence or product identity.
-    if (_serialNumberCallback && !_serialNumber.empty()) {
+    if (_serialNumberCallback) {
         _serialNumberCallback(_serialNumber);
     }
 }
@@ -454,7 +458,7 @@ static util::Result<void> readHardwareType(
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
     const auto value = domain->getHardwareType();
-    constexpr size_t kHardwareTypeSize = 6;
+    constexpr size_t kHardwareTypeSize = DeviceObject::kHardwareTypeBytes;
     const size_t copied = std::min<size_t>(value.size(), kHardwareTypeSize);
     if (copied > 0) {
         auto res = out.writeBytes(value.subspan(0, copied));
@@ -501,7 +505,7 @@ static util::Result<void> readOrderInfo(
     if (!domain) {
         return util::Result<void>::err(util::ErrorCode::InvalidParameter);
     }
-    const auto& order = domain->getOrderInfo();
+    const std::string_view order = domain->getOrderInfo();
     constexpr size_t kOrderInfoSize = 10;
     const size_t copied = std::min<size_t>(order.size(), kOrderInfoSize);
     for (size_t i = 0; i < copied; ++i) {

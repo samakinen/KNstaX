@@ -21,6 +21,7 @@
 #include "knx/bau/bau.hpp"
 #include "knx/platform/mutex.hpp"
 #include "knx/platform/raii_resources.hpp"
+#include "knx/util/fixed_vector.hpp"
 
 #include <array>
 #include <cstddef>
@@ -53,7 +54,6 @@ public:
 
     // --- Lifecycle (driven by BusAccessUnit) ---------------------------------
 
-    bool inboundQueueReady() const;
     /// Drop queued events and responses and zero the drop counters.
     void resetQueues();
     void resetWorkAvailability() { _hadImmediateWork = false; }
@@ -149,6 +149,22 @@ private:
         application::RawValueBuffer data;
     };
 
+    /**
+     * @brief One inbound group telegram, taken out of the receive path so that
+     *        the application's callbacks run after it has returned.
+     *
+     * It carries the group address only: the associated group objects are
+     * resolved from the tables when the event is processed, so any number of
+     * objects may share an address.
+     */
+    struct PendingInboundGroupEvent {
+        MessageKind kind{MessageKind::Unknown};
+        GroupAddress destination{};
+        // A group object holds at most MAX_GROUP_OBJECT_PAYLOAD_BYTES, and only a
+        // value an object accepts reaches anything, so a slot needs no more.
+        util::FixedVector<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> data;
+    };
+
     static constexpr size_t AUTO_RESPONSE_QUEUE_CAPACITY = 4u;
     static constexpr size_t INBOUND_GROUP_EVENT_QUEUE_CAPACITY = 8u;
 
@@ -173,7 +189,10 @@ private:
     GroupObjectWriteCallback _groupObjectWriteCallback;
     GroupObjectReadCallback _groupObjectReadCallback;
 
-    std::unique_ptr<platform::Queue> _inboundGroupEventQueue;
+    // Filled by the receive path and drained by loop(), both on the owner task.
+    std::array<PendingInboundGroupEvent, INBOUND_GROUP_EVENT_QUEUE_CAPACITY> _inboundGroupEvents{};
+    size_t _inboundGroupEventHead{0};
+    size_t _inboundGroupEventCount{0};
     std::array<PendingAutoResponse, AUTO_RESPONSE_QUEUE_CAPACITY> _autoResponseQueue{};
     size_t _autoResponseQueueHead{0};
     size_t _autoResponseQueueCount{0};

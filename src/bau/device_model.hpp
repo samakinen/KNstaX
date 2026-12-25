@@ -100,7 +100,7 @@ public:
     const std::vector<InterfaceObjectType>& referenceObjectTypes() const { return _referenceObjectTypes; }
     /// Whether init() has created the reference objects. Before that a type
     /// can be declared but its object, and so its properties, do not exist.
-    bool referenceObjectsInstantiated() const { return _interfaceObjectManager != nullptr; }
+    bool referenceObjectsInstantiated() const { return _interfaceObjectManager.has_value(); }
 #endif
 #if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
     /// Add an object of the product's own, before init().
@@ -109,7 +109,7 @@ public:
 #endif
 
     /// The interface objects; null before they are created.
-    objects::InterfaceObjectManager* interfaceObjectManager() { return _interfaceObjectManager.get(); }
+    objects::InterfaceObjectManager* interfaceObjectManager() { return _interfaceObjectManager ? &*_interfaceObjectManager : nullptr; }
 
 #if KNX_FEATURE_REFERENCE_OBJECTS
     /// Live reference object of `type`, or nullptr when it is not registered.
@@ -303,7 +303,7 @@ private:
 #endif
     BusAccessStackPort* const _stackPort;
 
-    std::unique_ptr<objects::InterfaceObjectManager> _interfaceObjectManager;
+    std::optional<objects::InterfaceObjectManager> _interfaceObjectManager;
 #if KNX_FEATURE_REFERENCE_OBJECTS
     std::vector<std::unique_ptr<objects::GenericInterfaceObject>> _referenceObjects;
     std::vector<InterfaceObjectType> _referenceObjectTypes;

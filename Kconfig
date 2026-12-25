@@ -780,6 +780,18 @@ menu "KNX Stack Configuration"
                 this is refused with ResourceUnavailable; the device then
                 answers an access to it as to any unmapped address.
 
+        config KNX_TRANSPORT_CONNECTIONS
+            int "Transport connections"
+            default 1
+            range 1 16
+            help
+                Transport connections the device accepts at once. The
+                standard gives a device one (03/03/04), and a second would let
+                two tools download into it at the same time, so raise this
+                only for a device that serves several partners by design. Each
+                connection holds one APDU in RAM for its repetitions.
+                KNX_AUTHORIZED_PARTNERS must be at least as large.
+
         config KNX_AUTHORIZED_PARTNERS
             int "Authorised management partners"
             default 16
@@ -787,8 +799,8 @@ menu "KNX Stack Configuration"
             help
                 Partners whose A_Authorize access level the device holds at
                 once. A level lasts until its transport connection is released
-                (03/03/07 section 3.5.7), and the device accepts one connection
-                at a time, so 1 is enough. When the table is full the oldest
+                (03/03/07 section 3.5.7), so KNX_TRANSPORT_CONNECTIONS is
+                enough. When the table is full the oldest
                 authorisation is dropped and that partner is back at the free
                 access level.
 

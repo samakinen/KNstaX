@@ -182,7 +182,7 @@ others being in.
 | **P3 Group tables** | R2 one copy of each loaded table; the group object segment sized by the product | `device_model.*`, `table_segments.hpp`, `association_table_object.*`, `address_table_object.*`, `interface_object_manager.*` | Same saving everywhere; the persistence format does not change |
 | **P4 Frames** | R6 the data link layer's frame pool by configuration, sized from measured peak use | `tp1_data_link_layer.*`, `tp1_mac_physical.*`, Kconfig | `full` keeps 16 |
 | **P5 Product runtime** | R3 bindings sized by the product; R4 group object descriptors as a `constexpr` table; R8 pending actions as a bitset | `endpoint_bindings.hpp`, `endpoint_runtime.hpp`, `product_port_core.*`, `group_object.*` | Same saving everywhere; product code unchanged |
-| **P6 Static device** | R9 one statically allocated device; R5 direct calls between layers; R10 no `std::string`; F2 (done) `DptValue` without `std::variant` | BAU, stack port, layers, `dpt.hpp` | A device whose RAM is known at link time; ESP32 loses heap fragmentation at boot |
+| **P6 Static device** ([static-device.md](static-device.md)) | R9 one statically allocated device; R5 direct calls between layers; R10 no `std::string`; F2 (done) `DptValue` without `std::variant` | BAU, stack port, layers, `dpt.hpp` | A device whose RAM is known at link time; ESP32 loses heap fragmentation at boot |
 
 P1–P4 first, in parallel, then P5, then P6, which is the largest and benefits from the others
 having removed the duplicate state it would otherwise have to carry.
