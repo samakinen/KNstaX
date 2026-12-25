@@ -59,32 +59,41 @@ inline constexpr uint16_t kKnxNetIpParameterObjectType = 11u;
                                                  const RequestSecurity& security) noexcept;
 
 /**
- * @brief Does this service modify the device's configuration?
+ * @brief May this property be read, or described, in the current Security Mode?
  *
- * The "W" side of the Access Policy tables (03/4/1 §6.2.2, Table 4) — the
- * services whose indication a Permission has to authorise before it is
- * executed.  Reads are deliberately not listed: their policies are permissive
- * (3FF) except for the Security Interface Object, which
- * securityObjectAccessPermitted() covers separately.  A_Authorize_Request is not
- * listed either: it changes nothing in the device, its policy is 3FF/3FF
- * (03/03/07 Table 11), and the level it grants does not open these writes.
+ * With Security Mode on, a property is readable with A+C only, except the few
+ * whose policy (AN193 §2.2.4.6, 03/05/01) says otherwise: 3FF/1FF ones stay
+ * readable in plain, 3FF/00C ones need the Tool Key.  A type or property the
+ * standard does not define, a product's own included, follows the general rule:
+ * application parameters "shall not be available in plain" (03/04/01
+ * §6.2.6.3.7).  The Security Interface Object has its own rules on top, see
+ * securityObjectAccessPermitted().
  */
-[[nodiscard]] bool isManagementWriteService(APCIService service) noexcept;
+[[nodiscard]] bool propertyReadPermitted(uint16_t objectType,
+                                         uint16_t propertyId,
+                                         bool securityModeEnabled,
+                                         const RequestSecurity& security) noexcept;
 
 /**
- * @brief May this management write run, given how it was secured?
+ * @brief May this management service run, given how it was secured?
  *
- * With Security Mode enabled, unsecured management access is not foreseen: the
- * write policies of the services that reconfigure a device are 00C or 0CC,
- * which admit no unprotected client.  With Security Mode disabled the device is
- * an ordinary plain device and the same services are open — that is how it gets
- * commissioned in the first place.
+ * The services whose policy does not depend on the property they address.  With
+ * Security Mode off the device is an ordinary plain device and all are open:
+ * that is how it gets commissioned in the first place.  With it on, those that
+ * reconfigure the device need the Tool Key, and reading memory or a device
+ * descriptor needs A+C (3FF/0CC).
+ *
+ * Property reads are decided by propertyReadPermitted().  Finding a device (the
+ * individual address, serial number and network parameter reads) and
+ * A_Authorize_Request are open to everyone (3FF/3FF, 03/03/07 Table 11); the
+ * level the latter grants does not open these services.  Group communication is
+ * the Group Object Security Flags' business.
  *
  * @param securityModeEnabled PID_SECURITY_MODE of the Security Interface Object.
  */
-[[nodiscard]] bool managementWritePermitted(APCIService service,
-                                            bool securityModeEnabled,
-                                            const RequestSecurity& security) noexcept;
+[[nodiscard]] bool managementServicePermitted(APCIService service,
+                                              bool securityModeEnabled,
+                                              const RequestSecurity& security) noexcept;
 
 } // namespace application
 } // namespace knx

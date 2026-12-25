@@ -148,7 +148,9 @@ void test_transport_layer_requests_are_ignored(void)
 #if KNX_SECURE_ENABLED
 // Device Management v1 is anonymous (03/08/09 §2.2.1.4.3): in Security Mode
 // the writes an unsecured bus request may not make are refused here too.
-void test_security_mode_refuses_writes_but_not_reads(void)
+// Plain Device Management is always "anonymous" (03/08/09 §2.2.1.4.3), so in
+// Security Mode it reads what the Access Policies leave readable in plain.
+void test_security_mode_refuses_writes_and_protected_reads(void)
 {
     Device device;
     device.bau->securityObject().setSecurityMode(objects::SecurityMode::Enabled);
@@ -156,7 +158,16 @@ void test_security_mode_refuses_writes_but_not_reads(void)
     assertBytes({0xF5, 0x00, 0x00, 0x01, 0x36, 0x00, 0x01, 0x05}, write);
     TEST_ASSERT_FALSE(device.bau->management().commissioningModeEnabled());
 
-    const auto read = device.exchange({0xFC, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01});
+    // PID_OBJECT_TYPE (3FF/0CC), then PID_MAX_APDU_LENGTH (3FF/1FF).
+    const auto refused = device.exchange({0xFC, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01});
+    TEST_ASSERT_EQUAL_UINT32(8, refused.size());
+    TEST_ASSERT_EQUAL_HEX8(0x00, refused[5] & 0xF0);
+    const auto open = device.exchange({0xFC, 0x00, 0x00, 0x01, 0x38, 0x10, 0x01});
+    TEST_ASSERT_EQUAL_UINT32(9, open.size());
+    TEST_ASSERT_EQUAL_HEX8(0x10, open[5]);
+
+    // The management user reads everything but keys.
+    const auto read = device.exchange({0xFC, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01}, true);
     assertBytes({0xFB, 0x00, 0x00, 0x01, 0x01, 0x10, 0x01, 0x00, 0x00}, read);
 }
 
@@ -226,7 +237,7 @@ int main(void)
     RUN_TEST(test_function_call_on_a_plain_property_has_no_return_code);
     RUN_TEST(test_transport_layer_requests_are_ignored);
 #if KNX_SECURE_ENABLED
-    RUN_TEST(test_security_mode_refuses_writes_but_not_reads);
+    RUN_TEST(test_security_mode_refuses_writes_and_protected_reads);
     RUN_TEST(test_key_material_is_not_readable);
     RUN_TEST(test_management_user_writes_in_security_mode);
 #if KNX_FEATURE_NETIP

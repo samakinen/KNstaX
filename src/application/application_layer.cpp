@@ -216,15 +216,7 @@ void ApplicationLayer::handleTransportRx(const transport::TDataFrame& frame) {
 }
 
 bool ApplicationLayer::isRequestPermitted(const ADataFrame& aFrame) const {
-    // Group communication is the common case and is gated by the Group Object
-    // Security Flags rather than by this policy, so it never reaches the
-    // provider call.
-    if (!isManagementWriteService(aFrame.service)) {
-        return true;
-    }
-
-    const bool securityModeEnabled = _securityModeProvider && _securityModeProvider();
-    return managementWritePermitted(aFrame.service, securityModeEnabled, aFrame.security);
+    return managementServicePermitted(aFrame.service, _management.securityModeEnabled(), aFrame.security);
 }
 
 util::Result<void> ApplicationLayer::sendGroupValueWrite(const GroupAddress& destination,

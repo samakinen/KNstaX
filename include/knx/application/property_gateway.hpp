@@ -78,9 +78,13 @@ protected:
     ~PropertyBackend() = default;
 };
 
-/// Access Policy gate (03/4/1 §6.2): false denies the access.
+/// What a client wants with a property. Enumerate is a description read by
+/// Property Index: discovery, before the client knows the identifiers.
+enum class PropertyUse : uint8_t { Read, Write, Enumerate };
+
+/// Whether the Access Policies let the current request access a property.
 using PropertyAccessPolicy = util::InplaceFunction<bool(
-    uint16_t objectType, uint16_t propertyId, bool write), ::knx::config::callbackBytes(32)>;
+    uint16_t objectType, uint16_t propertyId, PropertyUse use), ::knx::config::callbackBytes(32)>;
 
 /// The A_Authorize level of a partner (03/03/07 §3.5.7).
 using AccessLevelQuery =
@@ -134,7 +138,8 @@ public:
      *
      * The stack's own functions decide for themselves who may use them; one of
      * a product's object (type from 50 001) has the access levels its table
-     * gives it, and they are checked here.
+     * gives it, and they are checked here. Reading the state of either is a
+     * read to the Access Policy.
      * @return an error when the property is not a function property.
      */
     util::Result<FunctionPropertyResult> invoke(const IndividualAddress& source,

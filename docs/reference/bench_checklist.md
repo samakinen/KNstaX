@@ -52,7 +52,8 @@ device log and the ETS group or bus monitor recording from the same minute.
 | 3.3 | Cut the power, repeat 3.2 | Works at once: the sending number did not go back |
 | 3.4 | Parameter download while secured | Completes |
 | 3.5 | Secured device, plain write of a property (BusForge, or a project without the key) | Refused at once with an answer, not after a timeout; nothing changed |
-| 3.6 | Factory reset, commission again with the same certificate | Completes |
+| 3.6 | Secured device, plain read of its device descriptor and serial number | FFFFh, and an answer without data; ETS with the key reads both |
+| 3.7 | Factory reset, commission again with the same certificate | Completes |
 
 ## 4. TP1 line
 

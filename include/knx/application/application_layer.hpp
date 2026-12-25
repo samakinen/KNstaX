@@ -73,7 +73,7 @@ public:
      * Left unset the layer assumes "off", which is what a stack built without
      * KNX Secure is.
      */
-    using SecurityModeProvider = util::InplaceFunction<bool(), ::knx::config::callbackBytes(32)>;
+    using SecurityModeProvider = ManagementServer::SecurityModeProvider;
 
     using AdcReadProvider = ManagementServer::AdcReadProvider;
     using ManagementServerHooks = ManagementServer::Hooks;
@@ -166,7 +166,7 @@ public:
      * @brief Install the PID_SECURITY_MODE source used by the Access Policies.
      */
     void setSecurityModeProvider(SecurityModeProvider provider) {
-        _securityModeProvider = std::move(provider);
+        _management.setSecurityModeProvider(std::move(provider));
     }
 
     // --- Management server -------------------------------------------------
@@ -263,7 +263,6 @@ private:
 
     DataCallback _rxCallback{};
     WorkAvailableCallback _receiveWorkAvailableCallback{};
-    SecurityModeProvider _securityModeProvider{};
     SendOptions _defaultSendOptions{};
 
     bool _initialized{false};

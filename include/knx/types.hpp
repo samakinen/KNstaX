@@ -705,6 +705,12 @@ struct RequestSecurity {
     /// authentication only — the "A+C" column of the Access Policy tables.
     bool confidentiality{false};
 
+    /// Secured with A+C, under the Tool Key or a point-to-point key: what the
+    /// On side of most Access Policies (0CC) asks of a client.
+    [[nodiscard]] constexpr bool confidential() const noexcept {
+        return secured && confidentiality;
+    }
+
     /// The one client the strictest Access Policies (00C/00C, e.g. the key
     /// tables and PID_SECURITY_MODE) admit: Role "Tool", secured with A+C.
     [[nodiscard]] constexpr bool toolSecured() const noexcept {

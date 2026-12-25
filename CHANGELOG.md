@@ -50,6 +50,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Changed
 
+- In Security Mode most plain reads are refused, as the standard's access
+  policies ask: property values and descriptions, memory, and the device
+  descriptor, which reads as FFFFh. A tool needs the Tool Key or a
+  point-to-point key. With Security Mode off nothing changes, except that
+  `PID_SECURITY_REPORT_CONTROL` always needs the Tool Key.
 - **Received frames are handled in `loop()`**, no longer on the receive task.
   Nothing is answered while `loop()` is not called: an owner that sleeps must
   be woken by the work-available callback, and its stack needs room for

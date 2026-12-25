@@ -297,12 +297,12 @@ void test_secured_management_request_over_virtual_tp1_gets_a_secured_answer(void
     // one element from index 1. Connectionless T_Data_Individual.
     const std::vector<uint8_t> plainRead{0x03, 0xD5, 0x00, 0x0B, 0x10, 0x01};
 
-    // In plain it is answered in plain: the Device Object's serial number is
-    // readable without security, and an answer mirrors the request (§5.5).
+    // In plain it is refused, in plain: an answer mirrors the request (§5.5).
     inject(tp1Frame(kPeer, kDevice.raw, false, plainRead));
     const auto plainAnswer = tpduOf(takeAcknowledgedFrame());
     TEST_ASSERT_EQUAL_HEX8(0x03, plainAnswer[0]);
     TEST_ASSERT_EQUAL_HEX8(0xD6, plainAnswer[1]);  // A_PropertyValue_Response, not 03 F1
+    TEST_ASSERT_EQUAL_UINT32(6u, static_cast<uint32_t>(plainAnswer.size()));  // no data
 
     const auto secured = secureTpdu(kToolKey, kScfToolAccessData, 0x000000000010ULL, kPeer,
                                     kDevice.raw, false, plainRead);
@@ -416,6 +416,69 @@ void test_plain_management_writes_get_the_negative_answer_of_their_service(void)
     TEST_ASSERT_TRUE(device->deviceObject().getProgMode());
 }
 
+/// The device's answer to @p request in plain.
+std::vector<uint8_t> plainAnswerTo(const std::vector<uint8_t>& request) {
+    inject(tp1Frame(kPeer, kDevice.raw, false, request));
+    return tpduOf(takeAcknowledgedFrame());
+}
+
+// Most reads are 3FF/0CC: in Security Mode they need A+C (AN193). The vectors
+// are those of the Data Secure conformance tests.
+void test_plain_reads_get_the_negative_answer_of_their_service(void) {
+    using Tpdu = std::vector<uint8_t>;
+    struct Case {
+        const char* what;
+        Tpdu request;
+        Tpdu answer;
+    };
+    const Case cases[] = {
+        {"device descriptor 0", {0x03, 0x00}, {0x03, 0x40, 0xFF, 0xFF}},  // 3.7.2.6
+        {"device descriptor 2", {0x03, 0x02}, {0x03, 0x7F}},
+        {"property value", {0x03, 0xD5, 0x00, 0x0B, 0x10, 0x01}, {0x03, 0xD6, 0x00, 0x0B, 0x00, 0x01}},
+        {"property description by PID",
+         {0x03, 0xD8, 0x00, 0x0B, 0x00}, {0x03, 0xD9, 0x00, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {"property description by index",
+         {0x03, 0xD8, 0x00, 0x00, 0x01}, {0x03, 0xD9, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00}},
+        {"memory", {0x02, 0x01, 0x03, 0xE0}, {0x02, 0x40, 0x03, 0xE0}},
+#if KNX_FEATURE_MEMORY_EXT
+        {"extended memory",  // 3.7.2.8
+         {0x01, 0xFD, 0x06, 0x00, 0x03, 0xE0}, {0x01, 0xFE, 0xFC, 0x00, 0x03, 0xE0}},
+#endif
+#if KNX_FEATURE_PROPERTY_EXT
+        {"extended property value",  // 3.8.7.1: PID_LOAD_STATE_CONTROL
+         {0x01, 0xCC, 0x00, 0x11, 0x00, 0x10, 0x05, 0x01, 0x00, 0x01},
+         {0x01, 0xCD, 0x00, 0x11, 0x00, 0x10, 0x05, 0x00, 0x00, 0x01, 0xFC}},
+        {"extended property description",  // 3.8.1.3: PID_OBJECT_TYPE
+         {0x01, 0xD2, 0x00, 0x11, 0x00, 0x10, 0x01, 0x00, 0x00},
+         {0x01, 0xD3, 0x00, 0x11, 0x00, 0x10, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
+#endif
+#if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
+        {"extended function property state",  // 3.8.8.4: PID_SECURITY_MODE
+         {0x01, 0xD5, 0x00, 0x11, 0x00, 0x10, 0x33, 0x00, 0x00},
+         {0x01, 0xD6, 0x00, 0x11, 0x00, 0x10, 0x33, 0xFC}},
+#endif
+    };
+    for (const Case& c : cases) {
+        const Tpdu answer = plainAnswerTo(c.request);
+        if (answer != c.answer) {
+            std::printf("wrong answer to: %s\n", c.what);
+        }
+        TEST_ASSERT_TRUE(answer == c.answer);
+    }
+
+    // PID_MAX_APDU_LENGTH is 3FF/1FF: value and description stay readable.
+    TEST_ASSERT_EQUAL_UINT32(8u, static_cast<uint32_t>(
+        plainAnswerTo({0x03, 0xD5, 0x00, 0x38, 0x10, 0x01}).size()));
+    TEST_ASSERT_EQUAL_HEX8(0x01, plainAnswerTo({0x03, 0xD8, 0x00, 0x38, 0x00})[7]);  // max_nr_of_elem
+
+    // With Security Mode off the same requests are served.
+    device->securityObject().setSecurityMode(objects::SecurityMode::Disabled);
+    TEST_ASSERT_FALSE(plainAnswerTo({0x03, 0x00}) == (Tpdu{0x03, 0x40, 0xFF, 0xFF}));
+    TEST_ASSERT_EQUAL_UINT32(12u, static_cast<uint32_t>(
+        plainAnswerTo({0x03, 0xD5, 0x00, 0x0B, 0x10, 0x01}).size()));
+    TEST_ASSERT_EQUAL_HEX8(0x01, plainAnswerTo({0x03, 0xD8, 0x00, 0x00, 0x01})[7]);
+}
+
 // "There shall be no negative confirmation" where the policy is defined at
 // service level, and none exists for the unconfirmed services.
 void test_plain_writes_without_a_negative_answer_are_ignored(void) {
@@ -423,6 +486,7 @@ void test_plain_writes_without_a_negative_answer_are_ignored(void) {
         {0x03, 0x80},                                // A_Restart, Basic Restart
         {0x03, 0x83, 0x01, 0x00},                    // Master Reset with a reserved bit set
         {0x03, 0x81},                                // Master Reset without its erase code
+        {0x01, 0x80, 0x01},                          // A_ADC_Read (3FF/00C at service level)
         {0x03, 0xD7, 0x00},                          // A_PropertyValue_Write, truncated
         {0x02, 0x81, 0x03, 0xE0, 0x55},              // A_Memory_Write with Verify Mode off
 #if KNX_FEATURE_PROPERTY_EXT
@@ -438,7 +502,7 @@ void test_plain_writes_without_a_negative_answer_are_ignored(void) {
 
     // With Verify Mode on A_Memory_Write is confirmed, so the refusal is too.
     device->deviceObject().setDeviceControl(0x04u);
-    inject(tp1Frame(kPeer, kDevice.raw, false, requests[4]));
+    inject(tp1Frame(kPeer, kDevice.raw, false, requests[5]));
     const std::vector<uint8_t> expected{0x02, 0x40, 0x03, 0xE0};
     TEST_ASSERT_TRUE(tpduOf(takeAcknowledgedFrame()) == expected);
 }
@@ -448,6 +512,7 @@ int main(void) {
     RUN_TEST(test_secured_group_write_over_virtual_tp1_reaches_the_group_object);
     RUN_TEST(test_secured_management_request_over_virtual_tp1_gets_a_secured_answer);
     RUN_TEST(test_plain_management_writes_get_the_negative_answer_of_their_service);
+    RUN_TEST(test_plain_reads_get_the_negative_answer_of_their_service);
     RUN_TEST(test_plain_writes_without_a_negative_answer_are_ignored);
     return UNITY_END();
 }

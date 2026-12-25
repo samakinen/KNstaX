@@ -179,19 +179,25 @@ public:
      */
     util::Result<void> localMasterReset(EraseCode eraseCode);
 
+    /// Whether the Tool, secured with the Tool Key (A+C), may make this
+    /// property access: the Access Policies that admit nobody still refuse.
+    bool permitsToolPropertyAccess(uint16_t objectType, uint16_t propertyId, bool write) const
+    {
+        return isPropertyAccessPermitted(objectType, propertyId, write, RequestSecurity{true, true, true});
+    }
+
+    using SecurityModeProvider = util::InplaceFunction<bool(), ::knx::config::callbackBytes(32)>;
+
+    /// The PID_SECURITY_MODE source of the Access Policies; off without one.
+    void setSecurityModeProvider(SecurityModeProvider provider) { _securityModeProvider = std::move(provider); }
+    bool securityModeEnabled() const { return _securityModeProvider && _securityModeProvider(); }
+
     /**
      * Whether a plain request from a partner that has not authorised may make
      * this property access: the Access Policy for an unsecured request, and
      * the level such a partner has (03/03/07 §3.5.7: level 0 while no key is
      * set, the free level after) against the property's @p requiredLevel.
      */
-    /// Whether the Tool, secured with the Tool Key (A+C), may make this
-    /// property access: the Access Policies that admit nobody still refuse.
-    bool permitsToolPropertyAccess(uint16_t objectType, uint16_t propertyId, bool write)
-    {
-        return isPropertyAccessPermitted(objectType, propertyId, write, RequestSecurity{true, true, true});
-    }
-
     bool permitsAnonymousPropertyAccess(uint16_t objectType, uint16_t propertyId, bool write,
                                         uint8_t requiredLevel) const;
 
@@ -242,6 +248,7 @@ private:
     const RequestContext* _activeRequest{nullptr};
     PointToPointMode responseMode() const;
     RequestSecurity requestSecurity() const;
+    SecurityModeProvider _securityModeProvider{};
 
     /// A management server response, sent with the service response options
     /// on the active request's path. A failed send is logged: nothing retries it.
@@ -253,8 +260,8 @@ private:
 
     /// Access Policy gate for the properties of one interface object, used by
     /// the four property services once they have resolved what is addressed.
-    static bool isPropertyAccessPermitted(uint16_t objectType, uint16_t propertyId, bool write,
-                                          const RequestSecurity& security);
+    bool isPropertyAccessPermitted(uint16_t objectType, uint16_t propertyId, bool write,
+                                   const RequestSecurity& security) const;
 
     void changeOwnAddress(const IndividualAddress& newAddress);
 

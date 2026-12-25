@@ -460,8 +460,14 @@ void ManagementServer::wireAccessPolicy() {
     // the request arrived. Neither can decide alone, so the check is installed
     // from here and evaluated inside them, next to the negative responses the
     // spec prescribes for a refusal.
-    _propertyGateway.setPolicy([this](uint16_t objectType, uint16_t propertyId, bool write) {
-        return isPropertyAccessPermitted(objectType, propertyId, write, requestSecurity());
+    _propertyGateway.setPolicy([this](uint16_t objectType, uint16_t propertyId, PropertyUse use) {
+        // A description carries no value: with Security Mode off, the
+        // enumeration ETS discovers an object with stays complete.
+        if (use == PropertyUse::Enumerate && !securityModeEnabled()) {
+            return true;
+        }
+        return isPropertyAccessPermitted(objectType, propertyId, use == PropertyUse::Write,
+                                         requestSecurity());
     });
 
     // A_Authorize levels (03/03/07 §3.5.7). The authorisation service holds
@@ -1135,8 +1141,13 @@ bool ManagementServer::permitsAnonymousPropertyAccess(uint16_t objectType, uint1
 bool ManagementServer::isPropertyAccessPermitted(uint16_t objectType,
                                                  uint16_t propertyId,
                                                  bool write,
-                                                 const RequestSecurity& security) {
+                                                 const RequestSecurity& security) const {
 #if KNX_SECURE_ENABLED
+    // Writes in Security Mode are decided by service, before any handler runs
+    // (managementServicePermitted()).
+    if (!write && !propertyReadPermitted(objectType, propertyId, securityModeEnabled(), security)) {
+        return false;
+    }
     if (objectType == kSecurityInterfaceObjectType) {
         // Independent of the Security Mode: 03/05/01 §6.3.5 binds the write
         // side of PID_SECURITY_MODE to secure communication "regardless of its
@@ -1332,6 +1343,20 @@ void ManagementServer::sendRefusal(const ADataFrame& frame) {
     // Each answer repeats the fields that identify the request, so a request
     // too short to hold them gets none, as when it is permitted.
     switch (frame.service) {
+        case APCIService::DeviceDescriptorRead: {
+            // AN193 §2.2.4.5: type 0 with the value FFFFh, any other type as
+            // 3Fh without data, supported or not.
+            constexpr std::array<uint8_t, 3> kUnknownMask{0x00u, 0xFFu, 0xFFu};
+            constexpr std::array<uint8_t, 1> kNoDescriptor{DeviceDescriptorService::kUnsupportedDescriptorType};
+            if (request.empty()) {
+                return;
+            }
+            sendServiceResponse(frame.source, APCIService::DeviceDescriptorResponse,
+                                request[0] == 0u ? std::span<const uint8_t>(kUnknownMask)
+                                                 : std::span<const uint8_t>(kNoDescriptor));
+            return;
+        }
+
         case APCIService::PropertyValueWrite:
             // object_index, PID, nr_of_elem = 0 with start_index, no data
             // (03/03/07 §3.4.4.2).
@@ -1376,9 +1401,12 @@ void ManagementServer::sendRefusal(const ADataFrame& frame) {
             return;
 #endif
 
+        case APCIService::MemoryRead:
         case APCIService::MemoryWrite:
-            // Confirmed only while Verify Mode is on (§3.5.4), a refusal too.
-            if (request.size() >= 3u && _memoryService->verifyModeActive()
+            // number = 0 and the address. A write is confirmed only while
+            // Verify Mode is on (§3.5.4), a refused one too.
+            if (request.size() >= 3u
+                && (frame.service == APCIService::MemoryRead || _memoryService->verifyModeActive())
                 && appendPayloadByte(payload, 0u)
                 && appendPayloadBytes(payload, request.subspan(1, 2))) {
                 sendServiceResponse(frame.source, APCIService::MemoryResponse, payload);
@@ -1386,11 +1414,16 @@ void ManagementServer::sendRefusal(const ADataFrame& frame) {
             return;
 
 #if KNX_FEATURE_MEMORY_EXT
+        case APCIService::MemoryExtendedRead:
         case APCIService::MemoryExtendedWrite:
             // Return code, then the 3-octet address.
             if (request.size() >= 4u && appendPayloadByte(payload, kDenied)
                 && appendPayloadBytes(payload, request.subspan(1, 3))) {
-                sendServiceResponse(frame.source, APCIService::MemoryExtendedWriteResponse, payload);
+                sendServiceResponse(frame.source,
+                                    frame.service == APCIService::MemoryExtendedRead
+                                        ? APCIService::MemoryExtendedReadResponse
+                                        : APCIService::MemoryExtendedWriteResponse,
+                                    payload);
             }
             return;
 #endif
@@ -1411,7 +1444,7 @@ void ManagementServer::sendRefusal(const ADataFrame& frame) {
         }
 
         default:
-            // Address and key writes: policies at service level. The network
+            // Address and key writes, ADC read: policies at service level. The network
             // parameter writes and A_PropertyExtValue_WriteUnCon: no response.
             return;
     }

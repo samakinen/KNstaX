@@ -30,6 +30,7 @@ constexpr uint16_t kPidP2PKeyTable = 52;
 constexpr uint16_t kPidGroupKeyTable = 53;
 constexpr uint16_t kPidSecurityIndividualAddressTable = 54;
 constexpr uint16_t kPidToolKey = 56;
+constexpr uint16_t kPidSecurityReportControl = 58;
 constexpr uint16_t kPidSequenceNumberSending = 59;
 constexpr uint16_t kPidZoneKeyTable = 60;
 constexpr uint16_t kPidGoSecurityFlags = 61;
@@ -86,6 +87,7 @@ void test_key_material_is_not_readable_in_plain(void) {
         kPidZoneKeyTable,
         kPidSecurityIndividualAddressTable,
         kPidSequenceNumberSending,
+        kPidSecurityReportControl,
         kPidGoSecurityFlags,
     };
     for (uint16_t pid : secrets) {
@@ -128,16 +130,16 @@ void test_load_state_readable_but_not_drivable_in_plain(void) {
 // state it is commissioned from, and refusing plain management here would make
 // it impossible to ever secure.
 void test_management_writes_stay_open_while_security_mode_is_off(void) {
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::PropertyValueWrite, false, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::MemoryWrite, false, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::Restart, false, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::IndividualAddressWrite, false, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::PropertyValueWrite, false, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::MemoryWrite, false, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::Restart, false, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::IndividualAddressWrite, false, kPlain));
     // The one that stalled a real ETS6 download: ETS sends A_Authorize_Request
     // in the clear to a device its project does not treat as secure, and a
     // device that refuses it drops the APDU with no answer, so ETS waits out
     // its timeout and disconnects mid-commissioning.
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::AuthorizeRequest, false, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::KeyWrite, false, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::AuthorizeRequest, false, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::KeyWrite, false, kPlain));
 }
 
 // "Full management access to the device is possible even in device security
@@ -160,35 +162,80 @@ void test_management_writes_need_the_tool_key_once_security_mode_is_on(void) {
         APCIService::Restart,
     };
     for (APCIService service : services) {
-        TEST_ASSERT_FALSE(managementWritePermitted(service, true, kPlain));
-        TEST_ASSERT_FALSE(managementWritePermitted(service, true, kSecuredNoTool));
-        TEST_ASSERT_TRUE(managementWritePermitted(service, true, kToolSecured));
+        TEST_ASSERT_FALSE(managementServicePermitted(service, true, kPlain));
+        TEST_ASSERT_FALSE(managementServicePermitted(service, true, kSecuredNoTool));
+        TEST_ASSERT_TRUE(managementServicePermitted(service, true, kToolSecured));
     }
 }
 
 // 3FF/3FF: answered however it arrives (conformance test 3.7.2.7).
 void test_authorize_request_is_open_in_security_mode(void) {
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::AuthorizeRequest, true, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::AuthorizeRequest, true, kSecuredNoTool));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::AuthorizeRequest, true, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::AuthorizeRequest, true, kSecuredNoTool));
 }
 
 // Group communication is protected by the Group Object Security Flags and the
 // group keys, not by this policy: gating it here would silence a secured
 // installation's runtime traffic.
 void test_group_communication_is_not_gated_as_management(void) {
-    TEST_ASSERT_FALSE(isManagementWriteService(APCIService::GroupValueWrite));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::GroupValueWrite, true, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::GroupValueRead, true, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::GroupValueResponse, true, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::GroupValueWrite, true, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::GroupValueRead, true, kPlain));
+    TEST_ASSERT_TRUE(managementServicePermitted(APCIService::GroupValueResponse, true, kPlain));
 }
 
-// Reads keep their permissive 3FF policies; only the Security Interface Object
-// restricts them, which securityObjectAccessPermitted() handles separately.
-void test_reads_are_not_gated_by_the_service_level_policy(void) {
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::PropertyValueRead, true, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::MemoryRead, true, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::DeviceDescriptorRead, true, kPlain));
-    TEST_ASSERT_TRUE(managementWritePermitted(APCIService::IndividualAddressRead, true, kPlain));
+// 3FF/0CC at data level; finding a device stays open (3FF/3FF).
+void test_reads_need_confidentiality_once_security_mode_is_on(void) {
+    for (const APCIService service :
+         {APCIService::MemoryRead, APCIService::MemoryExtendedRead, APCIService::DeviceDescriptorRead}) {
+        TEST_ASSERT_TRUE(managementServicePermitted(service, false, kPlain));
+        TEST_ASSERT_FALSE(managementServicePermitted(service, true, kPlain));
+        TEST_ASSERT_FALSE(managementServicePermitted(service, true, kToolAuthOnly));
+        TEST_ASSERT_TRUE(managementServicePermitted(service, true, kSecuredNoTool));
+        TEST_ASSERT_TRUE(managementServicePermitted(service, true, kToolSecured));
+    }
+    TEST_ASSERT_FALSE(managementServicePermitted(APCIService::ADCRead, true, kSecuredNoTool));
+    for (const APCIService service :
+         {APCIService::IndividualAddressRead, APCIService::IndividualAddressSerialNumberRead,
+          APCIService::NetworkParameterRead, APCIService::SystemNetworkParameterRead,
+          // Decided for each property, not here.
+          APCIService::PropertyValueRead, APCIService::PropertyExtValueRead}) {
+        TEST_ASSERT_TRUE(managementServicePermitted(service, true, kPlain));
+    }
+}
+
+// AN193 §2.2.4.6 and 03/05/01.
+void test_property_reads_follow_their_policy_in_security_mode(void) {
+    struct Case {
+        uint16_t objectType;
+        uint16_t propertyId;
+        bool plain;         // 1FF
+        bool pointToPoint;  // 0CC, not 00C
+    };
+    const Case cases[] = {
+        {0, 1, false, true},      // PID_OBJECT_TYPE
+        {0, 11, false, true},     // PID_SERIAL_NUMBER
+        {0, 56, true, true},      // PID_MAX_APDU_LENGTH
+        {0, 57, false, false},    // PID_SUBNET_ADDR
+        {0, 58, false, false},    // PID_DEVICE_ADDR
+        {3, 5, false, true},      // PID_LOAD_STATE_CONTROL
+        {3, 52, false, false},    // PID_OPERATION_MODE
+        {6, 51, true, true},      // PID_MEDIUM_STATUS
+        {6, 56, false, true},     // PID_ROUTETABLE_CONTROL
+        {6, 81, false, false},    // PID_SECURITY_PROXY_GRP_KEY_TABLE
+        {8, 68, true, true},      // PID_MAX_INTERFACE_APDU_LENGTH
+        {8, 69, false, true},     // PID_MAX_LOCAL_APDU_LENGTH
+        {11, 56, false, true},    // the numbers mean nothing on another object
+        {17, 51, false, true},    // PID_SECURITY_MODE
+        {50001, 56, false, true}, // a product's own object
+    };
+    for (const Case& c : cases) {
+        TEST_ASSERT_TRUE(propertyReadPermitted(c.objectType, c.propertyId, false, kPlain));
+        TEST_ASSERT_EQUAL_INT(c.plain, propertyReadPermitted(c.objectType, c.propertyId, true, kPlain));
+        TEST_ASSERT_EQUAL_INT(c.plain, propertyReadPermitted(c.objectType, c.propertyId, true, kToolAuthOnly));
+        TEST_ASSERT_EQUAL_INT(c.pointToPoint,
+                              propertyReadPermitted(c.objectType, c.propertyId, true, kSecuredNoTool));
+        TEST_ASSERT_TRUE(propertyReadPermitted(c.objectType, c.propertyId, true, kToolSecured));
+    }
 }
 
 int main(void) {
@@ -206,7 +253,8 @@ int main(void) {
     RUN_TEST(test_management_writes_need_the_tool_key_once_security_mode_is_on);
     RUN_TEST(test_authorize_request_is_open_in_security_mode);
     RUN_TEST(test_group_communication_is_not_gated_as_management);
-    RUN_TEST(test_reads_are_not_gated_by_the_service_level_policy);
+    RUN_TEST(test_reads_need_confidentiality_once_security_mode_is_on);
+    RUN_TEST(test_property_reads_follow_their_policy_in_security_mode);
 
     return UNITY_END();
 }

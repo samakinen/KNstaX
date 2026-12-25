@@ -37,11 +37,7 @@ util::Result<PropertyDescriptionInfo> PropertyGateway::describe(InterfaceObjectI
     // Permissions for the value's read and write. The read side is the weaker
     // of the two everywhere this stack restricts anything, so asking about it
     // is asking about the OR.
-    //
-    // Only the by-PID form is gated. A description carries no property value,
-    // so the index-addressed enumeration that ETS uses to discover an object
-    // leaks nothing, and refusing it would break that discovery for no gain.
-    if (propertyId != 0 && _policy && !_policy(type->value(), propertyId, false)) {
+    if (propertyId != 0 && _policy && !_policy(type->value(), propertyId, PropertyUse::Read)) {
         return util::ErrorCode::AccessDenied;
     }
     // A Property Identifier other than zero makes the index meaningless: it
@@ -54,6 +50,11 @@ util::Result<PropertyDescriptionInfo> PropertyGateway::describe(InterfaceObjectI
                                          PropertyIndex(static_cast<uint8_t>(effectiveIndex)));
     if (!info.has_value()) {
         return util::ErrorCode::InvalidAddress;
+    }
+    // By index the property is known only now.
+    if (propertyId == 0 && _policy
+        && !_policy(type->value(), static_cast<uint8_t>(info->propertyId), PropertyUse::Enumerate)) {
+        return util::ErrorCode::AccessDenied;
     }
     return *info;
 }
@@ -72,7 +73,7 @@ util::Result<PropertyDescriptionInfo> PropertyGateway::authorize(const Individua
                  static_cast<unsigned>(propertyId));
         return error;
     };
-    if (_policy && !_policy(type->value(), propertyId, write)) {
+    if (_policy && !_policy(type->value(), propertyId, write ? PropertyUse::Write : PropertyUse::Read)) {
         return refuse(util::ErrorCode::AccessDenied, "access policy");
     }
     // PID 0 is not a property; it only selects "by index" in a description.
@@ -122,9 +123,13 @@ util::Result<FunctionPropertyResult> PropertyGateway::invoke(const IndividualAdd
     if (!_function) {
         return util::ErrorCode::OperationNotSupported;
     }
+    const auto type = _backend != nullptr ? _backend->objectTypeAt(request.objectIndex) : std::nullopt;
+    if (request.invocation == FunctionPropertyInvocation::StateRead && type.has_value() && _policy
+        && !_policy(type->value(), static_cast<uint8_t>(request.propertyId), PropertyUse::Read)) {
+        return util::ErrorCode::AccessDenied;
+    }
 #if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
-    if (const auto type = _backend != nullptr ? _backend->objectTypeAt(request.objectIndex) : std::nullopt;
-        type.has_value() && type->isManufacturerSpecific()) {
+    if (type.has_value() && type->isManufacturerSpecific()) {
         const auto allowed = authorize(source, request.objectIndex, static_cast<uint8_t>(request.propertyId),
                                        request.invocation == FunctionPropertyInvocation::Command);
         if (allowed.isError()) {
