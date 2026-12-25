@@ -14,6 +14,7 @@
 #include "knx/objects/interface_object.hpp"
 #include "knx/objects/security_individual_address_table.hpp"
 #include "knx/types.hpp"
+#include "knx/util/lendable_array.hpp"
 #include "knx/util/result.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -62,7 +63,7 @@ enum class SecurityMode : uint8_t {
  *
  * Every table is a fixed array sized by the KNX_SECURITY_* capacities
  * (Kconfig), so nothing here allocates once the object is built, apart from
- * the one-off setGroupObjectCount().
+ * the one-off setGroupObjectCount() when no memory was lent for it.
  */
 class SecurityInterfaceObject : public InterfaceObject {
 public:
@@ -437,8 +438,13 @@ public:
 
     /// Room for PID_GO_SECURITY_FLAGS: one octet per group object. Called
     /// once, before the heap is locked (the BAU does, with the group object
-    /// count); a later call keeps the first size.
+    /// count); a later call never makes it smaller.
     void setGroupObjectCount(uint16_t count);
+
+    /// Keep PID_GO_SECURITY_FLAGS in memory that outlives this object, one
+    /// octet per group object. Before setGroupObjectCount(), which allocates
+    /// only when this is too small.
+    void useGoSecurityFlagStorage(std::span<uint8_t> memory);
 
     /// PID_GO_SECURITY_FLAGS of group object @p number (0 when not written).
     uint8_t goSecurityFlags(uint16_t number) const;
@@ -520,8 +526,7 @@ private:
     Table<security_ia_table::kEntryBytes, config::SECURITY_IA_ENTRIES> _iaTable;
     Table<19, config::SECURITY_ZONE_KEYS> _zoneKeyTable;
     // PID_GO_SECURITY_FLAGS, sized once by setGroupObjectCount().
-    std::unique_ptr<uint8_t[]> _goSecurityFlags;
-    uint16_t _goSecurityFlagsCapacity{0};
+    util::LendableArray<uint8_t> _goSecurityFlags;
     uint16_t _goSecurityFlagsCount{0};
 
     std::array<FirmwareKey, config::SECURITY_FIRMWARE_KEYS> _firmwareKeys{};

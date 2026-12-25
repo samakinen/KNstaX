@@ -818,6 +818,64 @@ void test_GroupObjectTable_StaticDatapointTypes() {
     TEST_ASSERT_TRUE(solo.setRawValue(tooLong).error() == util::ErrorCode::BufferTooSmall);
 }
 
+// A product lends the memory for its objects. It is used as it is, cleared of
+// what an earlier device left in it, and given up without losing a value when
+// the device gets more objects than the product declared.
+void test_GroupObjectTable_LentMemory() {
+    GroupObjectStorage<2, 3> storage;
+    std::array<uint8_t, 6> segment{};
+    GroupObjectConfig config{};
+    config.address = GroupAddress(1, 1, 1);
+    const auto within = [](const auto* p, const auto& memory) {
+        return p >= memory.data() && p < memory.data() + memory.size();
+    };
+
+    for (int device = 0; device < 2; ++device) {
+        GroupObjectTableObject table;
+        table.store().useStorage(storage.objects(), storage.values());
+        table.useLoadSegment(segment);
+
+        config.dpt = dpt::Percent::descriptor;
+        TEST_ASSERT_EQUAL_UINT16(0u, table.addGroupObject(config).value());
+        config.dpt = dpt::Brightness::descriptor;
+        TEST_ASSERT_EQUAL_UINT16(1u, table.addGroupObject(config).value());
+        auto* percent = table.getGroupObject(GroupObjectIndex(0));
+        auto* brightness = table.getGroupObject(GroupObjectIndex(1));
+        TEST_ASSERT_TRUE(within(brightness, storage.objects()));
+        TEST_ASSERT_FALSE(brightness->isValid());
+        TEST_ASSERT_TRUE(std::all_of(storage.values().begin(), storage.values().end(), [](uint8_t b) { return b == 0u; }));
+
+        // A policy's copy of the last value sent is not among the values.
+        TEST_ASSERT_TRUE(percent->reserveTransmitPolicy().isOk());
+        TEST_ASSERT_TRUE(percent->set<dpt::Percent>(128).isOk());
+        percent->noteTransmitted(1u);
+        TEST_ASSERT_TRUE(brightness->set<dpt::Brightness>(300).isOk());
+        TEST_ASSERT_TRUE(within(percent->getRawValue().data(), storage.values()));
+        TEST_ASSERT_TRUE(within(brightness->getRawValue().data(), storage.values()));
+
+        const auto load = table.loadSegment();
+        TEST_ASSERT_TRUE(load.data() == segment.data());
+        TEST_ASSERT_EQUAL_UINT32(segment.size(), load.size());
+        TEST_ASSERT_TRUE(std::all_of(load.begin(), load.end(), [](uint8_t b) { return b == 0u; }));
+        std::fill(load.begin(), load.end(), uint8_t{0xA5});
+
+        // One more than was lent.
+        config.dpt = dpt::Switch::descriptor;
+        TEST_ASSERT_EQUAL_UINT16(2u, table.addGroupObject(config).value());
+        TEST_ASSERT_FALSE(within(table.getGroupObject(GroupObjectIndex(0)), storage.objects()));
+        TEST_ASSERT_EQUAL_UINT8(128u, table.getGroupObject(GroupObjectIndex(0))->get<dpt::Percent>().value());
+        TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(1))->isValid());
+    }
+
+    // Too small a segment for the objects there are when it is first used.
+    GroupObjectTableObject table;
+    table.useLoadSegment(std::span<uint8_t>(segment).first(4));
+    table.addGroupObject(config);
+    table.addGroupObject(config);
+    TEST_ASSERT_EQUAL_UINT32(6u, table.loadSegment().size());
+    TEST_ASSERT_FALSE(table.loadSegment().data() == segment.data());
+}
+
 // === Main Test Runner ===
 
 int main(int argc, char **argv) {
@@ -870,6 +928,7 @@ int main(int argc, char **argv) {
     // Integration
     RUN_TEST(test_GroupObjectTable_FullWorkflow);
     RUN_TEST(test_GroupObjectTable_StaticDatapointTypes);
+    RUN_TEST(test_GroupObjectTable_LentMemory);
     
     return UNITY_END();
 }

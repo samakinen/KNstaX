@@ -99,17 +99,17 @@ bool ProductPortCore::isPortLinked(uint16_t slot) const
 
 // ── Start-up ─────────────────────────────────────────────────────────────────
 
-Result<void> ProductPortCore::registerGroupObjects()
+Result<void> ProductPortCore::registerGroupObjects(const TableMemory& memory)
 {
-    // One allocation for all objects and one for all values, sized from the
-    // ports. The datapoint types stay in the port table (rodata): the objects
-    // are appended in slot order with the ports' types, so none keeps its own.
-    size_t valueBytes = 0;
-    for (uint16_t slot = 0; slot < _portCount; ++slot) {
-        valueBytes += application::groupObjectValueBytes(_ports[slot].dpt.format);
-    }
-    _bau->groupObjectTable().store().setStaticDpts(&_ports[0].dpt, sizeof(PortDescriptor), _portCount);
-    _bau->groupObjectTable().reserve(_portCount, valueBytes);
+    // The datapoint types stay in the port table (rodata): the objects are
+    // appended in slot order with the ports' types, so none keeps its own.
+    auto& table = _bau->groupObjectTable();
+    table.store().setStaticDpts(&_ports[0].dpt, sizeof(PortDescriptor), _portCount);
+    table.store().useStorage(memory.objects, memory.values);
+    table.useLoadSegment(memory.loadSegment);
+#if KNX_SECURE_ENABLED
+    _bau->securityObject().useGoSecurityFlagStorage(memory.securityFlags);
+#endif
 
     for (uint16_t slot = 0; slot < _portCount; ++slot) {
         const PortDescriptor& port = _ports[slot];

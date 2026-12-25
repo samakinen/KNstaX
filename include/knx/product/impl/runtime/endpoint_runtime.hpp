@@ -825,7 +825,7 @@ public:
         }
         _bau->setTelegramRateLimit(_telegramRateLimit);
 
-        const auto registerObjects = _core.registerGroupObjects();
+        const auto registerObjects = _core.registerGroupObjects(tableMemory());
         if (registerObjects.isError()) {
             reportFault({FaultCode::InternalError, "EndpointRuntime slot registration failed"});
             dropBau();
@@ -1048,6 +1048,18 @@ private:
         return kPortTable<definition_type>;
     }
 
+    ProductPortCore::TableMemory tableMemory()
+    {
+        ProductPortCore::TableMemory memory;
+        memory.objects = _groupObjects.objects();
+        memory.values = _groupObjects.values();
+        memory.loadSegment = _groupObjectSegment;
+#if KNX_SECURE_ENABLED
+        memory.securityFlags = _groupObjectSecurityFlags;
+#endif
+        return memory;
+    }
+
     /// The slot of a port known at compile time: its index in the port table.
     template <auto LogicalId>
     static consteval uint16_t slotOfId()
@@ -1085,6 +1097,13 @@ private:
 #if KNX_FEATURE_NETIP
     bau::ManagementControl::BackboneKeyCallback _pendingBackboneKeyCallback{};
     bau::ManagementControl::RoutingMulticastAddressCallback _pendingRoutingMulticastAddressCallback{};
+#endif
+    // Lent to the device, so declared before it.
+    application::GroupObjectStorage<definition_type::kPortCount,
+                                    detail::portValueBytes(kPortTable<definition_type>)> _groupObjects;
+    std::array<uint8_t, objects::tableseg::groupObjectTableSize(definition_type::kPortCount)> _groupObjectSegment{};
+#if KNX_SECURE_ENABLED
+    std::array<uint8_t, definition_type::kPortCount> _groupObjectSecurityFlags{};
 #endif
     std::optional<bau::BusAccessUnit> _bau;
 };

@@ -15,6 +15,7 @@
 #include "knx/application/group_object.hpp"
 #include "knx/util/result.hpp"
 #include "knx/util/fixed_vector.hpp"
+#include "knx/util/lendable_array.hpp"
 #include <vector>
 #include <span>
 #include <memory>
@@ -230,6 +231,11 @@ public:
      */
     std::span<uint8_t> loadSegment();
 
+    /// Keep the segment in memory that outlives the table
+    /// (tableseg::groupObjectTableSize()). Before the first loadSegment(),
+    /// which allocates when this is too small for the objects there are.
+    void useLoadSegment(std::span<uint8_t> memory);
+
     /// The segment up to its last descriptor; empty when no table is loaded.
     std::span<const uint8_t> persistenceRecord() const;
     void restoreLoadSegment(std::span<const uint8_t> record);
@@ -237,7 +243,8 @@ public:
 
 private:
     GroupObjectTableDomain _table;
-    std::vector<uint8_t> _segment;
+    util::LendableArray<uint8_t> _segment;
+    bool _segmentSized{false};  // _segment has its final place and size
     ValidationPolicy _validationPolicy{ValidationPolicy::OnWrite};
     static constexpr uint16_t MAX_OBJECTS = GroupObjectTableDomain::kMaxObjects;
 };

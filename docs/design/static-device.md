@@ -1,6 +1,6 @@
 # Design: the device as one object
 
-**Status:** steps 1 and 2 done; steps 3 and 4 proposed. Continues P6 of
+**Status:** steps 1 to 3 done; step 4 proposed. Continues P6 of
 [memory-reductions.md](memory-reductions.md) (R9, R10 and the part of R5 that is ownership).
 
 ## 1. The problem
@@ -109,3 +109,22 @@ Compared with step 1:
   that supports couplers would otherwise carry their RAM.
 - **Read-only access is checked now.** A `const` device used to hand out a modifiable one through
   its pointer. The read-only views gained the three accessors that had relied on it.
+
+### Step 3
+
+Compared with step 2:
+
+| | `tp1-small` M3 | `tp1-small` secure M3 | `tp1-standard` M4 |
+|---|---:|---:|---:|
+| Allocations | 8 → 5 | 9 → 5 | 8 → 5 |
+| Static RAM + heap | 7 046 → 7 038 B | 8 834 → 8 830 B | 10 689 → 10 681 B |
+| Flash, KNstaX | 75 129 → 75 291 B | 97 403 → 97 691 B | 88 612 → 89 369 B |
+
+- **The gain is a size the compiler knows**, not a smaller one: a product with too many ports for
+  the part no longer fails at start-up once step 4 places the device statically.
+- **Four tables** follow from the number of ports: the group objects, their values, the group
+  object table's load segment and PID_GO_SECURITY_FLAGS. The product runtime holds them and lends
+  them to the device (`util::LendableArray`). A device that adds more objects than the product
+  declares, or that has no product, allocates as before.
+- **The last value sent** of an object with a transmit policy has a buffer of its own. Among the
+  values it would have moved the whole pool to the heap with the first policy.

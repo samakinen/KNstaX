@@ -13,6 +13,7 @@
 #include "knx/config.hpp"
 #include "knx/util/fixed_vector.hpp"
 #include "knx/util/inplace_function.hpp"
+#include "knx/util/lendable_array.hpp"
 #include "knx/util/result.hpp"
 #include <array>
 #include <cstdint>
@@ -227,6 +228,8 @@ using GroupReadRequestCallback =
 
 struct PolicyState;
 class GroupObjectStore;
+template <size_t Objects, size_t ValueBytes>
+class GroupObjectStorage;
 
 /**
  * @brief Group object
@@ -427,6 +430,8 @@ public:
 
 private:
     friend class GroupObjectStore;
+    template <size_t Objects, size_t ValueBytes>
+    friend class GroupObjectStorage;
 
     GroupObject() = default;  // table slots, initialised by the store
 
@@ -466,17 +471,38 @@ static_assert(sizeof(GroupObject) <= 12, "GroupObject must stay at 12 bytes on a
 struct PolicyState {
     GroupObjectTransmitPolicy policy{};
     uint32_t lastSentMs{0};
-    uint16_t lastSentOffset{0};  // copy of the value, in the value pool
+    uint16_t lastSentOffset{0};  // copy of the value, in the store's _lastSent
     uint8_t  lastSentLength{0};
     bool     lastSentValid{false};
 };
 
 /**
+ * @brief Memory for the objects of a GroupObjectStore and their values.
+ *
+ * For an owner that knows both sizes at compile time, as a product does.
+ * ValueBytes is the sum of groupObjectValueBytes() over the objects.
+ */
+template <size_t Objects, size_t ValueBytes>
+class GroupObjectStorage {
+public:
+    // Written out: GCC 14.2 fails with an internal error on the implicit
+    // constructor, which would be constexpr.
+    GroupObjectStorage() {}
+
+    std::span<GroupObject> objects() noexcept { return {_objects, Objects}; }
+    std::span<uint8_t> values() noexcept { return {_values, ValueBytes}; }
+
+private:
+    GroupObject _objects[Objects == 0u ? 1u : Objects];
+    uint8_t _values[ValueBytes == 0u ? 1u : ValueBytes]{};
+};
+
+/**
  * @brief The state of one group object table: objects, values, policies, callbacks.
  *
- * Allocated once at initialisation when the owner reserves the object count and
- * value bytes up front (a product knows both); objects added beyond the
- * reservation grow the storage.
+ * Objects and values live in memory the owner lends (useStorage), or are
+ * allocated once when it reserves their number up front. Objects added beyond
+ * either grow into allocated storage.
  */
 class GroupObjectStore {
 public:
@@ -489,6 +515,10 @@ public:
     /// sum of groupObjectValueBytes() over them). Pointers to objects of a
     /// non-empty store are invalidated when this grows it.
     void reserve(uint16_t objects, size_t valueBytes);
+
+    /// Keep objects and values in memory that outlives the store
+    /// (GroupObjectStorage). Only for an empty store; ignored otherwise.
+    void useStorage(std::span<GroupObject> objects, std::span<uint8_t> values) noexcept;
 
     /**
      * @brief Read the datapoint types of the first `count` objects from a table that outlives the store.
@@ -532,9 +562,8 @@ private:
     /// Every object's type in _dpts; the static table is no longer used.
     void detachStaticDpts();
 
-    std::unique_ptr<GroupObject[]> _entries;
+    util::LendableArray<GroupObject> _entries;
     uint16_t _count{0};
-    uint16_t _capacity{0};
     // Datapoint types: objects [0, _staticCount) from the static table, the
     // rest (or an object on its own: element 0) from _dpts, in order.
     const unsigned char* _staticDpts{nullptr};
@@ -542,8 +571,10 @@ private:
     uint16_t _staticTableCount{0};
     uint16_t _staticCount{0};
     std::vector<DptDescriptor> _dpts;
-    std::vector<uint8_t> _pool;
+    util::LendableArray<uint8_t> _pool;  // values; the first _poolUsed bytes are taken
+    uint16_t _poolUsed{0};
     std::vector<PolicyState> _policies;
+    std::vector<uint8_t> _lastSent;  // what each policy's object sent last
     GroupObjectCallback _onValue;
     GroupReadRequestCallback _readRequestSender;
 };

@@ -442,7 +442,7 @@ GroupObjectTableObject::Statistics GroupObjectTableObject::getStatistics() const
 }
 
 std::span<uint8_t> GroupObjectTableObject::loadSegment() {
-    if (_segment.empty()) {
+    if (!_segmentSized) {
         // One descriptor per group object the device has: a tool writes as
         // many as the product declares (the .knxprod is made from the same
         // declaration), and a write past them is refused like one past any
@@ -450,9 +450,21 @@ std::span<uint8_t> GroupObjectTableObject::loadSegment() {
         // BusAccessUnit::init(); a device that adds them only later has none
         // yet and gets room for the most a table can hold.
         const uint16_t objects = objectCount();
-        _segment.resize(tableseg::groupObjectTableSize(objects != 0 ? objects : tableseg::kGroupObjectTableMaxObjects));
+        const size_t size = tableseg::groupObjectTableSize(objects != 0 ? objects : tableseg::kGroupObjectTableMaxObjects);
+        if (_segment.size() < size) {
+            _segment.replace(std::make_unique<uint8_t[]>(size), size);
+        }
+        _segmentSized = true;
     }
-    return _segment;
+    return _segment.span();
+}
+
+void GroupObjectTableObject::useLoadSegment(std::span<uint8_t> memory) {
+    if (_segmentSized) {
+        return;
+    }
+    _segment.lend(memory);
+    clearLoadSegment();  // may have been used before
 }
 
 std::span<const uint8_t> GroupObjectTableObject::persistenceRecord() const {
@@ -463,7 +475,7 @@ std::span<const uint8_t> GroupObjectTableObject::persistenceRecord() const {
     if (count == 0u) {
         return {};
     }
-    return std::span<const uint8_t>(_segment).first(std::min(_segment.size(), 2u + 2u * count));
+    return std::as_const(_segment).span().first(std::min(_segment.size(), 2u + 2u * count));
 }
 
 void GroupObjectTableObject::restoreLoadSegment(std::span<const uint8_t> record) {
@@ -473,7 +485,7 @@ void GroupObjectTableObject::restoreLoadSegment(std::span<const uint8_t> record)
 }
 
 void GroupObjectTableObject::clearLoadSegment() {
-    std::fill(_segment.begin(), _segment.end(), uint8_t{0});
+    std::fill_n(_segment.data(), _segment.size(), uint8_t{0});
 }
 
 } // namespace objects

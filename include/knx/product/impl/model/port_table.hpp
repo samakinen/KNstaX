@@ -21,6 +21,7 @@
 #pragma once
 
 #include "knx/application/dpt.hpp"
+#include "knx/application/group_object.hpp"
 #include "knx/product/impl/model/endpoint_definition.hpp"
 #include "knx/product/product_api_types.hpp"
 #include "knx/types.hpp"
@@ -112,6 +113,17 @@ constexpr PortDescriptor makePortDescriptor()
         .flags = flags,
         .direction = PortSpecT::direction,
     };
+}
+
+/// The octets the values of these ports' group objects take.
+template <size_t N>
+consteval size_t portValueBytes(const std::array<PortDescriptor, N>& ports)
+{
+    size_t bytes = 0u;
+    for (const auto& port : ports) {
+        bytes += application::groupObjectValueBytes(port.dpt.format);
+    }
+    return bytes;
 }
 
 template <typename PortsTuple>

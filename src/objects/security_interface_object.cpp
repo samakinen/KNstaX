@@ -1097,9 +1097,7 @@ void SecurityInterfaceObject::loadControlReset() {
     _p2pKeyTable.clear();
     _groupKeyTable.clear();
     _zoneKeyTable.clear();
-    if (_goSecurityFlags) {
-        std::fill_n(_goSecurityFlags.get(), _goSecurityFlagsCapacity, uint8_t{0});
-    }
+    std::fill_n(_goSecurityFlags.data(), _goSecurityFlags.size(), uint8_t{0});
     _goSecurityFlagsCount = 0;
     KNX_LOGI("KNX.Security", "Security key tables cleared for load");
 }
@@ -1146,7 +1144,8 @@ SecurityInterfaceObject::TableRef SecurityInterfaceObject::tableRef(SecurityProp
         case SecurityProperty::ZoneKeyTable:
             return ref(_zoneKeyTable, kZoneKeyEntryBytes);
         case SecurityProperty::GoSecurityFlags:
-            return TableRef{_goSecurityFlags.get(), &_goSecurityFlagsCount, _goSecurityFlagsCapacity, 1};
+            return TableRef{_goSecurityFlags.data(), &_goSecurityFlagsCount,
+                            static_cast<uint16_t>(_goSecurityFlags.size()), 1};
         default:
             return TableRef{};
     }
@@ -1243,11 +1242,20 @@ util::Result<void> SecurityInterfaceObject::resizeTable(SecurityProperty prop, u
 }
 
 void SecurityInterfaceObject::setGroupObjectCount(uint16_t count) {
-    if (_goSecurityFlags || count == 0u) {
+    if (count <= _goSecurityFlags.size()) {
         return;
     }
-    _goSecurityFlags = std::make_unique<uint8_t[]>(count);
-    _goSecurityFlagsCapacity = count;
+    auto grown = std::make_unique<uint8_t[]>(count);
+    std::copy_n(_goSecurityFlags.data(), _goSecurityFlagsCount, grown.get());
+    _goSecurityFlags.replace(std::move(grown), count);
+}
+
+void SecurityInterfaceObject::useGoSecurityFlagStorage(std::span<uint8_t> memory) {
+    if (!_goSecurityFlags.empty()) {
+        return;
+    }
+    _goSecurityFlags.lend(memory);
+    std::fill_n(memory.data(), memory.size(), uint8_t{0});  // may have been used before
 }
 
 uint8_t SecurityInterfaceObject::goSecurityFlags(uint16_t number) const {

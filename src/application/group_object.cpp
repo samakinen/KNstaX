@@ -11,6 +11,7 @@
 #include "knx/util/log.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <cmath>
 
 static const char* TAG [[maybe_unused]] = "KNX.GroupObject";
@@ -94,17 +95,28 @@ void GroupObjectStore::reserve(uint16_t objects, size_t valueBytes)
             _dpts.reserve(uncovered);
         }
     }
-    if (objects > _capacity) {
+    if (objects > _entries.size()) {
         std::unique_ptr<GroupObject[]> grown(new GroupObject[objects]);
         for (uint16_t i = 0; i < _count; ++i) {
             grown[i].copyFrom(_entries[i]);
         }
-        _entries = std::move(grown);
-        _capacity = objects;
+        _entries.replace(std::move(grown), objects);
     }
-    if (valueBytes > _pool.capacity()) {
-        _pool.reserve(valueBytes);
+    if (valueBytes > _pool.size()) {
+        auto grown = std::make_unique<uint8_t[]>(valueBytes);
+        std::copy_n(_pool.data(), _poolUsed, grown.get());
+        _pool.replace(std::move(grown), valueBytes);
     }
+}
+
+void GroupObjectStore::useStorage(std::span<GroupObject> objects, std::span<uint8_t> values) noexcept
+{
+    if (_count != 0u) {
+        return;
+    }
+    _entries.lend(objects);
+    _pool.lend(values);
+    _poolUsed = 0u;
 }
 
 void GroupObjectStore::setStaticDpts(const DptDescriptor* first, size_t stride, uint16_t count) noexcept
@@ -168,18 +180,17 @@ void GroupObjectStore::detachStaticDpts()
 
 uint16_t GroupObjectStore::allocateValue(size_t bytes)
 {
-    const size_t offset = _pool.size();
-    if (_pool.capacity() < offset + bytes) {
-        _pool.reserve(offset + bytes);  // exact: the pool is sized from the DPTs, not doubled
-    }
-    _pool.resize(offset + bytes, 0u);
-    return static_cast<uint16_t>(offset);
+    const uint16_t offset = _poolUsed;
+    reserve(0u, offset + bytes);  // exact: the pool is sized from the DPTs, not doubled
+    std::fill_n(_pool.data() + offset, bytes, uint8_t{0});  // may have been used before
+    _poolUsed = static_cast<uint16_t>(offset + bytes);
+    return offset;
 }
 
 uint16_t GroupObjectStore::indexOf(const GroupObject* object) const noexcept
 {
-    if (_entries && object >= _entries.get() && object < _entries.get() + _count) {
-        return static_cast<uint16_t>(object - _entries.get());
+    if (_count != 0u && object >= _entries.data() && object < _entries.data() + _count) {
+        return static_cast<uint16_t>(object - _entries.data());
     }
     return kNoIndex;
 }
@@ -193,7 +204,10 @@ uint8_t GroupObjectStore::policySlot(GroupObject& object)
         return GroupObject::kNoPolicy;
     }
     PolicyState state{};
-    state.lastSentOffset = allocateValue(groupObjectValueBytes(object.dpt().format));
+    state.lastSentOffset = static_cast<uint16_t>(_lastSent.size());
+    const size_t lastSentBytes = _lastSent.size() + groupObjectValueBytes(object.dpt().format);
+    _lastSent.reserve(lastSentBytes);  // exact, like the values
+    _lastSent.resize(lastSentBytes);
     if (_policies.capacity() == _policies.size()) {
         _policies.reserve(_policies.size() + 1u);
     }
@@ -207,8 +221,8 @@ GroupObject* GroupObjectStore::append(const GroupObjectConfig& config)
     if (_count >= kMaxObjects) {
         return nullptr;
     }
-    if (_count == _capacity) {
-        reserve(static_cast<uint16_t>(std::min<size_t>(kMaxObjects, _capacity + 8u)), 0u);
+    if (_count == _entries.size()) {
+        reserve(static_cast<uint16_t>(std::min<size_t>(kMaxObjects, _count + 8u)), 0u);
     }
     // The type is recorded and the object counted first: init() may already
     // need the type (a transmit policy allocates its value copy by it).
@@ -232,7 +246,7 @@ GroupObject* GroupObjectStore::appendCopy(const GroupObject& source)
     }
 
     const auto value = source.getRawValue();
-    std::copy(value.begin(), value.end(), _pool.begin() + object->_valueOffset);
+    std::copy(value.begin(), value.end(), _pool.data() + object->_valueOffset);
     object->_valueLength = static_cast<uint8_t>(value.size());
     object->setBit(GroupObject::kBitValid, source.isValid());
     object->setBit(GroupObject::kBitPending, source.pendingSend());
@@ -240,9 +254,9 @@ GroupObject* GroupObjectStore::appendCopy(const GroupObject& source)
     if (const PolicyState* from = source.policyState(); from != nullptr && from->lastSentValid) {
         if (policySlot(*object) != GroupObject::kNoPolicy) {
             PolicyState& to = _policies[object->_policy];
-            std::copy(source._store->_pool.begin() + from->lastSentOffset,
-                      source._store->_pool.begin() + from->lastSentOffset + from->lastSentLength,
-                      _pool.begin() + to.lastSentOffset);
+            std::copy(source._store->_lastSent.data() + from->lastSentOffset,
+                      source._store->_lastSent.data() + from->lastSentOffset + from->lastSentLength,
+                      _lastSent.data() + to.lastSentOffset);
             to.lastSentLength = from->lastSentLength;
             to.lastSentMs = from->lastSentMs;
             to.lastSentValid = true;
@@ -272,8 +286,9 @@ void GroupObjectStore::clear()
     _count = 0;
     _staticCount = 0;
     _dpts.clear();
-    _pool.clear();
+    _poolUsed = 0;
     _policies.clear();
+    _lastSent.clear();
 }
 
 // ─── GroupObject ─────────────────────────────────────────────────────────────
@@ -364,7 +379,7 @@ util::Result<void> GroupObject::storeValue(std::span<const uint8_t> data)
     if (data.size() > groupObjectValueBytes(dpt().format)) {
         return util::ErrorCode::BufferTooSmall;
     }
-    std::copy(data.begin(), data.end(), _store->_pool.begin() + _valueOffset);
+    std::copy(data.begin(), data.end(), _store->_pool.data() + _valueOffset);
     _valueLength = static_cast<uint8_t>(data.size());
     setBit(kBitValid, true);
 
@@ -463,7 +478,7 @@ bool GroupObject::changedSignificantly(const PolicyState& state) const {
         return true;
     }
     const std::span<const uint8_t> current = getRawValue();
-    const std::span<const uint8_t> last(_store->_pool.data() + state.lastSentOffset, state.lastSentLength);
+    const std::span<const uint8_t> last(_store->_lastSent.data() + state.lastSentOffset, state.lastSentLength);
     // Byte-identical values never count as a change (also the cheapest test).
     if (current.size() == last.size() && std::equal(current.begin(), current.end(), last.begin())) {
         return false;
@@ -523,7 +538,7 @@ void GroupObject::noteTransmitted(uint32_t nowMs) {
         return;
     }
     const auto value = getRawValue();
-    std::copy(value.begin(), value.end(), _store->_pool.begin() + state->lastSentOffset);
+    std::copy(value.begin(), value.end(), _store->_lastSent.data() + state->lastSentOffset);
     state->lastSentLength = static_cast<uint8_t>(value.size());
     state->lastSentValid = true;
     state->lastSentMs = nowMs;

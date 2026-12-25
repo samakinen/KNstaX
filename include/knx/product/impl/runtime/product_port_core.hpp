@@ -109,9 +109,19 @@ public:
 
     // ── Start-up (the shell calls these in this order once the BAU exists) ───
 
-    /// One group object per port, at the port's slot. ResourceUnavailable if the
-    /// group object table hands out a different index.
-    util::Result<void> registerGroupObjects();
+    /// The product's memory for what the device keeps per group object, each
+    /// part sized for exactly one object per port.
+    struct TableMemory {
+        std::span<application::GroupObject> objects;
+        std::span<uint8_t> values;
+        std::span<uint8_t> loadSegment;
+        std::span<uint8_t> securityFlags;  ///< empty without Data Secure
+    };
+
+    /// One group object per port, at the port's slot, in @p memory, which must
+    /// outlive the device. ResourceUnavailable if the group object table hands
+    /// out a different index.
+    util::Result<void> registerGroupObjects(const TableMemory& memory);
     /// Routes bus writes and reads on the group objects to dispatchWrite / prepareRead.
     void wireCallbacks();
     util::Result<void> applyConfiguredGroupAddresses();
