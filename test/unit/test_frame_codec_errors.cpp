@@ -12,6 +12,7 @@
 #include "knx/datalink/frame_codec.hpp"
 #include "knx/datalink/tp1_data_link_layer.hpp"
 #include "knx/application/apci_services.hpp"
+#include "knx/protocol/tpdu_codec.hpp"
 #include "knx/util/result.hpp"
 #include <array>
 #include <cstring>
@@ -381,6 +382,32 @@ void test_multiple_independent_frames(void) {
     TEST_ASSERT_EQUAL(2, decoded2.payload().size());
 }
 
+// A payload that does not fit is refused, and nothing is written past the
+// buffer: it used to be reported as built, over whatever came after it.
+void test_tpdu_too_long_for_its_buffer_is_refused(void) {
+    struct {
+        knx::util::FixedVector<uint8_t, 16> tpdu;
+        std::array<uint8_t, 32> after{};
+    } memory;
+    const std::array<uint8_t, 15> payload{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    const auto tpci = knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData);
+    const knx::application::APCIField apci(0x080);
+    const auto build = [&](size_t octets) {
+        return knx::protocol::buildTpduInPlace(tpci, apci, std::span<const uint8_t>(payload).first(octets),
+                                               memory.tpdu);
+    };
+    TEST_ASSERT_TRUE(build(14).isOk());  // exactly full
+    TEST_ASSERT_EQUAL_UINT32(16u, static_cast<uint32_t>(memory.tpdu.size()));
+
+    const auto result = build(15);
+    TEST_ASSERT_TRUE(result.isError());
+    TEST_ASSERT_TRUE(result.error() == knx::util::ErrorCode::BufferTooSmall);
+    TEST_ASSERT_TRUE(memory.tpdu.empty());
+    for (const uint8_t octet : memory.after) {
+        TEST_ASSERT_EQUAL_UINT8(0u, octet);
+    }
+}
+
 int main() {
     UNITY_BEGIN();
     
@@ -395,6 +422,8 @@ int main() {
     RUN_TEST(test_encode_excessive_data_returns_error);
     RUN_TEST(test_encode_length_field_is_tpdu_minus_one);
     
+    RUN_TEST(test_tpdu_too_long_for_its_buffer_is_refused);
+
     // Decoding error cases
     RUN_TEST(test_decode_null_buffer_returns_error);
     RUN_TEST(test_decode_zero_length_returns_error);

@@ -127,6 +127,11 @@ inline util::Result<void> buildTpduInPlace(TPCIField tpci,
                                            std::span<const uint8_t> payload,
                                            util::FixedVector<uint8_t, N>& out) {
     const size_t needed = tpduLengthFromTpci(tpci, payload.size());
+    if (needed > N) {
+        // resize() stops at the capacity, so it has to be asked first.
+        out.clear();
+        return util::ErrorCode::BufferTooSmall;
+    }
     out.resize(needed);
     auto result = buildTpdu(tpci, apci, payload, std::span<uint8_t>(out.data(), needed));
     if (result.isError()) {

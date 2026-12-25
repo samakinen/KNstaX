@@ -175,6 +175,8 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - A cEMI frame, for example in a KNXnet/IP routing telegram, could make the
   decoder read one octet past the end of the received data. The frame was then
   refused.
+- Sending a value longer than an APDU, for example with `sendGroupValue()`,
+  wrote past the end of a buffer and reported success. It is refused now.
 - Importing a crafted `.knxprod` could read far past the end of the file (host
   tools only).
 - `PID_BACKBONE_KEY` could be read in plain. Keys and password hashes are now
