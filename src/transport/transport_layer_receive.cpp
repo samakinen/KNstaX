@@ -25,7 +25,7 @@ bool isRepeatOfLastAccepted(const ConnectionEntry& entry, uint8_t seqNum) {
 
 } // namespace
 
-void TransportLayer::handleNetworkRx(const datalink::LDataFrame& frame) {
+void TransportLayer::receiveFrame(datalink::LDataFrame& frame) {
     if (!_initialized) {
         return;
     }
@@ -80,30 +80,43 @@ void TransportLayer::handleNetworkRx(const datalink::LDataFrame& frame) {
     } else if (tpciType == protocol::TPCI::NumberedData) {
         const uint8_t seqNum = extractSeqNum(tpci);
         KNX_LOGD(TAG, "Transport TPCI numbered data from 0x%04X seq=%u", remoteAddr.raw, seqNum);
-        handleNumberedData(remoteAddr, seqNum, frame.tpdu, frame.priority);
+        handleNumberedData(remoteAddr, seqNum, std::span<uint8_t>(frame.tpdu.data(), frame.tpdu.size()),
+                           frame.priority);
         return;
     }
 
-    TDataFrame tFrame = convertFromNetwork(frame);
-    tFrame.securityTpci6 = static_cast<uint8_t>(tpdu0 >> 2);
+    TDataIndication indication;
+    indication.service = isGroupAddress(frame.destinationType) ? TDataService::Group : TDataService::Individual;
+    indication.source = frame.source;
+    indication.destination = frame.destination;
+    indication.destinationType = frame.destinationType;
+    indication.standardFrame = frame.standardFrame;
+    indication.repeated = frame.repeated;
+    indication.priority = frame.priority;
+    indication.ackRequested = frame.ackRequested;
+    indication.confirmation = frame.confirmation;
+    indication.hopCount = frame.hopCount;
+    indication.securityTpci6 = static_cast<uint8_t>(tpdu0 >> 2);
+    indication.tpdu = std::span<uint8_t>(frame.tpdu.data(), frame.tpdu.size());
+    deliver(indication);
+}
+
+void TransportLayer::deliver(TDataIndication& frame) {
     if (_rxTransform) {
-        auto rxRes = _rxTransform(tFrame);
-        if (rxRes.isError()) {
-            if (rxRes.error() == util::ErrorCode::FrameConsumed) {
-                // Handled by the transform itself (a KNX Data Secure sync, say),
-                // which is a normal outcome rather than a rejection.
-                return;
+        const auto result = _rxTransform(frame);
+        if (result.isError()) {
+            // FrameConsumed: handled by the transform itself (a KNX Data
+            // Secure sync, say), which is a normal outcome.
+            if (result.error() != util::ErrorCode::FrameConsumed) {
+                KNX_LOGW(TAG, "Transport RX transform rejected frame src=0x%04X dst=0x%04X tpdu=%s",
+                         frame.source.raw, frame.destination.raw, util::formatHexBytes(frame.tpdu).c_str());
             }
-            KNX_LOGW(TAG, "Transport RX transform rejected frame src=0x%04X dst=0x%04X tpdu=%s",
-                     tFrame.source.raw,
-                     tFrame.destination.raw,
-                     util::formatHexBytes(tFrame.tpdu).c_str());
             return;
         }
     }
     const auto* cb = _rxCallback.load(std::memory_order_acquire);
     if (cb) {
-        (*cb)(tFrame);
+        (*cb)(frame);
     }
 }
 
@@ -219,7 +232,7 @@ void TransportLayer::handleDisconnectResponse(const IndividualAddress& remoteAdd
 }
 
 void TransportLayer::handleNumberedData(const IndividualAddress& remoteAddress, uint8_t seqNum,
-                                        std::span<const uint8_t> tpdu, Priority priority) {
+                                        std::span<uint8_t> tpdu, Priority priority) {
     ConnectionEntry* entry = _connectionTable.findConnection(remoteAddress);
     if (!entry || !entry->stateMachine) {
         KNX_LOGW(TAG, "Numbered data from unconnected device 0x%04X - dropped",
@@ -288,36 +301,21 @@ void TransportLayer::handleNumberedData(const IndividualAddress& remoteAddress, 
     entry->lastReceivedSeq = seqNum;
     entry->expectedRxSeq = (entry->expectedRxSeq + 1) & 0x0F;
 
-    TDataFrame tFrame;
-    tFrame.service = TDataService::Connected;
-    tFrame.source = remoteAddress;
-    tFrame.destination = GroupAddress(_ownAddress.raw);
-    tFrame.destinationType = AddressType::Individual;
-    tFrame.sequenceNumber = seqNum;
-    tFrame.tpdu.assign(tpdu);
-    tFrame.securityTpci6 = tpdu.empty() ? 0u : static_cast<uint8_t>(tpdu[0] >> 2);
+    TDataIndication indication;
+    indication.service = TDataService::Connected;
+    indication.source = remoteAddress;
+    indication.destination = GroupAddress(_ownAddress.raw);
+    indication.destinationType = AddressType::Individual;
+    indication.sequenceNumber = seqNum;
+    indication.securityTpci6 = tpdu.empty() ? 0u : static_cast<uint8_t>(tpdu[0] >> 2);
+    indication.tpdu = tpdu;
 
     // Connection-oriented frames carry the ETS download, which on a secure
-    // device is where the secured management traffic lives — so they run
+    // device is where the secured management traffic lives, so they run
     // through the same transform as connectionless ones. The T_ACK above is
     // deliberately already sent: transport-layer acknowledgement is independent
     // of whether the application layer accepts the payload.
-    if (_rxTransform) {
-        auto rxRes = _rxTransform(tFrame);
-        if (rxRes.isError()) {
-            if (rxRes.error() != util::ErrorCode::FrameConsumed) {
-                KNX_LOGW(TAG, "Transport RX transform rejected connected frame src=0x%04X tpdu=%s",
-                         tFrame.source.raw,
-                         util::formatHexBytes(tFrame.tpdu).c_str());
-            }
-            return;
-        }
-    }
-
-    const auto* cb = _rxCallback.load(std::memory_order_acquire);
-    if (cb) {
-        (*cb)(tFrame);
-    }
+    deliver(indication);
 }
 
 void TransportLayer::handleAck(const IndividualAddress& remoteAddress, uint8_t seqNum, bool repeatedFrame) {

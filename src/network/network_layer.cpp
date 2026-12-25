@@ -39,7 +39,7 @@ util::Result<void> NetworkLayer::init(const IndividualAddress& ownAddress) {
     }
     
     _ownAddress = ownAddress;
-    _datalink.setReceiveCallback([this](const datalink::LDataFrame& frame) {
+    _datalink.setReceiveCallback([this](datalink::LDataFrame& frame) {
         handleDlRx(frame);
     });
     _initialized = true;
@@ -94,9 +94,11 @@ util::Result<void> NetworkLayer::beginTransmit(datalink::LDataFrame& frame) {
     }
     applyHopCount(frame);
 
+    // The data link layer encodes the frame into its own buffer, so no copy
+    // waits here. If it refuses, the first pollTransmit() says so.
+    const auto started = _datalink.beginTransmit(frame);
     _txOperation.active = true;
-    _txOperation.started = false;
-    _txOperation.frame = frame;
+    _txOperation.refusal = started.isError() ? started.error() : util::ErrorCode::Success;
     return util::Result<void>::ok();
 }
 
@@ -108,20 +110,16 @@ util::Result<NetworkLayer::TxProgressState> NetworkLayer::pollTransmit() {
         return util::ErrorCode::OperationNotReady;
     }
 
-    if (!_txOperation.started) {
-        auto beginResult = _datalink.beginTransmit(_txOperation.frame);
-        if (beginResult.isError()) {
-            finishTxOperation();
-            const auto error = beginResult.error();
-            if (error == util::ErrorCode::Busy) {
-                return TxProgressState::Busy;
-            }
-            if (error == util::ErrorCode::Timeout) {
-                return TxProgressState::Timeout;
-            }
-            return TxProgressState::TransmissionFailed;
+    if (_txOperation.refusal != util::ErrorCode::Success) {
+        const auto error = _txOperation.refusal;
+        finishTxOperation();
+        if (error == util::ErrorCode::Busy) {
+            return TxProgressState::Busy;
         }
-        _txOperation.started = true;
+        if (error == util::ErrorCode::Timeout) {
+            return TxProgressState::Timeout;
+        }
+        return TxProgressState::TransmissionFailed;
     }
 
     auto progress = _datalink.pollTransmit();
@@ -169,7 +167,7 @@ bool NetworkLayer::isOnSameLine(const IndividualAddress& addr) const {
            _ownAddress.line() == addr.line();
 }
 
-void NetworkLayer::handleDlRx(const datalink::LDataFrame& frame) {
+void NetworkLayer::handleDlRx(datalink::LDataFrame& frame) {
     if (!_initialized) {
         return;
     }

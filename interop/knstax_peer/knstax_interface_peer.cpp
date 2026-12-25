@@ -100,7 +100,8 @@ public:
     void receive(const datalink::LDataFrame& frame)
     {
         if (rx_) {
-            rx_(frame);
+            datalink::LDataFrame lent = frame;
+            rx_(lent);
         }
     }
 

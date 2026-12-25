@@ -27,7 +27,13 @@ static std::unique_ptr<datalink::Tp1DataLinkLayer> dlLayer;
 static std::unique_ptr<network::NetworkLayer> nwLayer;
 static std::unique_ptr<transport::TransportLayer> tpLayer;
 static std::unique_ptr<application::GroupObject> groupObj;
-static std::vector<transport::TDataFrame> receivedTransport;
+struct ReceivedFrame : transport::TFrameInfo {  // a copy: the indication is only lent
+    explicit ReceivedFrame(const transport::TDataIndication& f)
+        : transport::TFrameInfo(f), tpdu(f.tpdu.begin(), f.tpdu.end()) {}
+    std::span<const uint8_t> payload() const { return std::span<const uint8_t>(tpdu).subspan(2); }
+    std::vector<uint8_t> tpdu;
+};
+static std::vector<ReceivedFrame> receivedTransport;
 
 static void drainSentFrames() {
     std::vector<uint8_t> tmp;
@@ -59,8 +65,8 @@ void setUp(void) {
     groupObj = std::make_unique<application::GroupObject>(cfg);
 
     // Transport callback pushes frames and updates the group object
-    tpLayer->setReceiveCallback([](const transport::TDataFrame& frame) {
-        receivedTransport.push_back(frame);
+    tpLayer->setReceiveCallback([](const transport::TDataIndication& frame) {
+        receivedTransport.emplace_back(frame);
         // Feed into application object
         TEST_ASSERT_TRUE(groupObj->receiveValue(frame.payload()).isOk());
     });

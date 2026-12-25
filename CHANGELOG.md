@@ -73,6 +73,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
   `SecurityInterfaceObject::getFailureCount()`, `getLastFailure()` and
   `getLastFailureSource()` gave way to `failureCount(type)` and
   `failureLog()`.
+- **Telegrams are no longer copied from layer to layer.** That frees up to
+  560 octets of RAM and more of the stack, above all with Data Secure. The
+  transport layer's callback gets a `TDataIndication` and the data link layer's
+  an `LDataFrame&`, both lent for the call: copy what you keep. The transforms
+  are `TxTransform` and `RxTransform`.
 - One error type, `util::ErrorCode`, in every `Result`.
 - **Datapoint types are C++ types**, `application::dpt::Temperature`. A port
   names only that, and its value type follows: drop the value type argument of

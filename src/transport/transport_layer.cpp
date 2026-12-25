@@ -70,8 +70,8 @@ util::Result<void> TransportLayer::init(const IndividualAddress& ownAddress) {
         return tableInit;
     }
 
-    _network.setReceiveCallback([this](const datalink::LDataFrame& frame) {
-        handleNetworkRx(frame);
+    _network.setReceiveCallback([this](datalink::LDataFrame& frame) {
+        receiveFrame(frame);
     });
     _initialized = true;
 
@@ -110,37 +110,12 @@ void TransportLayer::setReceiveCallback(TDataCallback callback) {
     }
 }
 
-void TransportLayer::setTxTransform(TDataTransform transform) {
+void TransportLayer::setTxTransform(TxTransform transform) {
     _txTransform = std::move(transform);
 }
 
-void TransportLayer::setRxTransform(TDataTransform transform) {
+void TransportLayer::setRxTransform(RxTransform transform) {
     _rxTransform = std::move(transform);
-}
-
-TDataFrame TransportLayer::convertFromNetwork(const datalink::LDataFrame& nFrame) {
-    TDataFrame tFrame;
-    
-    tFrame.source = nFrame.source;
-    tFrame.destination = nFrame.destination;
-    tFrame.destinationType = nFrame.destinationType;
-    tFrame.tpdu = nFrame.tpdu;
-
-    tFrame.standardFrame = nFrame.standardFrame;
-    tFrame.repeated = nFrame.repeated;
-    tFrame.priority = nFrame.priority;
-    tFrame.ackRequested = nFrame.ackRequested;
-    tFrame.confirmation = nFrame.confirmation;
-    tFrame.hopCount = nFrame.hopCount;
-    
-    // Determine service type
-    if (isGroupAddress(tFrame.destinationType)) {
-        tFrame.service = TDataService::Group;
-    } else {
-        tFrame.service = TDataService::Individual;
-    }
-    
-    return tFrame;
 }
 
 } // namespace transport

@@ -244,7 +244,8 @@ struct LDataFrame {
  *
  * The `frame` reference is only valid for the duration of the callback.
  */
-using LDataCallback = util::InplaceFunction<void(const LDataFrame& frame), ::knx::config::callbackBytes(64)>;
+/// The frame is lent for the call and may be changed: it is used no further.
+using LDataCallback = util::InplaceFunction<void(LDataFrame& frame), ::knx::config::callbackBytes(64)>;
 
 /**
  * @brief TP1 Data Link Layer Configuration

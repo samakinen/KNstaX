@@ -43,6 +43,8 @@ public:
         return nFrame;
     }
     
+    datalink::Tp1DataLinkLayer& dataLink() { return _mockDatalink; }
+
     void clearSentFrames() {
         _mockDatalink.clearSentFrames();
     }

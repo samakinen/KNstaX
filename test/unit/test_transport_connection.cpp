@@ -22,7 +22,13 @@ using namespace knx::transport;
 static std::unique_ptr<knx::mocks::MockNetworkLayer> nw;
 static std::unique_ptr<TransportLayer> tl;
 
-static std::vector<TDataFrame> rx;
+/// A copy of a received frame: the indication itself is only lent.
+struct ReceivedFrame : TFrameInfo {
+    explicit ReceivedFrame(const TDataIndication& f) : TFrameInfo(f), tpdu(f.tpdu.begin(), f.tpdu.end()) {}
+    std::span<const uint8_t> payload() const { return std::span<const uint8_t>(tpdu).subspan(2); }
+    std::vector<uint8_t> tpdu;
+};
+static std::vector<ReceivedFrame> rx;
 
 static datalink::LDataFrame makeNFrame(uint16_t src, uint16_t dst, std::span<const uint8_t> tpdu) {
     datalink::LDataFrame f;
@@ -65,8 +71,8 @@ void setUp(void) {
 
     auto initRes = tl->init(IndividualAddress(1, 1, 10));
     TEST_ASSERT_TRUE(initRes.isOk());
-    tl->setReceiveCallback([](const TDataFrame& f) {
-        rx.push_back(f);
+    tl->setReceiveCallback([](const TDataIndication& f) {
+        rx.emplace_back(f);
     });
 
     nw->clearSentFrames();
@@ -277,7 +283,7 @@ void test_FrameWithoutReceiveCallbackIsDropped(void) {
     TEST_ASSERT_EQUAL_UINT32(0, rx.size());
 
     // Nothing is kept: a callback installed later sees only later frames.
-    tl->setReceiveCallback([](const TDataFrame& frame) { rx.push_back(frame); });
+    tl->setReceiveCallback([](const TDataIndication& frame) { rx.emplace_back(frame); });
     TEST_ASSERT_EQUAL_UINT32(0, rx.size());
 }
 
@@ -857,6 +863,74 @@ void test_RepeatOfNakdFrameIsDeliveredNotTreatedAsDuplicate(void) {
     TEST_ASSERT_EQUAL_UINT32(3, rx.size());
 }
 
+/// An open connection to @p remote, accepted from it; nothing sent yet.
+static ConnectionIndex openConnectionFrom(const IndividualAddress& remote) {
+    const uint8_t connect[] = {static_cast<uint8_t>(knx::protocol::TPCIControl::Connect)};
+    tl->handleNetworkRx(makeNFrame(remote.raw, 0x110A, connect));
+    nw->clearSentFrames();
+    TEST_ASSERT_TRUE(tl->isConnected(ConnectionIndex(0)));
+    return ConnectionIndex(0);
+}
+
+// A stepped send keeps its data in the connection, for the repetition: other
+// data for the same connection has to wait, and the repetition is the frame.
+void test_SteppedConnectedSendKeepsItsDataForTheRepetition(void) {
+    const IndividualAddress remote(0x1114);
+    const ConnectionIndex index = openConnectionFrom(remote);
+    tl->processRetransmissions(1000u);
+
+    TEST_ASSERT_TRUE(tl->beginSendConnectedData(index, {0x11, 0x22, 0x33}).isOk());
+    TEST_ASSERT_TRUE(tl->sendConnectedData(index, {0x44}).error() == util::ErrorCode::Busy);
+    TDataFrame other;
+    other.service = TDataService::Connected;
+    other.source = IndividualAddress(1, 1, 10);
+    other.destination = GroupAddress(remote.raw);
+    other.destinationType = AddressType::Individual;
+    other.tpdu.assign({0x03, 0xD6, 0x99});
+    TEST_ASSERT_TRUE(tl->sendFrame(other).error() == util::ErrorCode::Busy);
+
+    TEST_ASSERT_TRUE(tl->pollConnectedDataSend().value() == util::OperationProgressState::Success);
+    const datalink::LDataFrame sent = nw->getLastSentFrame();
+    const std::vector<uint8_t> expected{0x40, 0x00, 0x11, 0x22, 0x33};
+    TEST_ASSERT_TRUE(std::vector<uint8_t>(sent.tpdu.begin(), sent.tpdu.end()) == expected);
+
+    nw->clearSentFrames();
+    tl->processRetransmissions(1000u + constants::timing::ACK_TIMEOUT_MS + 1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, nw->getSentFrameCount());
+    const datalink::LDataFrame repeated = nw->getLastSentFrame();
+    TEST_ASSERT_TRUE(std::vector<uint8_t>(repeated.tpdu.begin(), repeated.tpdu.end()) == expected);
+}
+
+// The data link layer takes a stepped frame at once; when it cannot, the
+// first poll says so, as it did when the frame waited for that poll.
+void test_SteppedSendRefusedByTheLinkIsReportedByThePoll(void) {
+    datalink::LDataFrame frame = makeNFrame(0x110A, 0x1114, std::vector<uint8_t>{0x03, 0x00});
+    TEST_ASSERT_TRUE(nw->beginTransmit(frame).isOk());
+    // The link is busy with it now; a second network layer over it is refused.
+    network::NetworkLayer second(nw->dataLink());
+    TEST_ASSERT_TRUE(second.init(IndividualAddress(1, 1, 10)).isOk());
+    TEST_ASSERT_TRUE(second.beginTransmit(frame).isOk());
+    TEST_ASSERT_TRUE(second.pollTransmit().value() == util::OperationProgressState::Busy);
+    TEST_ASSERT_TRUE(second.pollTransmit().error() == util::ErrorCode::OperationNotReady);
+    TEST_ASSERT_TRUE(nw->pollTransmit().value() == util::OperationProgressState::Success);
+}
+
+// A coupler delivers a frame locally and then forwards it, so what the layers
+// above do to the TPDU they were lent must not reach the frame.
+void test_LocalDeliveryLeavesTheFrameAsItWas(void) {
+    tl->setReceiveCallback([](const TDataIndication& f) {
+        for (uint8_t& octet : f.tpdu) octet = 0xEE;
+        rx.emplace_back(f);
+    });
+    const std::vector<uint8_t> tpdu{0x00, 0x81};
+    datalink::LDataFrame frame = makeNFrame(0x1114, 0x0901, tpdu);
+    frame.destinationType = AddressType::Group;
+    nw->deliverLocalFrame(frame);
+    TEST_ASSERT_EQUAL_UINT32(1u, rx.size());
+    TEST_ASSERT_EQUAL_HEX8(0xEE, rx.front().tpdu[1]);
+    TEST_ASSERT_TRUE(std::vector<uint8_t>(frame.tpdu.begin(), frame.tpdu.end()) == tpdu);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_ConnectionTimeoutSendsDisconnect);
@@ -884,5 +958,8 @@ int main(void) {
     RUN_TEST(test_InstalledClockRetransmitsFromBackgroundWork);
     RUN_TEST(test_NumberedDataWithoutConnectionIsDroppedNotRefused);
     RUN_TEST(test_ConnectionWorksAfterDroppedNumberedData);
+    RUN_TEST(test_SteppedConnectedSendKeepsItsDataForTheRepetition);
+    RUN_TEST(test_SteppedSendRefusedByTheLinkIsReportedByThePoll);
+    RUN_TEST(test_LocalDeliveryLeavesTheFrameAsItWas);
     return UNITY_END();
 }

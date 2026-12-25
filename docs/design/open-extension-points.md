@@ -40,8 +40,35 @@ opens the medium, so that queue was never used outside tests; it cost
   buffer that absorbs bursts is the MAC layer's (`KNX_TP1_RX_QUEUE_FRAMES`),
   which can also answer BUSY.
 
-The remaining copies (MAC ring, data link, transport) are the zero-copy work
-that waits for a bus-tested base.
+**Followed by the rest of the frame path (25 December 2026).** Where a telegram
+is stored now:
+
+| Direction | Buffer | Why it stays |
+|---|---|---|
+| In | MAC ring | absorbs bursts, written by the medium |
+| In | `Tp1DataLinkLayer::_rxFrame` | the decoded frame; every layer above works in it |
+| In | the last frame, for comparison | duplicate suppression (03/02/02 §2.3) |
+| Out | `ASendPipeline::_sendOperation.frame` | an application retry; secured afresh, so the plain form is needed |
+| Out | `Tp1DataLinkLayer::_txOperation.buffer` | the encoded frame, for the medium's repetitions |
+| Out | `ConnectionEntry::pendingData` | T_Data_Connected until its T_ACK |
+
+- **In.** `LDataCallback` lends the frame (`LDataFrame&`), and `TDataIndication`
+  and `ADataFrame` are views of its TPDU. The Secure Application Layer decrypts
+  over the received octets once they are verified, and the APCI's data bits are
+  unmasked in place. A callback that keeps a frame copies it. Nothing can be
+  received into the buffer meanwhile: a nested receive answers Busy.
+- **The coupler** delivers a frame locally and then forwards it, so
+  `NetworkLayer::deliverLocalFrame()` hands up a copy.
+- **Out.** A stepped send is encoded by `beginTransmit()` at once, not at the
+  first poll, so the network layer keeps no frame; a refusal is still reported
+  by that poll. The TX transform writes the secured TPDU into the frame of the
+  layer below. `beginSendConnectedData()` keeps its data in the connection, and
+  other sends on that connection answer Busy until it is out.
+
+Permanent RAM of the network and transport layers: 56 octets less with 15-octet
+APDUs (Cortex-M3), 560 with 254 (64-bit host). On the stack, the two Data
+Secure hooks alone took 344 and 352 octets on `tp1-small`; they take 64 and 72.
+Flash: +178 octets on `tp1-small`, -40 with Data Secure.
 
 ## 3. Datapoint types
 

@@ -720,7 +720,7 @@ bool decodePropertyExtHeader(const ADataFrame& frame, size_t minimumLength, Prop
     if (frame.data.size() < minimumLength) {
         return false;
     }
-    header = PropertyExtHeader::decode(frame.data.span());
+    header = PropertyExtHeader::decode(frame.data);
     return true;
 }
 } // namespace

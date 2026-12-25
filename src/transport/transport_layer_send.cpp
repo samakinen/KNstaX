@@ -13,7 +13,6 @@ namespace transport {
 util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
                                                        datalink::LDataFrame& nFrame,
                                                        ConnectedTxCommit& commit) {
-    TDataFrame work = frame;
     commit = ConnectedTxCommit{};
 
     // Resolve the connection's TX sequence number before the transform runs:
@@ -22,36 +21,49 @@ util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
     // and NOTE 15, which calls this out as the awkward part of a device-side
     // implementation).
     ConnectionEntry* connection = nullptr;
-    if (work.service == TDataService::Connected
-            && work.destinationType == AddressType::Individual
-            && !work.tpdu.empty()) {
-        ConnectionEntry* candidate = _connectionTable.findConnection(IndividualAddress(work.destination.raw));
+    TFrameInfo info = frame;
+    if (frame.service == TDataService::Connected
+            && frame.destinationType == AddressType::Individual
+            && !frame.tpdu.empty()) {
+        ConnectionEntry* candidate = _connectionTable.findConnection(IndividualAddress(frame.destination.raw));
         if (candidate && candidate->stateMachine
                 && candidate->stateMachine->state() == ConnectionState::Connected) {
             connection = candidate;
-            work.securityTpci6 = static_cast<uint8_t>(
-                protocol::TPCIField::create(protocol::TPCI::NumberedData,
-                                            connection->sequenceNumber & 0x0Fu).raw >> 2);
+            info.securityTpci6 = connectedTxTpci6(candidate->remoteAddress);
         }
     }
+    if (connection != nullptr && _connectedSendOperation.active
+            && _connectedSendOperation.connectionIndex == connection->index) {
+        // Its data waits in the connection for the outcome of the send.
+        return util::ErrorCode::Busy;
+    }
 
+    // The TPDU goes straight into the frame of the layer below: as it is, or
+    // written there by the transform.
+    size_t transformed = 0;
     if (_txTransform) {
-        auto txRes = _txTransform(work);
-        if (txRes.isError()) {
-            return txRes.error();
+        nFrame.tpdu.resize(nFrame.tpdu.capacity());
+        const auto result = _txTransform(info, frame.tpdu, std::span<uint8_t>(nFrame.tpdu.data(), nFrame.tpdu.size()));
+        if (result.isError()) {
+            return result.error();
         }
+        transformed = result.value();
+    }
+    if (transformed != 0u) {
+        nFrame.tpdu.resize(transformed);
+    } else {
+        nFrame.tpdu = frame.tpdu;
     }
 
-    nFrame.source = work.source;
-    nFrame.destination = work.destination;
-    nFrame.destinationType = work.destinationType;
-    nFrame.tpdu = work.tpdu;
-    nFrame.standardFrame = work.standardFrame;
-    nFrame.repeated = work.repeated;
-    nFrame.priority = work.priority;
-    nFrame.ackRequested = work.ackRequested;
-    nFrame.confirmation = work.confirmation;
-    nFrame.hopCount = work.hopCount;
+    nFrame.source = frame.source;
+    nFrame.destination = frame.destination;
+    nFrame.destinationType = frame.destinationType;
+    nFrame.standardFrame = frame.standardFrame;
+    nFrame.repeated = frame.repeated;
+    nFrame.priority = frame.priority;
+    nFrame.ackRequested = frame.ackRequested;
+    nFrame.confirmation = frame.confirmation;
+    nFrame.hopCount = frame.hopCount;
 
     // T_Data_Connected: the application layer always builds the TPDU with
     // UnnumberedData, so the transport layer rewrites the TPCI to NumberedData
@@ -64,22 +76,14 @@ util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
     // and ETS's IA-programming final check reads the device descriptor with a
     // connectionless A_DeviceDescriptor_Read — answering it on the connection
     // (and burning a SeqNoSend) leaves that check unanswered.
-    if (connection != nullptr && !work.tpdu.empty()) {
+    if (connection != nullptr) {
         ConnectionEntry* conn = connection;
-        const uint8_t tpdu0 = work.tpdu[0];
-        const uint8_t tpdu1 = work.tpdu.size() > 1u ? work.tpdu[1] : 0u;
-        const auto header = protocol::unpackTpduHeader(tpdu0, tpdu1);
-        const size_t payloadStart = work.tpdu.size() >= 2u ? 2u : work.tpdu.size();
-        const std::span<const uint8_t> payload(work.tpdu.data() + payloadStart,
-                                               work.tpdu.size() - payloadStart);
-        auto buildResult = protocol::buildTpduInPlace(
-            protocol::TPCIField::create(protocol::TPCI::NumberedData, conn->sequenceNumber & 0x0Fu),
-            header.apci,
-            payload,
-            nFrame.tpdu);
-        if (buildResult.isError()) {
-            return buildResult.error();
+        if (nFrame.tpdu.size() < 2u) {
+            nFrame.tpdu.resize(2u);
         }
+        const auto apci = protocol::unpackTpduHeader(nFrame.tpdu[0], nFrame.tpdu[1]).apci;
+        protocol::packTpduHeader(protocol::TPCIField::create(protocol::TPCI::NumberedData, conn->sequenceNumber & 0x0Fu),
+                                 apci, nFrame.tpdu[0], nFrame.tpdu[1]);
         // SeqNoSend is not advanced here: 03/03/04 ties the increment to the
         // frame actually going out, and this frame has not reached the network
         // layer yet. The caller commits it once the send succeeds.
@@ -88,9 +92,9 @@ util::Result<void> TransportLayer::buildNetworkTxFrame(const TDataFrame& frame,
 
         conn->pendingSeq = conn->sequenceNumber & 0x0Fu;
         conn->pendingRetransmission = true;
-        conn->pendingApciRaw = header.apci.raw;
-        conn->pendingPriority = work.priority;
-        (void)conn->pendingData.assign(payload);
+        conn->pendingApciRaw = apci.raw;
+        conn->pendingPriority = frame.priority;
+        (void)conn->pendingData.assign(std::span<const uint8_t>(nFrame.tpdu.data(), nFrame.tpdu.size()).subspan(2));
         conn->retransmitCount = 0;
         conn->lastTxTimeMs = nowMs();
         conn->retransmitTimeoutMs = constants::timing::ACK_TIMEOUT_MS;
@@ -426,6 +430,9 @@ util::Result<void> TransportLayer::sendConnectedData(ConnectionIndex connectionI
         KNX_LOGW(TAG, "Connection %d has pending data awaiting ACK", connectionIndex.value());
         return util::ErrorCode::ResourceUnavailable;
     }
+    if (_connectedSendOperation.active && _connectedSendOperation.connectionIndex == connectionIndex) {
+        return util::ErrorCode::Busy;
+    }
 
     uint8_t seqNum = entry->sequenceNumber & 0x0F;
 
@@ -511,10 +518,12 @@ util::Result<void> TransportLayer::beginSendConnectedData(ConnectionIndex connec
     _connectedSendOperation.active = true;
     _connectedSendOperation.connectionIndex = connectionIndex;
     _connectedSendOperation.sequenceNumber = seqNum;
-    if (!_connectedSendOperation.payload.assign(data)) {
-        finishConnectedSendOperation();
-        return util::ErrorCode::InvalidParameter;
-    }
+    // Kept where a repetition will read it. It counts as pending once the
+    // frame is out (pendingRetransmission); no other send of this connection
+    // gets in between (buildNetworkTxFrame, and the check above). It fits:
+    // the frame was built from it.
+    entry->pendingRetransmission = false;
+    (void)entry->pendingData.assign(data);
     return util::Result<void>::ok();
 }
 
@@ -544,7 +553,6 @@ util::Result<TransportLayer::ConnectedSendProgressState> TransportLayer::pollCon
                 return util::ErrorCode::OperationFailed;
             }
 
-            entry->pendingData = _connectedSendOperation.payload;
             entry->pendingApciRaw = 0;
             entry->pendingPriority = entry->priority;
             entry->pendingSeq = _connectedSendOperation.sequenceNumber;

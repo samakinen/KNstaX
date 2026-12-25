@@ -49,7 +49,7 @@ struct ADataFrame {
     IndividualAddress source;      ///< Source individual address
     GroupAddress destination;      ///< Destination address (group or individual)
     APCIService service;            ///< APCI service code
-    util::FixedVector<uint8_t, config::MAX_APDU_LENGTH> data; ///< Service data payload (bounded)
+    std::span<const uint8_t> data; ///< Service data, in the receive buffer: valid while the frame is handled
     AddressType destinationType;    ///< Destination address type
     /// Low 6 bits of the APCI. Most services leave them zero, but some encode a
     /// parameter there — A_Restart puts restart_type in bit 0 — and masking to

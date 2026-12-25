@@ -245,7 +245,7 @@ public:
 
 private:
     /// Decode, filter and route one frame from the transport layer.
-    void handleTransportRx(const transport::TDataFrame& frame);
+    void handleTransportRx(const transport::TDataIndication& frame);
 
     /**
      * @brief Access Policy gate applied to every inbound service (03/4/1 §6.2).

@@ -27,7 +27,7 @@ namespace network {
  * @brief N_Data.ind: a received frame for this device, as the data link layer
  *        delivered it. Valid during the call only.
  */
-using NDataCallback = util::InplaceFunction<void(const datalink::LDataFrame&), ::knx::config::callbackBytes(64)>;
+using NDataCallback = util::InplaceFunction<void(datalink::LDataFrame&), ::knx::config::callbackBytes(64)>;
 
 /**
  * @brief Network layer
@@ -105,7 +105,12 @@ public:
      * received frame would, so the coupler does not have to know which group
      * addresses the device subscribes to.
      */
-    void deliverLocalFrame(const datalink::LDataFrame& frame) { handleDlRx(frame); }
+    void deliverLocalFrame(const datalink::LDataFrame& frame) {
+        // The layers above work in the frame they get, and a coupler goes on
+        // to forward this one.
+        datalink::LDataFrame copy = frame;
+        handleDlRx(copy);
+    }
 
     /**
      * @brief Check if this device is on the same area
@@ -127,8 +132,8 @@ private:
     
     struct TxOperationState {
         bool active{false};
-        bool started{false};
-        datalink::LDataFrame frame;
+        /// Why the data link layer did not take the frame, for pollTransmit().
+        util::ErrorCode refusal{util::ErrorCode::Success};
     };
     TxOperationState _txOperation{};
 
@@ -136,7 +141,7 @@ private:
     void finishTxOperation();
     
     // Data link callback handler
-    void handleDlRx(const datalink::LDataFrame& frame);
+    void handleDlRx(datalink::LDataFrame& frame);
     
 };
 

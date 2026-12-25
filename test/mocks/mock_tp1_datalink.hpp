@@ -104,7 +104,8 @@ public:
 
     void injectRxFrame(const datalink::LDataFrame& frame) {
         if (_rxCallback) {
-            _rxCallback(frame);
+            datalink::LDataFrame lent = frame;
+            _rxCallback(lent);
         }
     }
 

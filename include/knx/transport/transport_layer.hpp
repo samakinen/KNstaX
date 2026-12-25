@@ -41,30 +41,28 @@ enum class TDataService {
     Connected,   // T_Data_Connected - point-to-point on an open connection
 };
 
-/**
- * @brief T_Data frame structure
- */
-struct TDataFrame {
+/// What a T_Data frame is besides its TPDU.
+struct TFrameInfo {
     // On RX: which transport service the frame arrived on. On TX: which one to
     // send it with — Connected is the only value that makes the transport layer
     // rewrite the TPCI to T_Data_Connected and put the frame on the connection.
     // 03/03/04 §5: connectionless services are mapped independently of the
     // connection state machine, so an answer to a T_Data_Individual request
     // must go back as T_Data_Individual even while a connection is open.
-    TDataService service;          // Service type
-    IndividualAddress source;      // Source address
+    TDataService service{TDataService::Group};
+    IndividualAddress source{0};   // Source address
     GroupAddress destination;      // Destination (interpreted by destinationType)
-    AddressType destinationType;   // Destination address type
+    AddressType destinationType{AddressType::Group};
 
     // L_Data metadata (required for secure context derivation)
-    bool standardFrame;            // True for standard, false for extended
-    bool repeated;                 // Repeat flag
-    Priority priority;             // Message priority
-    bool ackRequested;             // Acknowledge requested
-    bool confirmation;             // Confirmation (0=error, 1=success)
-    uint8_t hopCount;              // Hop count
+    bool standardFrame{true};      // True for standard, false for extended
+    bool repeated{false};          // Repeat flag
+    Priority priority{Priority::Low};
+    bool ackRequested{true};       // Acknowledge requested
+    bool confirmation{false};      // Confirmation (0=error, 1=success)
+    uint8_t hopCount{6};           // Hop count
     
-    uint8_t sequenceNumber;        // Sequence number (for connected mode)
+    uint8_t sequenceNumber{0};     // Sequence number (for connected mode)
 
     // The six TPCI bits the frame carries on the wire, as needed by KNX Data
     // Secure: the CCM block B0 binds TPCI/APCISec (03/03/07 Figure 101), so a
@@ -72,62 +70,55 @@ struct TDataFrame {
     // TPCI it will actually carry. The transport layer resolves the connection's
     // sequence number into this field *before* the TX transform runs; on RX it
     // is filled from the received TPDU.
-    uint8_t securityTpci6;
+    uint8_t securityTpci6{0};
 
     // On RX: how the S-AL found the frame protected, filled in by the RX
     // transform when it unwraps an S-A_Data PDU. A frame that arrived in plain
     // keeps the all-false default, and so does every frame in a build without
     // KNX Secure. Unused on TX.
     RequestSecurity security{};
+};
 
+/// A T_Data frame to send.
+struct TDataFrame : TFrameInfo {
     util::FixedVector<uint8_t, config::MAX_TPDU_LENGTH> tpdu;
-    
-    TDataFrame() 
-        : service(TDataService::Group)
-        , source(0)
-        , destination()
-        , destinationType(AddressType::Group)
-        , standardFrame(true)
-        , repeated(false)
-        , priority(Priority::Low)
-        , ackRequested(true)
-        , confirmation(false)
-        , hopCount(6)
-        , sequenceNumber(0)
-        , securityTpci6(0)
-    {}
+};
 
-    protocol::TPCIField tpci() const {
-        if (tpdu.size() < 2) return protocol::TPCIField(0);
-        return knx::protocol::unpackTpduHeader(tpdu[0], tpdu[1]).tpci;
-    }
-
-    application::APCIField apci() const {
-        if (tpdu.size() < 2) return application::APCIField(0);
-        return knx::protocol::unpackTpduHeader(tpdu[0], tpdu[1]).apci;
-    }
+/**
+ * @brief A received T_Data frame.
+ *
+ * The TPDU is not copied on its way up: it stays in the data link layer's
+ * receive buffer, which is the receiver's until its callback returns. The
+ * layers above rewrite it where it is (decryption, the APCI's data bits), so
+ * whoever wants to keep it copies it.
+ */
+struct TDataIndication : TFrameInfo {
+    std::span<uint8_t> tpdu;
 
     std::span<const uint8_t> payload() const {
         if (tpdu.size() < 2) return {};
-        return std::span<const uint8_t>(tpdu).subspan(2);
+        return tpdu.subspan(2);
     }
 };
 
 /**
  * @brief Transport layer callback
  */
-using TDataCallback = util::InplaceFunction<void(const TDataFrame&), ::knx::config::callbackBytes(64)>;
+using TDataCallback = util::InplaceFunction<void(const TDataIndication&), ::knx::config::callbackBytes(64)>;
 
 /**
- * @brief Optional in-place frame transform hook
+ * @brief Hooks between the transport layer and the medium (KNX Data Secure)
  *
- * Used to inject processing between application/transport and the medium
- * (e.g., KNX Secure wrapping/unwrapping) without coupling TransportLayer to
- * higher-level components.
+ * They keep the transport layer free of what is above it. An error drops the
+ * frame.
  *
- * Return an error Result to drop/abort the frame.
+ * The TX hook writes the TPDU to send into @p out and returns its length, or 0
+ * to send @p tpdu as it is. The RX hook replaces the TPDU where it is.
  */
-using TDataTransform = util::InplaceFunction<util::Result<void>(TDataFrame&), ::knx::config::callbackBytes(64)>;
+using TxTransform = util::InplaceFunction<util::Result<size_t>(const TFrameInfo& frame, std::span<const uint8_t> tpdu,
+                                                               std::span<uint8_t> out),
+                                          ::knx::config::callbackBytes(64)>;
+using RxTransform = util::InplaceFunction<util::Result<void>(TDataIndication&), ::knx::config::callbackBytes(64)>;
 
 /**
  * @brief Monotonic millisecond clock for the connection-oriented timers
@@ -210,14 +201,14 @@ public:
      * @thread_safety NOT thread-safe - should be called during initialization
      * @note Transform is called while holding internal locks - avoid blocking operations
      */
-    void setTxTransform(TDataTransform transform);
+    void setTxTransform(TxTransform transform);
 
     /**
      * @brief Set optional RX transform (applied before delivering to upper layer)
      * @thread_safety NOT thread-safe - should be called during initialization
      * @note Transform is called while holding internal locks - avoid blocking operations
      */
-    void setRxTransform(TDataTransform transform);
+    void setRxTransform(RxTransform transform);
     
     // Connection-oriented services
     
@@ -301,7 +292,10 @@ public:
     util::Result<ControlSendProgressState> pollProcessRetransmissions();
 
     // For testing - make handleNetworkRx accessible
-    void handleNetworkRx(const datalink::LDataFrame& frame);
+    void handleNetworkRx(const datalink::LDataFrame& frame) {
+        datalink::LDataFrame copy = frame;
+        receiveFrame(copy);
+    }
     
     // For testing - TPCI extraction utilities
     static protocol::TPCI extractTPCI(protocol::TPCIField tpci) { return tpci.type(); }
@@ -327,8 +321,8 @@ private:
     IndividualAddress _ownAddress;
     std::atomic<const TDataCallback*> _rxCallback;
     TDataCallback _rxCallbackStorage;
-    TDataTransform _txTransform;
-    TDataTransform _rxTransform;
+    TxTransform _txTransform;
+    RxTransform _rxTransform;
     bool _initialized;
 
     // Fallback timebase for the connected-mode timers (ms), used when no clock
@@ -347,8 +341,7 @@ private:
     struct ConnectedSendOperationState {
         bool active{false};
         ConnectionIndex connectionIndex{ConnectionIndex::invalid()};
-        uint8_t sequenceNumber{0};
-        util::FixedVector<uint8_t, config::MAX_APDU_LENGTH> payload;
+        uint8_t sequenceNumber{0};  // the data is in the connection's pendingData
     };
     ConnectedSendOperationState _connectedSendOperation{};
 
@@ -394,8 +387,10 @@ private:
     /// Action A6 for a connection still in the table: send T_Disconnect and remove it.
     void closeConnectionWithDisconnect(ConnectionEntry& entry);
     
-    // Helper to convert N_Data to T_Data
-    TDataFrame convertFromNetwork(const datalink::LDataFrame& nFrame);
+    /// A frame from the network layer, lent for the call.
+    void receiveFrame(datalink::LDataFrame& frame);
+    /// Undo the security, then hand the frame to the receive callback.
+    void deliver(TDataIndication& frame);
     
     // Connection-oriented frame handlers. Handlers taking a Priority mirror the
     // received frame's priority into the connection so responses use the same one.
@@ -405,7 +400,7 @@ private:
     void handleDisconnectRequest(const IndividualAddress& remoteAddress);
     void handleDisconnectResponse(const IndividualAddress& remoteAddress);
     void handleNumberedData(const IndividualAddress& remoteAddress, uint8_t seqNum,
-                            std::span<const uint8_t> tpdu, Priority priority);
+                            std::span<uint8_t> tpdu, Priority priority);
     void handleAck(const IndividualAddress& remoteAddress, uint8_t seqNum, bool repeatedFrame = false);
     void handleNak(const IndividualAddress& remoteAddress, uint8_t seqNum);
 

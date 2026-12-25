@@ -83,7 +83,7 @@ BusAccessUnit::TransmissionOutcome toBauTransmissionOutcome(const application::A
 
 #if KNX_SECURE_ENABLED
 /// Translate a transport frame into the identity the S-AL binds into CCM.
-security::SecureFrameInfo secureFrameInfo(const transport::TDataFrame& frame)
+security::SecureFrameInfo secureFrameInfo(const transport::TFrameInfo& frame)
 {
     security::SecureFrameInfo info;
     info.source = frame.source;
@@ -814,35 +814,23 @@ void BusAccessStackPort::configureSecurity()
         return transport->sendFrame(frame);
     });
 
-    _transport->setTxTransform([this](transport::TDataFrame& frame) -> util::Result<void> {
-        if (!_secureAl || frame.tpdu.size() < 2) {
-            return util::Result<void>::ok();
+    _transport->setTxTransform([this](const transport::TFrameInfo& frame, std::span<const uint8_t> tpdu,
+                                      std::span<uint8_t> out) -> util::Result<size_t> {
+        if (!_secureAl || tpdu.size() < 2) {
+            return size_t{0};
         }
-
-        std::array<uint8_t, security::DataSecureSession::kMaxSecureTpduSize> secureTpdu{};
-        auto result = _secureAl->processOutgoing(secureFrameInfo(frame), frame.tpdu, secureTpdu);
-        if (result.isError()) {
-            return result.error();
-        }
-        if (result.value() != 0) {
-            // Refuse the send rather than let a frame that should have been
-            // secured go out in plain: assign() leaves the TPDU untouched
-            // when the secured form no longer fits.
-            if (!frame.tpdu.assign(std::span<const uint8_t>(secureTpdu.data(), result.value()))) {
-                KNX_LOGE(TAG, "Secured APDU (%zu octets) exceeds the TPDU buffer", result.value());
-                return util::ErrorCode::BufferTooSmall;
-            }
-        }
-        return util::Result<void>::ok();
+        // An error refuses the send rather than let a frame that should have
+        // been secured go out in plain, also when the secured form no longer fits.
+        return _secureAl->processOutgoing(secureFrameInfo(frame), tpdu, out);
     });
 
-    _transport->setRxTransform([this](transport::TDataFrame& frame) -> util::Result<void> {
+    _transport->setRxTransform([this](transport::TDataIndication& frame) -> util::Result<void> {
         if (!_secureAl || frame.tpdu.size() < 2) {
             return util::Result<void>::ok();
         }
 
-        std::array<uint8_t, security::DataSecureSession::kMaxPlainApduSize> plainTpdu{};
-        const auto result = _secureAl->processIncoming(secureFrameInfo(frame), frame.tpdu, plainTpdu);
+        // Decrypted over the received octets, and only once they are verified.
+        const auto result = _secureAl->processIncoming(secureFrameInfo(frame), frame.tpdu, frame.tpdu);
         switch (result.disposition) {
             case security::SecureRxDisposition::Plain:
                 // Written rather than left at the default: the field only
@@ -852,13 +840,7 @@ void BusAccessStackPort::configureSecurity()
                 return util::Result<void>::ok();
             case security::SecureRxDisposition::Unwrapped:
                 frame.security = result.security;
-                if (!frame.tpdu.assign(std::span<const uint8_t>(plainTpdu.data(), result.plainLength))) {
-                    // Dropping is the only safe outcome: leaving the frame
-                    // alone would deliver the still-encrypted APDU upwards.
-                    KNX_LOGE(TAG, "Unwrapped APDU (%zu octets) exceeds the TPDU buffer",
-                             result.plainLength);
-                    return util::ErrorCode::BufferTooSmall;
-                }
+                frame.tpdu = frame.tpdu.first(result.plainLength);
                 return util::Result<void>::ok();
             case security::SecureRxDisposition::Consumed:
                 return util::ErrorCode::FrameConsumed;

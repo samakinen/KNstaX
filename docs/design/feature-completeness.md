@@ -272,6 +272,7 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 | W13 (G22, G23) | `KNXnet/IP Secure: the server side of a secure session` … `Secured Device Management: TCP and KNXnet/IP Secure sessions in IP routing products` | Session server, TCP endpoint (Linux and ESP32), Device Management over TCP and in sessions, PIDs 92/93 and the 008/008 key policy (PID_BACKBONE_KEY was readable in plain), IP Secure crypto through PSA on mbedTLS 4 |
 | W14 (G7) | — | Set aside: no product composes the tunnelling server and interface bridge, so there is no device to carry a live cEMI Server object yet. When one does, its Device Management goes through the same server (shared channel numbers with the tunnelling connections) |
 | O10 | `Generic interface objects: storage set aside at construction` | No allocation on reference-object reads and writes; the H8i8o images 972 B smaller |
+| O3 (rest), O4 | [Open extension points](open-extension-points.md), section 2 (25 December 2026) | Received telegrams are handled in the buffer they were decoded into; the network and transport layers keep no copy of one being sent |
 | O3 (part), O12 | [Open extension points](open-extension-points.md) (24 December 2026) | The wrapper frames and the unused transport queue are gone, and both property service families use one `PropertyGateway` |
 | O7 | — | Not done, on purpose. FlashLog serves only bare-metal boards, whose flash is memory-mapped; no slow boot or save has been seen, and an index costs the H8i8o flash and RAM. It waits for a measurement that asks for it |
 | O5 | — | Measured and dropped: a length and 32-bit hash in place of the TPDU copy cost 40 B of flash on the H8i8o standard image, where flash is the scarce resource, to save heap nobody is short of |
@@ -281,9 +282,7 @@ All on KNstaX `main`, local. Host tests 172/172 after every package.
 Not done: W10's LTE services, W11
 (kept: profile-foreign services still reach the product, which the standard
 allows), W12's cEMI Transport Layer (Device Management v2), W14 (cEMI Server
-object, see above), the secure tunnelling server, the rest of O3, O4, O7. O3
-and O4 (frames passed up and down without a copy) rework the frame path of
-every medium and come after the current state has been tested on a bus; O7
+object, see above), the secure tunnelling server, O7, which
 waits for a measurement that asks for it.
 
 ## 8. The H8i8o flash budget

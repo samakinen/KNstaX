@@ -37,7 +37,7 @@ namespace {
 /// broadcast-mode service working whichever of the two a tool chose; what
 /// matters for P3 is that point-to-point and group frames are told apart from
 /// broadcasts, and that is preserved.
-CommunicationModes receivedCommunicationModes(const transport::TDataFrame& frame)
+CommunicationModes receivedCommunicationModes(const transport::TDataIndication& frame)
 {
     switch (frame.service) {
         case transport::TDataService::Connected:
@@ -75,7 +75,7 @@ util::Result<void> ApplicationLayer::init(const IndividualAddress& ownAddress) {
     _send.open(ownAddress);
     _management.init();
 
-    _transport.setReceiveCallback([this](const transport::TDataFrame& frame) {
+    _transport.setReceiveCallback([this](const transport::TDataIndication& frame) {
         handleTransportRx(frame);
     });
 
@@ -117,7 +117,7 @@ void ApplicationLayer::forwardToUser(const ADataFrame& frame) {
     }
 }
 
-void ApplicationLayer::handleTransportRx(const transport::TDataFrame& frame) {
+void ApplicationLayer::handleTransportRx(const transport::TDataIndication& frame) {
     if (!_initialized) {
         KNX_LOGW(TAG, "Application layer not initialized, dropping transport frame src=0x%04X dst=0x%04X",
                  frame.source.raw,
@@ -164,23 +164,18 @@ void ApplicationLayer::handleTransportRx(const transport::TDataFrame& frame) {
     aFrame.service = service;
     aFrame.destinationType = frame.destinationType;
 
-    // Service data is the APDU payload after the 2-byte header, built straight
-    // into the frame: on the receive path every copy of an APDU-sized buffer
-    // is stack the device has to reserve. For services where data6 belongs to
-    // the service payload, it comes first, so handlers receive a contiguous
-    // byte sequence.
-    if (usesApciData6(service)) {
-        aFrame.data.push_back(apciValue.data6());
-    }
-    for (size_t i = 2; i < frame.tpdu.size(); ++i) {
-        (void)aFrame.data.push_back(frame.tpdu[i]);
-    }
-
-    // GroupValue short APDU carries the 1-byte value in APCI data6 (even if 0).
-    // If a payload exists, it is the long APDU form and the payload bytes are used.
-    if ((service == APCIService::GroupValueWrite || service == APCIService::GroupValueResponse) &&
-        aFrame.data.empty()) {
-        aFrame.data.push_back(apciValue.data6());
+    // Service data is the APDU payload after the 2-byte header, read where the
+    // frame was received. Some services carry their first octet in the APCI's
+    // low six bits, as does the short form of a group value: it is unmasked in
+    // place, so handlers always get one contiguous run of octets.
+    const bool shortGroupValue =
+        (service == APCIService::GroupValueWrite || service == APCIService::GroupValueResponse) &&
+        frame.tpdu.size() == 2u;
+    if (usesApciData6(service) || shortGroupValue) {
+        frame.tpdu[1] = apciValue.data6();
+        aFrame.data = frame.tpdu.subspan(1);
+    } else {
+        aFrame.data = frame.tpdu.subspan(2);
     }
 
     aFrame.apciData = apciValue.data6();
