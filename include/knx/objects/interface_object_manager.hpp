@@ -574,7 +574,8 @@ private:
                                       uint16_t propertyIndex, PropertyDescription& description) const;
 
     // Persistence
-    std::unique_ptr<ObjectPersistence> _persistence;
+    std::unique_ptr<ObjectPersistence> _ownedPersistence;
+    ObjectPersistence* _persistence{nullptr};  ///< _ownedPersistence, or the product's
     /// Room for the records a save cannot take from where their value is: the
     /// parameter image record (reserved at its size when persistence starts),
     /// and a record carried over from the previous bank, which is one property

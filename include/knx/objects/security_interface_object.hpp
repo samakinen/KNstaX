@@ -65,10 +65,10 @@ enum class SecurityMode : uint8_t {
  * (Kconfig), so nothing here allocates once the object is built, apart from
  * the one-off setGroupObjectCount() when no memory was lent for it.
  */
-class SecurityInterfaceObject : public InterfaceObject {
+class SecurityInterfaceObject final : public InterfaceObject {
 public:
     SecurityInterfaceObject();
-    ~SecurityInterfaceObject() override = default;
+    ~SecurityInterfaceObject() = default;
 
     // === InterfaceObject interface ===
     InterfaceObjectType objectType() const override { return InterfaceObjectType::security(); }

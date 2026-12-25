@@ -263,6 +263,29 @@ The last argument to `startCommissionedProduct` accepts any of:
 - `std::unique_ptr<physical::IpTunnelingPhysical>` — KNXnet/IP tunneling
 - `std::unique_ptr<physical::IpRoutingPhysical>` — KNXnet/IP routing
 
+**On a small part, keep the product in static storage.** The linker then
+counts its RAM, so a product that does not fit fails to link and not in the
+field, and the code that would take the device apart is left out:
+
+```cpp
+static knx::objects::FlashLogPersistence persistence(flashLog);
+static CommissionedProductStorage<decltype(kSwitchProduct)> storage;
+static physical::TpUartMediumBackend backend(uartHal, platform);
+
+knx::objects::lendPersistence(&persistence);
+auto result = startCommissionedProduct(storage, platform, kSwitchProduct,
+                                       std::move(bindings), backend);
+if (result.isError()) restart();
+auto* const app = result.value();
+```
+
+The product, the bus driver and the storage backend stay yours and must
+outlive each other in that order; on a device they never go away. The storage
+takes one start: after a failed one, restart the device. The medium argument
+may also be any of those above, and options such as the factory Tool Key
+follow it as `CommissionedProductOptions`. `ports/gd32f1/example` is a
+complete firmware built this way.
+
 **5. Drive the runtime and publish state.**
 
 ```cpp
@@ -637,9 +660,10 @@ included: the lock covers every allocation in the image, not only the stack's.
   slot. Call `reserveTransmitPolicy()` for every port the product may give a
   policy (cyclic sending, send on change, a minimum interval) before `lock()`;
   `setTransmitPolicy()` on those ports then never allocates.
-- Capacities that are promises for the whole run are reserved when the stack
-  starts: the transport connection entries (one on an end device), the group
-  objects and their value pool, the persistence save buffer. A host-side table
+- Capacities that are promises for the whole run are part of the product
+  object: the transport connection entries (one on an end device) and the
+  group objects with their values. The persistence save buffer is reserved
+  when the stack starts. A host-side table
   that grows after start (`BusAccessUnit::addGroupObject`, an ETS-driven table
   beyond what was reserved) allocates and so belongs before `lock()`.
 - With Data Secure, the key tables are fixed arrays of the `KNX_SECURITY_*`

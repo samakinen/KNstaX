@@ -638,6 +638,7 @@ private:
 
 namespace {
 PersistenceFactory g_persistenceFactory = nullptr;
+ObjectPersistence* g_lentPersistence = nullptr;
 }  // namespace
 
 void setPersistenceFactory(PersistenceFactory factory) {
@@ -645,6 +646,14 @@ void setPersistenceFactory(PersistenceFactory factory) {
 }
 
 // Factory function
+void lendPersistence(ObjectPersistence* backend) {
+    g_lentPersistence = backend;
+}
+
+ObjectPersistence* lentPersistence() {
+    return g_lentPersistence;
+}
+
 std::unique_ptr<ObjectPersistence> createPersistence() {
     if (g_persistenceFactory != nullptr) {
         return g_persistenceFactory();

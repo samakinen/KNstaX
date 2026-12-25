@@ -147,7 +147,7 @@ public:
     using ConnectedSendProgressState = util::OperationProgressState;
 
     explicit TransportLayer(network::NetworkLayer& network);
-    virtual ~TransportLayer();
+    ~TransportLayer();
     
     /**
      * @brief Initialize transport layer

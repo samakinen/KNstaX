@@ -85,6 +85,10 @@ public:
     explicit operator bool() const;
 
 #if KNX_FEATURE_TP1
+    /// One of: a bus driver, a bus driver that stays the caller's, or a MAC
+    /// layer the caller made. For the first two the device has the MAC layer.
+    std::unique_ptr<physical::Tp1MediumBackend> tp1Backend;
+    physical::Tp1MediumBackend* tp1LentBackend{nullptr};
     std::unique_ptr<physical::Tp1MacPhysical> tp1;
 #endif
 #if KNX_IP_TUNNELING
@@ -159,6 +163,8 @@ BusMedium createTp1StackPort(platform::Platform& platform,
 #if KNX_FEATURE_TP1
 BusMedium createTp1StackPort(platform::Platform& platform,
                              std::unique_ptr<physical::Tp1MediumBackend> mediumBackend);
+/// The same on a bus driver that stays the caller's and must outlive the device.
+BusMedium createTp1StackPort(platform::Platform& platform, physical::Tp1MediumBackend& mediumBackend);
 #endif
 
 namespace detail {
@@ -395,6 +401,10 @@ private:
     private:
         platform::Platform& _platform;
         BusMedium _physical;
+#if KNX_FEATURE_TP1
+        std::optional<physical::Tp1MacPhysical> _tp1Mac;
+        physical::Tp1MacPhysical* _tp1{nullptr};  ///< _tp1Mac or the caller's
+#endif
         std::optional<datalink::Tp1DataLinkLayer> _dataLink;
         std::optional<datalink::PromiscuousMode> _promiscuousMode;
         void (*_receiveReadyListener)(void*){nullptr};

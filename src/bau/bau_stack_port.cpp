@@ -111,7 +111,7 @@ BusMedium::operator bool() const
 {
     bool any = false;
 #if KNX_FEATURE_TP1
-    any = any || tp1 != nullptr;
+    any = any || tp1Backend != nullptr || tp1LentBackend != nullptr || tp1 != nullptr;
 #endif
 #if KNX_IP_TUNNELING
     any = any || ipTunneling != nullptr;
@@ -149,6 +149,21 @@ BusAccessStackPort::Medium::Medium(platform::Platform& platform, BusMedium physi
     : _platform(platform)
     , _physical(std::move(physical))
 {
+#if KNX_FEATURE_TP1
+    if (_physical.tp1Backend) {
+        _tp1Mac.emplace(std::move(_physical.tp1Backend));
+    } else if (_physical.tp1LentBackend != nullptr) {
+        _tp1Mac.emplace(*_physical.tp1LentBackend);
+    }
+    if (_tp1Mac) {
+        // The MAC measures its own timeouts. Without the platform it falls
+        // back to the host's system clock, which a bare-metal target lacks.
+        _tp1Mac->setTimingPlatform(&_platform);
+        _tp1 = &*_tp1Mac;
+    } else {
+        _tp1 = _physical.tp1.get();
+    }
+#endif
 }
 
 util::Result<void> BusAccessStackPort::Medium::init(const IndividualAddress& ownAddress,
@@ -161,8 +176,8 @@ util::Result<void> BusAccessStackPort::Medium::init(const IndividualAddress& own
             // Placeholder so the chain below reads the same whichever
             // media this build contains.
 #if KNX_FEATURE_TP1
-        } else if (_physical.tp1) {
-            _dataLink.emplace(_platform, *_physical.tp1, ownerDeliveredConfig());
+        } else if (_tp1 != nullptr) {
+            _dataLink.emplace(_platform, *_tp1, ownerDeliveredConfig());
 #endif
 #if KNX_IP_TUNNELING
         } else if (_physical.ipTunneling) {
@@ -225,8 +240,8 @@ util::Result<void> BusAccessStackPort::Medium::addGroupAddress(const GroupAddres
 void BusAccessStackPort::Medium::setBusPowerLostListener(void (*listener)(void*), void* context)
 {
 #if KNX_FEATURE_TP1
-    if (_physical.tp1) {
-        _physical.tp1->setBusPowerLostListener(listener, context);
+    if (_tp1 != nullptr) {
+        _tp1->setBusPowerLostListener(listener, context);
     }
 #else
     (void)listener;
@@ -1084,14 +1099,19 @@ BusMedium createTp1CouplerStackPort(platform::Platform& platform,
 }
 #endif
 
-BusMedium createTp1StackPort(platform::Platform& platform,
+BusMedium createTp1StackPort(platform::Platform& /*platform*/,
                              std::unique_ptr<physical::Tp1MediumBackend> mediumBackend)
 {
-    auto mac = std::make_unique<physical::Tp1MacPhysical>(std::move(mediumBackend));
-    // The MAC measures its own timeouts. Without the platform it falls
-    // back to the host's system clock, which a bare-metal target lacks.
-    mac->setTimingPlatform(&platform);
-    return createTp1StackPort(platform, std::move(mac));
+    BusMedium medium;
+    medium.tp1Backend = std::move(mediumBackend);
+    return medium;
+}
+
+BusMedium createTp1StackPort(platform::Platform& /*platform*/, physical::Tp1MediumBackend& mediumBackend)
+{
+    BusMedium medium;
+    medium.tp1LentBackend = &mediumBackend;
+    return medium;
 }
 #endif  // KNX_FEATURE_TP1
 

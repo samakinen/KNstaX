@@ -101,10 +101,10 @@ struct ParameterImageBinding {
  * Stores application program identification, version, and configuration.
  * Provides interface for ETS to identify and manage application programs.
  */
-class ApplicationProgramObject : public InterfaceObject {
+class ApplicationProgramObject final : public InterfaceObject {
 public:
     ApplicationProgramObject();
-    ~ApplicationProgramObject() override = default;
+    ~ApplicationProgramObject() = default;
 
     // === InterfaceObject interface ===
     InterfaceObjectType objectType() const override { return InterfaceObjectType::applicationProgram(); }

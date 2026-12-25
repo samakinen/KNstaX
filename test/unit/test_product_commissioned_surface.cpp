@@ -81,8 +81,13 @@ std::unique_ptr<physical::Tp1MediumBackend> makeNullBackend()
 class RecordingTp1Backend final : public physical::Tp1MediumBackend {
 public:
     explicit RecordingTp1Backend(std::vector<std::vector<uint8_t>>& sent) : _sent(sent) {}
+    int failingInits{0};  ///< how many of the next init() calls fail
     util::Result<void> init(const physical::Tp1MediumConfig&) override
     {
+        if (failingInits > 0) {
+            --failingInits;
+            return util::ErrorCode::OperationFailed;
+        }
         _state = physical::Tp1MediumState::Idle;
         return util::Result<void>::ok();
     }
@@ -316,6 +321,76 @@ void test_product_commissioned_link_sends_a_raw_frame_to_the_medium(void)
     TEST_ASSERT_EQUAL_UINT32(2u, decoded.tpdu.size());
     TEST_ASSERT_EQUAL_HEX8(0x03, decoded.tpdu[0]);
     TEST_ASSERT_EQUAL_HEX8(0x00, decoded.tpdu[1]);
+}
+
+// The product in memory of its own, on a bus driver that stays the caller's.
+void test_product_commissioned_starts_in_provided_storage(void)
+{
+    platform::LinuxPlatform devicePlatform;
+    std::vector<std::vector<uint8_t>> backendSent;
+    RecordingTp1Backend backend(backendSent);
+    CommissionedProductStorage<decltype(kCommissionedSurfaceProduct)> storage;
+    TEST_ASSERT_FALSE(storage.used());
+
+    auto started = startCommissionedProduct(
+        storage, devicePlatform, kCommissionedSurfaceProduct,
+        makeCommissionedBindings(kCommissionedSurfaceProduct), backend,
+        CommissionedProductOptions{
+            .persistence = {.storageNamespace = "commissioned_surface_static"},
+            .standaloneDemoIndividualAddress = IndividualAddress(1, 1, 44),
+        });
+    TEST_ASSERT_TRUE(started.isOk());
+    auto* const runtime = started.value();
+    const auto* const memory = reinterpret_cast<const std::byte*>(&storage);
+    TEST_ASSERT_TRUE(reinterpret_cast<const std::byte*>(runtime) >= memory
+                     && reinterpret_cast<const std::byte*>(runtime + 1) <= memory + sizeof(storage));
+    TEST_ASSERT_TRUE(runtime->isProductGradePath());
+    TEST_ASSERT_EQUAL_UINT16(IndividualAddress(1, 1, 44).raw, runtime->individualAddress().raw);
+
+    TEST_ASSERT_TRUE(runtime->applyCommissionedGroupAddress(CommissionedSurfacePort::RelayState,
+                                                           GroupAddress(2, 1, 11)).isOk());
+    backendSent.clear();
+    TEST_ASSERT_TRUE(runtime->publish(CommissionedSurfacePort::RelayState, true).isOk());
+    for (int i = 0; i < 20 && backendSent.empty(); ++i) {
+        runtime->loop();
+    }
+    TEST_ASSERT_EQUAL_UINT32(1u, backendSent.size());
+
+    // One start per storage.
+    auto again = startCommissionedProduct(
+        storage, devicePlatform, kCommissionedSurfaceProduct,
+        makeCommissionedBindings(kCommissionedSurfaceProduct), backend);
+    TEST_ASSERT_TRUE(again.error() == util::ErrorCode::ResourceUnavailable);
+
+    // The storage never does this, for a device does not end. A test does, and
+    // the platform waits for the device's receive task.
+    std::destroy_at(runtime);
+}
+
+// A device whose bus driver does not open is closed and stays in place: it
+// answers as one that was not started, until stop() makes room for another.
+void test_product_runtime_after_a_failed_start(void)
+{
+    platform::LinuxPlatform platform;
+    std::vector<std::vector<uint8_t>> sent;
+    RecordingTp1Backend backend(sent);
+    backend.failingInits = 1;
+    endpoint::EndpointRuntime<std::remove_cvref_t<decltype(kCommissionedSurfaceProduct.endpointDefinition)>> runtime(
+        kCommissionedSurfaceProduct.endpointDefinition,
+        endpoint::makeEndpointBindings(kCommissionedSurfaceProduct.endpointDefinition),
+        endpoint::EndpointInstanceConfig{.persistenceNamespace = "commissioned_surface_retry"});
+
+    TEST_ASSERT_TRUE(runtime.start(platform, backend).isError());
+    TEST_ASSERT_TRUE(backend.getState() == physical::Tp1MediumState::Uninitialized);
+    TEST_ASSERT_TRUE(runtime.publish(CommissionedSurfacePort::RelayState, true).isError());
+    runtime.loop();
+    TEST_ASSERT_TRUE(runtime.start(platform, backend).error() == util::ErrorCode::OperationNotReady);
+
+    runtime.stop();
+    TEST_ASSERT_TRUE(runtime.start(platform, backend).isOk());
+    TEST_ASSERT_TRUE(runtime.start(platform, backend).isOk());  // already started
+    TEST_ASSERT_TRUE(backend.getState() == physical::Tp1MediumState::Idle);
+    runtime.stop();
 }
 
 void test_product_commissioned_surface_forwards_owner_work_hint_and_notification(void)
@@ -1244,6 +1319,8 @@ int main(void)
     RUN_TEST(test_product_commissioned_surface_starts_via_tp1_mac_physical);
     RUN_TEST(test_product_commissioned_serial_number_comes_from_the_platform);
     RUN_TEST(test_product_commissioned_link_sends_a_raw_frame_to_the_medium);
+    RUN_TEST(test_product_commissioned_starts_in_provided_storage);
+    RUN_TEST(test_product_runtime_after_a_failed_start);
     RUN_TEST(test_product_commissioned_surface_forwards_owner_work_hint_and_notification);
     RUN_TEST(test_product_commissioned_export_includes_parameters);
     RUN_TEST(test_product_commissioned_security_off_by_default);

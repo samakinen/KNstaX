@@ -195,10 +195,10 @@ private:
  * This is the core of KNX group communication:
  * Group Address → Address Table Index → Association → Group Object
  */
-class AssociationTableObject : public InterfaceObject {
+class AssociationTableObject final : public InterfaceObject {
 public:
     AssociationTableObject();
-    ~AssociationTableObject() override = default;
+    ~AssociationTableObject() = default;
 
     // === InterfaceObject interface ===
     InterfaceObjectType objectType() const override { return InterfaceObjectType::associationTable(); }

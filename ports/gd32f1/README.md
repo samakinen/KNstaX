@@ -38,8 +38,8 @@ cmake -S ports/gd32f1 -B build/gd32f1 -G Ninja \
 cmake --build build/gd32f1
 ```
 
-The image is `build/gd32f1/knx_gd32f1_example.elf` (and `.bin`), about 90 KB
-of flash and 3 KB of static RAM. Program it with any SWD probe, for example
+The image is `build/gd32f1/knx_gd32f1_example.elf` (and `.bin`), about 73 KB
+of flash and 7 KB of static RAM, which is all but a few octets of what it uses. Program it with any SWD probe, for example
 OpenOCD with `target/stm32f1x.cfg`. **The pins are the H8i8o's**: PA0 output,
 PA11 button, PA12 LED, PB15 SAVE. Check them against your board in
 `example/gd32f1_port_config.h` before you program it; a GD32 erased by a

@@ -68,9 +68,8 @@ void hookIdle(void*) { asm volatile("wfi"); }
 
 knx::objects::FlashLog g_flashLog(size_gate::flash::makeHal());
 
-std::unique_ptr<knx::objects::ObjectPersistence> makePersistence() {
-    return std::make_unique<knx::objects::FlashLogPersistence>(g_flashLog);
-}
+knx::objects::FlashLogPersistence g_persistence(g_flashLog);
+knx::product::CommissionedProductStorage<decltype(size_gate::kProduct)> g_storage;
 
 #if defined(KNX_SIZE_GATE_SEMIHOST)
 // ARM semihosting call (bkpt 0xAB): r0 = operation, r1 = parameter block.
@@ -281,7 +280,7 @@ int main() {
     *reinterpret_cast<volatile uint32_t*>(kSysTickCtrl) = 0x7u;  // core clock, interrupt, enable
 #endif
 
-    knx::objects::setPersistenceFactory(&makePersistence);
+    knx::objects::lendPersistence(&g_persistence);
 #if defined(KNX_SIZE_GATE_SEMIHOST)
     g_heapBeforeStart = g_heap_high_water;
 #endif
@@ -303,6 +302,7 @@ int main() {
     auto bindings = knx::product::makeCommissionedBindings(size_gate::kProduct);
     bindAllPorts(bindings);
     auto started = knx::product::startCommissionedProduct(
+        g_storage,
         platform,
         size_gate::kProduct,
         std::move(bindings),
@@ -316,7 +316,7 @@ int main() {
         for (;;) {
         }
     }
-    auto app = std::move(started.value());
+    auto* const app = started.value();
     publishOnce(*app);
 #if !defined(KNX_SIZE_GATE_SEMIHOST)
     knx::heap::lock();  // start-up is over: from here an allocation is a defect (KNX_HEAP_POLICY=init_only)

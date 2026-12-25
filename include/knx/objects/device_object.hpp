@@ -156,10 +156,10 @@ using SerialNumberCallback = DeviceCallback<void(std::span<const uint8_t> serial
  * Standardized device information per KNX spec.
  * Implements property handling, load state machine, and programming mode.
  */
-class DeviceObject : public InterfaceObject {
+class DeviceObject final : public InterfaceObject {
 public:
     DeviceObject();
-    ~DeviceObject() override = default;
+    ~DeviceObject() = default;
 
     // === InterfaceObject interface ===
     InterfaceObjectType objectType() const override { return InterfaceObjectType::device(); }

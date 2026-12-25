@@ -166,6 +166,20 @@ using PersistenceFactory = std::unique_ptr<ObjectPersistence> (*)();
 void setPersistenceFactory(PersistenceFactory factory);
 
 /**
+ * @brief Let the device use a storage backend that stays the product's
+ *
+ * In place of setPersistenceFactory(), for a backend in static storage. It
+ * serves one device and one namespace, and must outlive the device. Pass
+ * nullptr to go back to createPersistence().
+ *
+ * @thread_safety as setPersistenceFactory()
+ */
+void lendPersistence(ObjectPersistence* backend);
+
+/// What lendPersistence() was given last, or nullptr.
+ObjectPersistence* lentPersistence();
+
+/**
  * @brief Create the persistence instance for this build
  * @return The registered factory's backend, else the platform default.
  *         `nullptr` on a bare-metal build with no factory registered.

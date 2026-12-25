@@ -47,7 +47,7 @@ public:
     using TxProgressState = util::OperationProgressState;
 
     explicit NetworkLayer(datalink::Tp1DataLinkLayer& datalink);
-    virtual ~NetworkLayer();
+    ~NetworkLayer();
     
     /**
      * @brief Initialize network layer

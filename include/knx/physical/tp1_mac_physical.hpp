@@ -65,6 +65,8 @@ public:
     static constexpr uint32_t DEFAULT_TX_OUTCOME_TIMEOUT_MS = 20u;
 
     explicit Tp1MacPhysical(std::unique_ptr<Tp1MediumBackend> backend);
+    /// On a backend that stays the caller's and must outlive this object.
+    explicit Tp1MacPhysical(Tp1MediumBackend& backend);
     ~Tp1MacPhysical();
 
     util::Result<void> init();
@@ -199,7 +201,8 @@ private:
 
     bool _initialized;
     bool _busMonitorMode;
-    std::unique_ptr<Tp1MediumBackend> _backend;
+    std::unique_ptr<Tp1MediumBackend> _ownedBackend;
+    Tp1MediumBackend* const _backend;
     // TX outcome of the last frame, latched from the backend's TX-ACK events
     // before anything else looks at the event. The sequence advances once
     // per outcome, so a transmitter can tell "no answer yet" from "answered".

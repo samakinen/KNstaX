@@ -25,6 +25,7 @@
 #include "knx/product/impl/bindings/endpoint_bindings.hpp"
 #include "knx/product/impl/compiler/endpoint_compiler.hpp"
 #include "knx/product/impl/model/port_table.hpp"
+#include "knx/product/impl/runtime/device_slot.hpp"
 #include "knx/product/impl/runtime/product_port_core.hpp"
 #include "knx/util/inplace_function.hpp"
 #include "knx/util/log.hpp"
@@ -218,41 +219,25 @@ public:
         return _core.transmitPolicy(slotOfLogicalId(logicalId));
     }
 
+    // Ok when already started. After a failed start, stop() comes before the
+    // next one (OperationNotReady without it).
 #if KNX_FEATURE_TP1
     util::Result<void> start(platform::Platform& platform,
                              std::unique_ptr<medium_backend_type> mediumBackend)
     {
-        if (_bau) {
-            return util::Result<void>::ok();
-        }
-
-        _bau.emplace(platform, std::move(mediumBackend));
-        return finishStart(platform);
+        return start(platform, bau::createTp1StackPort(platform, std::move(mediumBackend)));
     }
-#endif
 
-    util::Result<void> start(platform::Platform& platform,
-                             bau::BusMedium stackPort)
+    /// On a backend that stays the caller's and must outlive the runtime.
+    util::Result<void> start(platform::Platform& platform, medium_backend_type& mediumBackend)
     {
-        if (_bau) {
-            return util::Result<void>::ok();
-        }
-
-        _bau.emplace(platform, std::move(stackPort));
-        return finishStart(platform);
+        return start(platform, bau::createTp1StackPort(platform, mediumBackend));
     }
 
-#if KNX_FEATURE_TP1
     util::Result<void> start(platform::Platform& platform,
                              std::unique_ptr<physical::Tp1MacPhysical> physical)
     {
-        if (_bau) {
-            return util::Result<void>::ok();
-        }
-
-        auto stackPort = bau::createTp1StackPort(platform, std::move(physical));
-        _bau.emplace(platform, std::move(stackPort));
-        return finishStart(platform);
+        return start(platform, bau::createTp1StackPort(platform, std::move(physical)));
     }
 #endif
 
@@ -260,30 +245,31 @@ public:
     util::Result<void> start(platform::Platform& platform,
                              std::unique_ptr<physical::IpTunnelingPhysical> physical)
     {
-        if (_bau) {
-            return util::Result<void>::ok();
-        }
-
-        auto stackPort = bau::createTp1StackPort(platform, std::move(physical));
-        _bau.emplace(platform, std::move(stackPort));
-        return finishStart(platform);
+        return start(platform, bau::createTp1StackPort(platform, std::move(physical)));
     }
 #endif  // KNX_IP_TUNNELING
 
 #if KNX_FEATURE_NETIP
-
     util::Result<void> start(platform::Platform& platform,
                              std::unique_ptr<physical::IpRoutingPhysical> physical)
+    {
+        return start(platform, bau::createTp1StackPort(platform, std::move(physical)));
+    }
+#endif  // KNX_FEATURE_NETIP
+
+    util::Result<void> start(platform::Platform& platform,
+                             bau::BusMedium stackPort)
     {
         if (_bau) {
             return util::Result<void>::ok();
         }
+        if (!_bau.vacant()) {
+            return util::ErrorCode::OperationNotReady;
+        }
 
-        auto stackPort = bau::createTp1StackPort(platform, std::move(physical));
         _bau.emplace(platform, std::move(stackPort));
         return finishStart(platform);
     }
-#endif  // KNX_FEATURE_NETIP
 
 #if KNX_FEATURE_NETIP
     /// Re-issue the routing group membership; see
@@ -358,8 +344,10 @@ public:
     {
         if (_bau) {
             _bau->close();
-            dropBau();
         }
+        // The core must stop pointing at the device before it goes.
+        _core.attach(nullptr);
+        _bau.destroy();
 
         _hadImmediateWork = false;
     }
@@ -784,7 +772,7 @@ public:
 
     util::Result<void> finishStart(const platform::Platform& platform)
     {
-        _core.attach(&*_bau);
+        _core.attach(&_bau.get());
 
         // The product's APDU length is reported to ETS and written to the
         // .knxprod; the buffers behind it are sized by CONFIG_KNX_MAX_APDU_LENGTH.
@@ -794,7 +782,7 @@ public:
             KNX_LOGE("KNX.Product", "Product maxApduLength %u exceeds CONFIG_KNX_MAX_APDU_LENGTH %u",
                      static_cast<unsigned>(_definition.identity.maxApduLength),
                      static_cast<unsigned>(config::MAX_APDU_LENGTH));
-            dropBau();
+            abandonStart();
             return util::ErrorCode::InvalidParameter;
         }
         if (!securityPolicyFitsConfiguration(_definition.security,
@@ -802,7 +790,7 @@ public:
             KNX_LOGE("KNX.Product",
                      "Product SecurityPolicy declares more key table entries than "
                      "CONFIG_KNX_SECURITY_GROUP_KEYS / _P2P_KEYS / _IA_ENTRIES");
-            dropBau();
+            abandonStart();
             return util::ErrorCode::InvalidParameter;
         }
         applyIdentity(platform);
@@ -811,7 +799,7 @@ public:
             const auto added = _bau->management().addInterfaceObject(*object);
             if (added.isError()) {
                 reportFault({FaultCode::StartFailed, "EndpointRuntime interface object refused"});
-                dropBau();
+                abandonStart();
                 return added;
             }
         }
@@ -828,7 +816,7 @@ public:
         const auto registerObjects = _core.registerGroupObjects(tableMemory());
         if (registerObjects.isError()) {
             reportFault({FaultCode::InternalError, "EndpointRuntime slot registration failed"});
-            dropBau();
+            abandonStart();
             return registerObjects.error();
         }
 
@@ -848,15 +836,14 @@ public:
                                      _config.persistenceSchemaVersion);
         if (init.isError()) {
             reportFault({FaultCode::StartFailed, "EndpointRuntime start failed"});
-            dropBau();
+            abandonStart();
             return init.error();
         }
 
         const auto bindConfigured = _core.applyConfiguredGroupAddresses();
         if (bindConfigured.isError()) {
             reportFault({FaultCode::StartFailed, "EndpointRuntime address binding failed"});
-            _bau->close();
-            dropBau();
+            abandonStart();
             return bindConfigured.error();
         }
 
@@ -866,11 +853,13 @@ public:
         return util::Result<void>::ok();
     }
 
-    /// The BAU goes away: the core must stop pointing at it first.
-    void dropBau()
+    /// The device stays where it is, closed, until stop() or the destructor:
+    /// a product that calls neither then links no code to take one apart.
+    void abandonStart()
     {
         _core.attach(nullptr);
-        _bau.reset();
+        _bau->close();
+        _bau.abandon();
     }
 
     void applyIdentity(const platform::Platform& platform)
@@ -1105,7 +1094,7 @@ private:
 #if KNX_SECURE_ENABLED
     std::array<uint8_t, definition_type::kPortCount> _groupObjectSecurityFlags{};
 #endif
-    std::optional<bau::BusAccessUnit> _bau;
+    detail::DeviceSlot<bau::BusAccessUnit> _bau;
 };
 
 } // namespace knx::product

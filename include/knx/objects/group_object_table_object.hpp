@@ -112,10 +112,10 @@ private:
  * Central runtime container for all communication objects (group objects).
  * Provides KNX-compliant object management with properties and state.
  */
-class GroupObjectTableObject : public InterfaceObject {
+class GroupObjectTableObject final : public InterfaceObject {
 public:
     GroupObjectTableObject();
-    ~GroupObjectTableObject() override = default;
+    ~GroupObjectTableObject() = default;
 
     // === InterfaceObject interface ===
     InterfaceObjectType objectType() const override { return InterfaceObjectType::groupObjectTable(); }

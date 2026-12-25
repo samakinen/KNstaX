@@ -26,9 +26,15 @@ namespace knx {
 namespace physical {
 
 Tp1MacPhysical::Tp1MacPhysical(std::unique_ptr<Tp1MediumBackend> backend)
+    : Tp1MacPhysical(*backend)
+{
+    _ownedBackend = std::move(backend);
+}
+
+Tp1MacPhysical::Tp1MacPhysical(Tp1MediumBackend& backend)
     : _initialized(false)
     , _busMonitorMode(false)
-    , _backend(std::move(backend))
+    , _backend(&backend)
     , _config()
     , _timingPlatform(nullptr)
     , _rxCallback(nullptr)

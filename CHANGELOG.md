@@ -32,6 +32,9 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - Fuzz targets for everything that decodes received or stored octets
   (`fuzz/`), and ThreadSanitizer, fuzzing and ESP-IDF builds in CI.
 - `SECURITY.md`: how to report a vulnerability.
+- **A product in static storage**: `CommissionedProductStorage`, a bus driver
+  passed by reference and `objects::lendPersistence()` leave about 100 octets
+  of heap, used at start-up. The linker counts the rest.
 - **A product can define its own datapoint types**, without a change to the
   stack: a codec and a number make one, `DptType<Codec, 60001, 1>`, and it
   works in ports, transmit policies and the ETS product like the standard's.
@@ -78,14 +81,19 @@ change the API, and **Changed** and **Removed** say what to do about it.
   transport layer's callback gets a `TDataIndication` and the data link layer's
   an `LDataFrame&`, both lent for the call: copy what you keep. The transforms
   are `TxTransform` and `RxTransform`.
-- **The device is one object**: 8 allocations in place of 40, and close to
-  3 KiB less flash (`tp1-small`). The `create*StackPort()` functions return a
-  `BusMedium` in place of a `std::unique_ptr<BusAccessStackPort>`; code that
-  passes the result on needs no change. The read-only views of a `const`
-  device no longer lead to the modifiable ones. `KNX_TRANSPORT_CONNECTIONS` (1) says how many transport
-  connections it accepts at once; `ConnectionTable::init()` takes no number.
-  `DeviceObject::setOrderInfo()` keeps a view of the text, which must outlive
-  the device, and `setSerialNumber()` refuses anything but six octets.
+- **The device is one object** without parts of its own on the heap: 5 blocks
+  in place of 40 with the product on the heap, 2 with it in static storage,
+  and 3 KiB less flash (`tp1-small`).
+  - The `create*StackPort()` functions return a `BusMedium` in place of a
+    `std::unique_ptr<BusAccessStackPort>`; code that passes the result on
+    needs no change.
+  - `KNX_TRANSPORT_CONNECTIONS` (1) says how many transport connections the
+    device accepts at once; `ConnectionTable::init()` takes no number.
+  - `DeviceObject::setOrderInfo()` keeps a view of the text, which must outlive
+    the device, and `setSerialNumber()` refuses anything but six octets.
+  - `BusAccessUnit` and the standard interface objects are final, and an
+    `InterfaceObject` is not deleted through its base.
+  - After a failed `EndpointRuntime::start()`, call `stop()` before the next.
 - One error type, `util::ErrorCode`, in every `Result`.
 - **Datapoint types are C++ types**, `application::dpt::Temperature`. A port
   names only that, and its value type follows: drop the value type argument of

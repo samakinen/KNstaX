@@ -274,10 +274,10 @@ fails if flash or RAM exceeds its budget in `budgets/`:
 
 | Reference device | KNstaX flash | KNstaX RAM (static + heap) |
 |---|---:|---:|
-| `tp1-small`, Cortex-M3 | 86.7 KB | 7.8 KB |
-| `tp1-small`, Cortex-M0+ | 89.6 KB | 0.3 KB static (linked, not run) |
-| `tp1-standard`, Cortex-M4 | 104.8 KB | 12.4 KB |
-| `tp1-small` + Data Secure (software AES, 55-octet APDU), Cortex-M3 | 107.2 KB | 10.1 KB |
+| `tp1-small`, Cortex-M3 | 74.6 KB | 7.0 KB |
+| `tp1-small`, Cortex-M0+ | 78.1 KB | 7.0 KB (linked, not run) |
+| `tp1-standard`, Cortex-M4 | 88.5 KB | 10.7 KB |
+| `tp1-small` + Data Secure (software AES, 55-octet APDU), Cortex-M3 | 96.8 KB | 8.8 KB |
 
 Budgets only move down unless an increase is justified; a pull request shows
 the change against its base. The plain Cortex-M3 budget also checks that the
@@ -286,6 +286,9 @@ persistence and stack — fits a 128 KiB / 20 KiB part. For a real Data Secure
 product on that part, see the H8i8o: its complete image is about 118 KB of a
 120 KiB image region.
 
+- The device is **one object** that a product can keep in static storage
+  (`CommissionedProductStorage`), as these reference devices do: the linker
+  counts its RAM, and about 100 octets of heap are left, used at start-up.
 - A group object costs **12 bytes** plus its value in a shared pool, about
   16 bytes in all; its datapoint type is read from the product's port table in
   flash. Callbacks bound to ports are stored inline with a capture of

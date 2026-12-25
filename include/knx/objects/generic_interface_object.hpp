@@ -25,13 +25,13 @@
 namespace knx {
 namespace objects {
 
-class GenericInterfaceObject : public InterfaceObject {
+class GenericInterfaceObject final : public InterfaceObject {
 public:
     /// Construct from the reference-object declarations,
     /// referenceObjectProperties(type). Only valid for types returned by
     /// isReferenceObjectType().
     explicit GenericInterfaceObject(InterfaceObjectType type);
-    ~GenericInterfaceObject() override = default;
+    ~GenericInterfaceObject() = default;
 
     GenericInterfaceObject(const GenericInterfaceObject&) = delete;
     GenericInterfaceObject& operator=(const GenericInterfaceObject&) = delete;

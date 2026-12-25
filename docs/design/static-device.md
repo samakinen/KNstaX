@@ -1,6 +1,6 @@
 # Design: the device as one object
 
-**Status:** steps 1 to 3 done; step 4 proposed. Continues P6 of
+**Status:** done. Continues P6 of
 [memory-reductions.md](memory-reductions.md) (R9, R10 and the part of R5 that is ownership).
 
 ## 1. The problem
@@ -58,8 +58,8 @@ Each step builds, passes every suite and is measured on its own.
    stays as it is. A device in static storage is never destroyed, so its destructors are not
    linked.
 
-What remains on the heap is what the product hands in as a `unique_ptr`: the bus driver backend
-and the storage backend. Step 4 decides whether those can be borrowed as well.
+What a product hands in as a `unique_ptr`, the bus driver and the storage backend, it can also lend
+(step 4).
 
 ## 4. Rules
 
@@ -128,3 +128,48 @@ Compared with step 2:
   declares, or that has no product, allocates as before.
 - **The last value sent** of an object with a transmit policy has a buffer of its own. Among the
   values it would have moved the whole pool to the heap with the first policy.
+
+### Step 4
+
+Compared with step 3, with the reference device in static storage:
+
+| | `tp1-small` M3 | `tp1-small` secure M3 | `tp1-standard` M4 |
+|---|---:|---:|---:|
+| Allocations | 5 → 2 | 5 → 2 | 5 → 2 |
+| Heap at the end of start-up | 6 744 → 64 B | 8 536 → 104 B | 9 192 → 104 B |
+| Static RAM + heap | 7 038 → 7 046 B | 8 830 → 8 838 B | 10 681 → 10 689 B |
+| Flash, KNstaX | 75 291 → 74 571 B | 97 691 → 96 767 B | 89 369 → 88 546 B |
+
+All four steps together:
+
+| | `tp1-small` M3 | `tp1-small` secure M3 | `tp1-standard` M4 |
+|---|---:|---:|---:|
+| Allocations | 40 → 2 | 41 → 2 | 41 → 2 |
+| Static RAM + heap | −356 B | −380 B | −372 B |
+| Flash, KNstaX | −3 394 B | −3 062 B | −3 034 B |
+
+- **`CommissionedProductStorage`** is the memory of one product. `startCommissionedProduct()` with
+  it as the first argument builds the product there and returns a pointer. The handle on the heap
+  stays as it was. The storage never destroys the product.
+- **A failed start closes the device and leaves it in place.** Destroying it there would have
+  linked every destructor into every product. `EndpointRuntime::start()` answers
+  `OperationNotReady` until `stop()` has made room.
+- **Lent backends:** `startCommissionedProduct()` takes a `Tp1MediumBackend&`, and
+  `objects::lendPersistence()` a storage backend. The MAC layer is a member of the device. A build
+  with TP1 and KNXnet/IP therefore has its 250 to 700 B in an IP device too. One configured for
+  KNXnet/IP alone does not.
+- **Virtual destructors** went where nothing is deleted through the base: `BusAccessUnit` (now
+  final, without virtual functions), `NetworkLayer`, `TransportLayer`, `InterfaceObject`.
+- **The Cortex-M0+ gate means something now.** That device is linked and not run, so its RAM
+  budget had covered 0.3 KB of static data and none of the heap.
+
+What is left, and why:
+
+- The **storage namespace** (a `std::string`) and the **record buffer** for saving (one APDU) are
+  allocated once at start-up. `ObjectPersistence`, which products implement, takes
+  `const std::string&`. Changing that would break them for some 550 B of flash.
+- **R5** beyond ownership: the layers still call each other through callbacks set at start-up,
+  although their addresses are fixed now. Tests replace those callbacks, so this needs a design of
+  its own.
+- About **1 KB of destructors**: of what is replaced when a device is initialised again, and of
+  what the interfaces own through a `unique_ptr`.

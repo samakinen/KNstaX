@@ -85,9 +85,9 @@ void hookLogLine(void*, const char* text) { rttLog(text); }
 
 knx::objects::FlashLog g_flashLog(gd32f1_fmc_hal());
 
-std::unique_ptr<knx::objects::ObjectPersistence> makePersistence() {
-    return std::make_unique<knx::objects::FlashLogPersistence>(g_flashLog);
-}
+// Everything the device needs is in static storage, so the linker counts its RAM.
+knx::objects::FlashLogPersistence g_persistence(g_flashLog);
+CommissionedProductStorage<decltype(kProduct)> g_storage;
 
 bool g_output = false;
 bool g_statusDirty = false;
@@ -135,7 +135,7 @@ int main() {
 
     if (g_flashLog.mount().isError()) rttLog("flash log mount failed");
     for (int i = 0; i < 8 && g_flashLog.servicePending(); ++i) (void)g_flashLog.service();
-    knx::objects::setPersistenceFactory(&makePersistence);
+    knx::objects::lendPersistence(&g_persistence);
 
     // 3. The platform.
     knx::platform::CooperativeHooks hooks{};
@@ -152,7 +152,7 @@ int main() {
     // reports the link state; the early warning would let a product save state.
     knx::physical::TpUartConfig tpuartConfig{};
     tpuartConfig.saveSignal.notifyPowerFailFromIsr = false;
-    auto* backend = new knx::physical::TpUartMediumBackend(gd32f1_tpuart_hal(), platform, tpuartConfig);
+    static knx::physical::TpUartMediumBackend backend(gd32f1_tpuart_hal(), platform, tpuartConfig);
 
     // 5. The product.
     auto bindings = makeCommissionedBindings(kProduct);
@@ -163,18 +163,17 @@ int main() {
             : state == DeviceLifecycleState::Commissioning ? "programming mode"
                                                            : "uncommissioned");
     });
-    auto started = startCommissionedProduct(platform, kProduct, std::move(bindings),
-                                            std::unique_ptr<knx::physical::Tp1MediumBackend>(backend));
+    auto started = startCommissionedProduct(g_storage, platform, kProduct, std::move(bindings), backend);
     if (started.isError()) {
         rttLog("start failed; restarting in 10 s");
         const uint32_t t0 = gd32f1_millis();
         while (gd32f1_millis() - t0 < 10000u) asm volatile("wfi");
         gd32f1_restart();
     }
-    auto app = std::move(started.value());
+    auto* const app = started.value();
     // The stack's clock: without it a coalesced configuration save never falls due.
     app->setTimeSource([]() -> uint32_t { return gd32f1_millis(); });
-    g_flashLog.setEraseGuard(backend);
+    g_flashLog.setEraseGuard(&backend);
     knx::heap::lock();
     logNumber("started, heap ", gd32f1_heap_high_water());
     gd32f1_watchdog_start();
@@ -199,7 +198,7 @@ int main() {
         if (const int c = rtt_read_char(); c == 'p') {
             app->requestProgrammingMode(!app->isProgrammingModeActive());
         } else if (c == 's') {
-            const auto s = backend->statistics();
+            const auto s = backend.statistics();
             logNumber("frames received ", s.framesReceived);
             logNumber("acknowledges sent ", s.acksSent);
             logNumber("confirmations negative ", s.confirmsNegative);

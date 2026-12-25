@@ -87,7 +87,7 @@ class ConstLinkAccess;
  * while `loop()` is not called, and the owner's stack must have room for the
  * management and Data Secure paths.
  */
-class BusAccessUnit {
+class BusAccessUnit final {
 public:
     using OwnerWorkHint = ::knx::bau::OwnerWorkHint;
     using WorkAvailableCallback = ::knx::bau::WorkAvailableCallback;
@@ -101,7 +101,7 @@ public:
                            std::unique_ptr<physical::Tp1MediumBackend> mediumBackend);
     explicit BusAccessUnit(platform::Platform& platform,
                            BusMedium medium);
-    virtual ~BusAccessUnit();
+    ~BusAccessUnit();
 
     // Neither copyable nor movable: callbacks capturing
     // `this` are installed into the stack port and the interface objects.
@@ -155,16 +155,16 @@ public:
      *        Bump it whenever a parameter or port is added, removed or
      *        reordered.
      */
-    virtual util::Result<void> init(const IndividualAddress& ownAddress,
+    util::Result<void> init(const IndividualAddress& ownAddress,
                                       std::string_view persistenceNamespace = {},
                                       uint16_t persistenceSchemaVersion = 1);
-    virtual void close();
+    void close();
 
     /**
      * @brief Progress deferred stack work and deliver queued inbound group events
      * @thread_safety NOT thread-safe - call from the BAU owner context only
      */
-    virtual void loop();
+    void loop();
 
     /**
      * @brief Write any coalesced persistent state to storage immediately

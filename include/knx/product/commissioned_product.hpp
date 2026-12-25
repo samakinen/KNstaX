@@ -41,6 +41,8 @@
 #endif
 #include "knx/util/result.hpp"
 
+#include <new>
+#include <concepts>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1049,10 +1051,21 @@ public:
         }
     }
 
+    CommissionedProductRuntime(const product_definition_type& definition,
+                               CommissionedBindingsBuilder<ProductDefinitionT, BindingCapacity>&& bindings,
+                               CommissionedProductOptions options)
+        : CommissionedProductRuntime(definition,
+                                     std::move(bindings._endpointBindings),
+                                     std::move(bindings._parameterCallbacks),
+                                     std::move(bindings._lifecycleCallback),
+                                     std::move(options))
+    {
+    }
+
     // Not copyable or movable: start() hands `this` to the parameter, endpoint
     // and IP routing callbacks (setLatencySettingsSource among them), so the
-    // runtime stays where it was built. startCommissionedProduct() builds it on
-    // the heap for that reason.
+    // runtime stays where it was built: in a CommissionedProductStorage or on
+    // the heap.
     CommissionedProductRuntime(const CommissionedProductRuntime&) = delete;
     CommissionedProductRuntime& operator=(const CommissionedProductRuntime&) = delete;
     CommissionedProductRuntime(CommissionedProductRuntime&&) = delete;
@@ -1081,6 +1094,18 @@ public:
 
         return util::Result<void>::ok();
     }
+
+#if KNX_FEATURE_TP1
+    /// On a bus driver that stays the caller's and must outlive the runtime.
+    auto start(platform::Platform& platform, physical::Tp1MediumBackend& mediumBackend) -> util::Result<void>
+    {
+        auto started = start(platform, bau::createTp1StackPort(platform, mediumBackend));
+        if (started.isOk()) {
+            _transportPath = CommissionedTransportPath::Tp1MediumBackend;
+        }
+        return started;
+    }
+#endif
 
     /**
      * @brief Start on a stack port the caller assembled.
@@ -2372,6 +2397,80 @@ private:
 #endif
     }
 };
+
+/**
+ * @brief Memory for one product, for a device that has it in static storage
+ *
+ * @code
+ *   static CommissionedProductStorage<decltype(kProduct)> storage;
+ *   auto started = startCommissionedProduct(storage, platform, kProduct, std::move(bindings), backend);
+ *   if (started.isError()) { ... }
+ *   auto& app = *started.value();
+ * @endcode
+ *
+ * The linker then counts the device's RAM. The product is never destroyed, as
+ * a device runs until its power goes, so the code to take it apart is not
+ * linked, and the storage takes one start: after a failed one the device
+ * restarts. A program that ends, such as a test on a host, destroys the
+ * product itself (std::destroy_at) before the platform and the bus driver.
+ */
+template <typename ProductDefinitionT, size_t BindingCapacity = kDefaultBindingCapacity>
+class CommissionedProductStorage {
+public:
+    using definition_type = std::remove_cvref_t<ProductDefinitionT>;
+    using runtime_type = CommissionedProductRuntime<definition_type, BindingCapacity>;
+
+    constexpr CommissionedProductStorage() noexcept = default;
+    CommissionedProductStorage(const CommissionedProductStorage&) = delete;
+    CommissionedProductStorage& operator=(const CommissionedProductStorage&) = delete;
+
+    bool used() const noexcept { return _used; }
+
+    /// Builds the product. Not when used().
+    template <typename... Args>
+    runtime_type& construct(Args&&... args)
+    {
+        _used = true;
+        return *::new (static_cast<void*>(_memory)) runtime_type(std::forward<Args>(args)...);
+    }
+
+private:
+    alignas(runtime_type) std::byte _memory[sizeof(runtime_type)]{};
+    bool _used{false};
+};
+
+/**
+ * @brief Start a product in memory the caller provides
+ *
+ * @p medium is what CommissionedProductRuntime::start() takes: a
+ * Tp1MediumBackend that stays the caller's, or any of the arguments of the
+ * overloads below. `options.mediumBackend` is not used.
+ *
+ * @return the running product, in @p storage; ResourceUnavailable when the
+ *         storage was used before.
+ */
+template <typename StorageT, typename ProductDefinitionT, size_t BindingCapacity, typename MediumT>
+    requires std::same_as<typename StorageT::runtime_type,
+                          CommissionedProductRuntime<ProductDefinitionT, BindingCapacity>>
+auto startCommissionedProduct(StorageT& storage,
+                              platform::Platform& platform,
+                              const ProductDefinitionT& definition,
+                              CommissionedBindingsBuilder<ProductDefinitionT, BindingCapacity>&& bindings,
+                              MediumT&& medium,
+                              CommissionedProductOptions options = {})
+    -> util::Result<CommissionedProductRuntime<ProductDefinitionT, BindingCapacity>*>
+{
+    if (storage.used()) {
+        return util::ErrorCode::ResourceUnavailable;
+    }
+    options.mediumBackend = nullptr;
+    auto& runtime = storage.construct(definition, std::move(bindings), std::move(options));
+    const auto started = runtime.start(platform, std::forward<MediumT>(medium));
+    if (started.isError()) {
+        return started.error();
+    }
+    return &runtime;
+}
 
 template <typename ProductDefinitionT, size_t BindingCapacity>
 auto startCommissionedProduct(platform::Platform& platform,

@@ -120,10 +120,10 @@ private:
  * Contains the group address table for the device.
  * Maps group addresses to internal indices used by association table.
  */
-class AddressTableObject : public InterfaceObject {
+class AddressTableObject final : public InterfaceObject {
 public:
     AddressTableObject();
-    ~AddressTableObject() override = default;
+    ~AddressTableObject() = default;
 
     // === InterfaceObject interface ===
     InterfaceObjectType objectType() const override { return InterfaceObjectType::addressTable(); }

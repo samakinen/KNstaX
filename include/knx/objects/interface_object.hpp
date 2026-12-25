@@ -21,8 +21,6 @@ namespace objects {
 
 class InterfaceObject {
 public:
-    virtual ~InterfaceObject() = default;
-
     /**
      * @brief The standardised interface object type (03/07/03 Table 1)
      */
@@ -32,6 +30,11 @@ public:
      * @brief Property Kernel binding: the object's property handlers
      */
     virtual KernelBinding kernelBinding() const = 0;
+
+protected:
+    /// Not virtual: the stack only refers to objects through this class, and a
+    /// device in static storage is never destroyed.
+    ~InterfaceObject() = default;
 };
 
 } // namespace objects

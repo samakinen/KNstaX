@@ -550,7 +550,11 @@ util::Result<void> InterfaceObjectManager::init(bool enablePersistence,
     _persistenceEnabled = enablePersistence;
     
     if (_persistenceEnabled) {
-        _persistence = createPersistence();
+        _persistence = lentPersistence();
+        if (_persistence == nullptr) {
+            _ownedPersistence = createPersistence();
+            _persistence = _ownedPersistence.get();
+        }
         if (!_persistence) {
             KNX_LOGE(TAG, "Persistence enabled but no backend is available");
             return util::ErrorCode::NotInitialized;
@@ -559,7 +563,8 @@ util::Result<void> InterfaceObjectManager::init(bool enablePersistence,
         auto initRes = _persistence->init(ns);
         if (initRes.isError()) {
             KNX_LOGE(TAG, "Failed to initialize persistence");
-            _persistence.reset();
+            _persistence = nullptr;
+            _ownedPersistence.reset();
             return initRes;
         }
 

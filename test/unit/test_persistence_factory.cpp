@@ -95,7 +95,10 @@ void setUp(void) {
     setPersistenceFactory(nullptr);
 }
 
-void tearDown(void) { setPersistenceFactory(nullptr); }
+void tearDown(void) {
+    setPersistenceFactory(nullptr);
+    lendPersistence(nullptr);
+}
 
 void test_registered_factory_supplies_the_backend(void) {
     setPersistenceFactory(&makeCounting);
@@ -128,6 +131,21 @@ void test_interface_object_manager_initialises_the_factory_backend(void) {
     TEST_ASSERT_TRUE(manager.init(true, "factory_test", 1).isOk());
     TEST_ASSERT_EQUAL_INT(1, g_factoryCalls);
     TEST_ASSERT_EQUAL_INT(1, g_initCalls);
+}
+
+/// A lent backend goes before the factory and is the product's after the device.
+void test_a_lent_backend_is_used_and_left_to_its_owner(void) {
+    CountingPersistence lent;
+    setPersistenceFactory(&makeCounting);
+    lendPersistence(&lent);
+    for (int device = 0; device < 2; ++device) {
+        InterfaceObjectManager manager;
+        TEST_ASSERT_TRUE(manager.init(true, "factory_test", 1).isOk());
+        TEST_ASSERT_TRUE(manager.saveToPersistence().isOk());
+    }
+    TEST_ASSERT_EQUAL_INT(0, g_factoryCalls);
+    TEST_ASSERT_EQUAL_INT(2, g_initCalls);
+    TEST_ASSERT_TRUE(lent.existsById(InterfaceObjectManager::kPersistenceSchemaVersionKeyId).value());
 }
 
 /// A backend that does not implement matchesById() gets the whole state in the
@@ -181,6 +199,7 @@ int main(void) {
     RUN_TEST(test_registered_factory_supplies_the_backend);
     RUN_TEST(test_clearing_the_factory_restores_the_platform_default);
     RUN_TEST(test_interface_object_manager_initialises_the_factory_backend);
+    RUN_TEST(test_a_lent_backend_is_used_and_left_to_its_owner);
     RUN_TEST(test_a_backend_that_cannot_compare_gets_whole_saves);
     RUN_TEST(test_a_backend_that_cannot_tell_it_is_empty_is_cleared_at_the_first_start);
     RUN_TEST(test_missing_backend_fails_init_instead_of_crashing);

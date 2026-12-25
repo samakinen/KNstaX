@@ -131,6 +131,7 @@ util::Result<void> BusAccessUnit::init(const IndividualAddress& ownAddress,
     if (!stackInit) {
         KNX_LOGE(TAG, "Failed to initialize BAU lower stack: %s",
                  util::errorCodeToString(stackInit.error()));
+        _stackPort->close();  // what had opened before the failure
         return stackInit;
     }
     _management.applyDeviceMedium();
