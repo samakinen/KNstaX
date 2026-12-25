@@ -316,11 +316,9 @@ int main(int argc, char** argv)
         if (platform.restartRequested) {
             platform.restartRequested = false;
             std::cout << "RESTART\n";
-            // Let the device finish what it was sending, as hardware would.
-            for (int i = 0; i < 20; ++i) {
-                device->loop();
-                line.drainDevice();
-            }
+            // restart() does not return on hardware: what the device had sent is out
+            // (drained above), and a frame it has not looked at yet is lost. A tool
+            // checks that nothing answers on the old connection.
             device.reset();
             devicePhysical = nullptr;
             state = DeviceState{};

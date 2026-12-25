@@ -471,6 +471,7 @@ lists what stands between the stack and a certifiable device.
 | [Security policy](SECURITY.md) | Reporting a vulnerability; what a product has to do itself |
 | [Fuzz targets](fuzz/README.md) | Running them, and what to do with a finding |
 | [Development guidelines](DEVELOPMENT_GUIDELINES.md) | Contributing |
+| [Bench checklist](docs/reference/bench_checklist.md) | What to run on hardware before a release |
 | [Releasing](docs/reference/releasing.md) | Version numbers, the release steps, repository rules |
 
 [Design records](docs/design/README.md) explain why the bare-metal platform,

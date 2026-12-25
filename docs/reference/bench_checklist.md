@@ -1,0 +1,96 @@
+# Bench checklist
+
+What host tests cannot show: run it on hardware before a release, or after a change to the
+data link layer, persistence, the property services or the load procedure. Written for
+`db11056` with the H8i8o (TP-UART2, bare metal) and Habinari (ESP32-C6, bit-bang TP1 or
+KNXnet/IP) firmwares; any other product runs the lines that apply to it.
+
+Note the firmware commit, the ETS version and the result of each line. For a failure keep the
+device log and the ETS group or bus monitor recording from the same minute.
+
+## 0. Prepare
+
+- [ ] Keep a copy of the ETS project. Have a second KNX device on the line for group telegrams.
+- [ ] H8i8o: build `standard`, program it with `tools/scripts/flash.sh`, open the log with
+      `tools/scripts/rtt_console.sh`. Send `s` now and at the end, and keep both outputs.
+- [ ] Habinari TP1: `tools/build_variants.sh knx`, then `idf.py -B build_knx flash monitor`.
+- [ ] Habinari IP: `tools/build_variants.sh knxip`, then `idf.py -B build_knxip flash monitor`.
+- [ ] The ETS products did not change (`product.lock`): no new import is needed.
+- [ ] First start on a device that was commissioned before: address, parameters and links are
+      still there. A routing count stored by older firmware reads as 6.
+
+## 1. Download and persistence
+
+| | Do | Expect |
+|---|---|---|
+| 1.1 | Factory reset (hold the button 10 s, release) | Address 15.15.255, default parameters |
+| 1.2 | ETS: individual address, then the application, in full | No error or retry; the device restarts by itself |
+| 1.3 | Cut the power 10 s after the download, reconnect | Address, parameters and links as downloaded |
+| 1.4 | Change one parameter, partial download, cut the power | The new value, everything else unchanged |
+| 1.5 | Change one group address, partial download, cut the power | The new link works, the old one does not |
+| 1.6 | Cut the power in the middle of a download, reconnect, download again | The device starts; the second download completes |
+| 1.7 | Write one Device Object property alone (PID_ROUTING_COUNT, 51), restart | The value is still there |
+| 1.8 | Routing count at 3, send a group telegram | The bus monitor shows hop count 3 |
+
+## 2. Group objects
+
+| | Do | Expect |
+|---|---|---|
+| 2.1 | Link a sending object to two addresses, trigger it | One telegram, on the first (sending) address |
+| 2.2 | Write to either address of an object that receives | The object takes both |
+| 2.3 | Read from the group monitor an object with the R flag | One answer |
+| 2.4 | Bus voltage return with objects that send or read at start | Each once, spread out, no burst of repeats |
+| 2.5 | A product that publishes DPT 9 "invalid data" on a sensor fault: cause the fault | 7FFFh is sent, not held back by the change threshold |
+
+## 3. Data Secure
+
+| | Do | Expect |
+|---|---|---|
+| 3.1 | Secure commissioning from the device certificate, full download | Completes; H8i8o `k`: `data secure on, tool key from ETS` |
+| 3.2 | Secured group telegrams in both directions | Accepted; a plain telegram on that address is not |
+| 3.3 | Cut the power, repeat 3.2 | Works at once: the sending number did not go back |
+| 3.4 | Parameter download while secured | Completes |
+| 3.5 | Factory reset, commission again with the same certificate | Completes |
+
+## 4. TP1 line
+
+| | Do | Expect |
+|---|---|---|
+| 4.1 | Bus monitor during 1.2 and 2.x | Every telegram acknowledged, none repeated without a reason |
+| 4.2 | H8i8o with `CONFIG_H8I8O_BUS_TEST`: `b<address>,200,100;` to the Habinari | 200 confirmed, 200 answered |
+| 4.3 | The same with a gap of 0 | None lost; repeats only from collisions |
+| 4.4 | Send to an address nobody has | Repeats, then a failed transmission; the device goes on |
+| 4.5 | Disconnect the bus for 5 s with the device on another supply (Habinari) | Link down, then up; group telegrams work again |
+
+## 5. Habinari on KNXnet/IP
+
+| | Do | Expect |
+|---|---|---|
+| 5.1 | ETS connection "KNXnet/IP Routing": address, full download | Completes, across the Wi-Fi reconnect |
+| 5.2 | Group telegrams in both directions | Work; no drops in the routing link log |
+| 5.3 | Secured backbone: ETS adds the device and writes the backbone key | **Never run against ETS before** |
+| 5.4 | Group telegrams on the secured backbone, then after a restart | Work both times |
+
+## 6. Endurance
+
+- [ ] At least 24 hours with cyclic sending and group traffic from another device.
+- [ ] H8i8o `s`: heap high-water mark as at the start, stack reserve above zero, error counters
+      not growing steadily. Habinari: no allocation after "heap locked" in the log.
+- [ ] A last ETS download and a power cut (1.4) at the end.
+
+## Using BusForge
+
+[BusForge](https://github.com/busforge/busforge) (tried: v0.4.317) can run the TP1 device parts of
+sections 1 to 3 through a KNXnet/IP or USB interface, from its page or its HTTP API. It is a
+second, independent tool; it does not replace ETS, whose own download is what lines 1.2, 3.1 and
+5.x check. It cannot test KNX IP Secure, and has never been shown with a KNX IP device.
+
+Tried against a simulated KNstaX device (`knstax_device_peer`):
+
+- The product XML KNstaX generates imports as it is.
+- Its full download is refused, because the product file gives the parameter segment no default
+  `<Data>`. With `<Data>` added by hand the download ran, and the parameters and links survived
+  the restart.
+- Its check after the restart then fails: **the address table and the group object table read as
+  zeros from memory after a restart** until the next download. The device works from its own copy
+  of both. Until this is corrected, a tool that compares the tables reports a difference.
