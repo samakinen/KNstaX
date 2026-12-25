@@ -125,6 +125,10 @@ change the API, and **Changed** and **Removed** say what to do about it.
   follows the log is not blank.
 - Closing a tunnel could hang for a keepalive interval.
 - Several DPT codecs encoded or decoded values wrongly.
+- `A_MemoryExtended_Write` and `_Read` take as many octets as fill the reported
+  maximum APDU length; one fewer was the limit, and BusForge's download to a
+  55-octet device was refused with F4h. A response could in turn be built one
+  octet too long, and was then not sent: it now gets the negative answer.
 - After a restart the group address table and the group object table read as
   zeros from memory until the next download, so a tool that compares a device
   with its project saw a difference. Both now read as they were downloaded.

@@ -92,6 +92,9 @@ void test_encode_buffer_too_small_returns_error(void) {
 // (CTRL bits 7..6 == 00) instead of failing; a too-small output buffer is
 // still rejected.
 void test_encode_excessive_data_returns_error(void) {
+    if (knx::config::STANDARD_FRAMES_ONLY) {
+        return;  // no frame object holds such a TPDU
+    }
     LDataFrame frame = createValidFrame();
     // 20-byte payload + 2-byte TPCI/APCI header exceeds the 16-byte standard
     // frame TPDU limit, so the codec must emit an extended frame.

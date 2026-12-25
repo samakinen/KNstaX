@@ -68,7 +68,7 @@ util::Result<void> PropertyServices::handleValueRead(
     // configured maximum: a value that does not fit is answered with the
     // negative response (03/03/07 §3.4.4.1, elements = 0), not built and then
     // dropped.
-    if (read.value() + 4u > config::MAX_APDU_LENGTH) {
+    if (read.value() + 4u > config::MAX_SERVICE_DATA_LENGTH) {
         KNX_LOGW(TAG, "Property value does not fit the maximum APDU: obj=%d, prop=%d, bytes=%zu",
                  request.objectIndex.value(), static_cast<uint8_t>(request.propertyId), read.value());
         sendNegativeResponse();

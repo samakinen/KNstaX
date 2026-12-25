@@ -410,7 +410,7 @@ util::Result<void> TransportLayer::sendConnectedData(ConnectionIndex connectionI
     if (!_initialized) {
         return util::ErrorCode::NotInitialized;
     }
-    if (data.size() > config::MAX_APDU_LENGTH) {
+    if (data.size() > config::MAX_SERVICE_DATA_LENGTH) {
         return util::ErrorCode::InvalidParameter;
     }
 
@@ -468,7 +468,7 @@ util::Result<void> TransportLayer::beginSendConnectedData(ConnectionIndex connec
     if (!_initialized) {
         return util::ErrorCode::NotInitialized;
     }
-    if (data.size() > config::MAX_APDU_LENGTH) {
+    if (data.size() > config::MAX_SERVICE_DATA_LENGTH) {
         return util::ErrorCode::InvalidParameter;
     }
     if (_connectedSendOperation.active) {

@@ -20,7 +20,7 @@ namespace application {
 
 namespace {
 
-using ResponsePayload = util::FixedVector<uint8_t, config::MAX_APDU_LENGTH>;
+using ResponsePayload = util::FixedVector<uint8_t, config::MAX_SERVICE_DATA_LENGTH>;
 
 bool appendPayloadByte(ResponsePayload& payload, uint8_t value)
 {

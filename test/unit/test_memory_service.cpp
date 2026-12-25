@@ -653,6 +653,32 @@ void test_MemoryExtended_ReturnCodesMatchSpecTables(void) {
     TEST_ASSERT_TRUE(MemoryService::kMaxExtendedMemoryBytes <= 250u);
 }
 
+// A client fills the APDU the device reports: APCI octet, count and address
+// leave the maximum less 5 for data (249 of 254 in the conformance test 5.1.2).
+void test_MemoryExtended_WriteFillsTheLargestApdu(void) {
+    AddressSpace space;
+    auto service = makeExtendedService(space, MemoryAccessMode::ReadWrite);
+    const knx::IndividualAddress source(1, 2, 3);
+    constexpr size_t kLargest = knx::config::MAX_APDU_LENGTH - 5u;
+    static_assert(MemoryService::kMaxExtendedMemoryBytes == kLargest);
+
+    const std::vector<uint8_t> data(kLargest + 1u, 0x5Au);
+    TEST_ASSERT_TRUE(service.handleExtendedWriteRequest(source, static_cast<uint8_t>(kLargest),
+                                                        ExtendedMemoryAddress(0x000100u),
+                                                        std::span<const uint8_t>(data).first(kLargest)).isOk());
+    TEST_ASSERT_EQUAL(static_cast<int>(MemoryExtendedReturnCode::Success),
+                      static_cast<int>(lastExtendedResponse.returnCode));
+
+    TEST_ASSERT_TRUE(service.handleExtendedReadRequest(source, static_cast<uint8_t>(kLargest),
+                                                       ExtendedMemoryAddress(0x000100u)).isOk());
+    TEST_ASSERT_EQUAL_UINT(kLargest, lastExtendedResponse.data.size());
+
+    TEST_ASSERT_TRUE(service.handleExtendedWriteRequest(source, static_cast<uint8_t>(kLargest + 1u),
+                                                        ExtendedMemoryAddress(0x000100u), data).isError());
+    TEST_ASSERT_EQUAL(static_cast<int>(MemoryExtendedReturnCode::ExceedsMaxApduLength),
+                      static_cast<int>(lastExtendedResponse.returnCode));
+}
+
 void test_MemoryExtended_TruncatedWriteIsRejected(void) {
     AddressSpace space;
     auto service = makeExtendedService(space, MemoryAccessMode::ReadWrite);
@@ -836,6 +862,7 @@ int main(void) {
     RUN_TEST(test_MemoryExtended_ReadOnlyRegionRefusesWrite);
     RUN_TEST(test_MemoryExtended_WriteOnlyRegionRefusesRead);
     RUN_TEST(test_MemoryExtended_ReturnCodesMatchSpecTables);
+    RUN_TEST(test_MemoryExtended_WriteFillsTheLargestApdu);
     RUN_TEST(test_MemoryExtended_TruncatedWriteIsRejected);
     RUN_TEST(test_ToKnxReturnCode_MapsMemoryRefusals);
     

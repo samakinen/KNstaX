@@ -80,8 +80,7 @@ struct TDataFrame {
     // KNX Secure. Unused on TX.
     RequestSecurity security{};
 
-    // TPDU bounded to 2-byte header + config::MAX_APDU_LENGTH bytes payload
-    util::FixedVector<uint8_t, 2 + config::MAX_APDU_LENGTH> tpdu;
+    util::FixedVector<uint8_t, config::MAX_TPDU_LENGTH> tpdu;
     
     TDataFrame() 
         : service(TDataService::Group)

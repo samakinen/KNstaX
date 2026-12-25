@@ -449,6 +449,9 @@ void test_maximum_frame_rate(void) {
     TEST_ASSERT_TRUE(r.isOk());
     TEST_ASSERT_TRUE((buffer[0] & 0x80) != 0);  // FT=1: standard frame
 
+    if (knx::config::STANDARD_FRAMES_ONLY) {
+        return;  // no frame object holds a longer TPDU
+    }
     // 2-byte header + 20-byte payload = 22-byte TPDU: extended format.
     std::vector<uint8_t> longPayload(20, 0x00);
     frame.setTpdu(knx::protocol::TPCI::UnnumberedData, APCIService::GroupValueWrite, longPayload);

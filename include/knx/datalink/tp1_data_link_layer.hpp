@@ -94,8 +94,7 @@ enum class LDataService {
  */
 struct LDataFrame {
     // KNX TP1 constraints
-    static constexpr size_t MAX_APDU_SIZE = config::MAX_APDU_LENGTH;  // KNX_MAX_APDU_LENGTH (254 at most per 03/02/02)
-    static constexpr size_t MAX_FRAME_SIZE = config::MAX_TPDU_LENGTH; // TPDU capacity: 2-byte header + MAX_APDU_SIZE
+    static constexpr size_t MAX_FRAME_SIZE = config::MAX_TPDU_LENGTH; // TPCI octet + KNX_MAX_APDU_LENGTH
     bool standardFrame;      // True for standard, false for extended
     bool repeated;           // True = this frame is a repetition. The TP1/cEMI
                              // wire bit is inverted (1 = not repeated); the
@@ -114,7 +113,7 @@ struct LDataFrame {
     
     // TPDU (TPCI/APCI header + APDU payload bytes)
     // Canonical representation across the stack.
-    // Bounded to MAX_FRAME_SIZE: 2-byte header + MAX_APDU_SIZE (256 at 254).
+    // Bounded to MAX_FRAME_SIZE: TPCI octet + KNX_MAX_APDU_LENGTH (255 at 254).
     util::FixedVector<uint8_t, MAX_FRAME_SIZE> tpdu;
     
     LDataFrame() 
@@ -166,8 +165,8 @@ struct LDataFrame {
             return false;
         }
 
-        // Check APDU payload size limit (KNX_MAX_APDU_LENGTH)
-        if (knx::protocol::tpduPayloadLength(tpdu) > MAX_APDU_SIZE) {
+        // KNX_MAX_APDU_LENGTH, which does not count the TPCI octet
+        if (tpdu.size() > config::MAX_TPDU_LENGTH) {
             return false;
         }
         // Hop count is 3-bit field, so valid range 0-7 (though spec recommends 0-6)

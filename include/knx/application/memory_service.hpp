@@ -88,11 +88,11 @@ public:
     /// Largest payload an extended memory operation may carry.
     ///
     /// 03/03/07 §3.4.9.1 and §3.4.9.2 both cap the services at 250 octets.  The
-    /// response also has to fit the APDU budget once the two APCI octets, the
-    /// return code and the 3-octet address are accounted for, so take whichever
-    /// bound bites first.
+    /// write also has to fit the APDU with its count and 3-octet address, and the
+    /// read response with its return code and address: 249 octets for the
+    /// largest APDU of 254, as the conformance test writes them.
     static constexpr size_t kMaxExtendedMemoryBytes =
-        (config::MAX_APDU_LENGTH - 6u) < 250u ? (config::MAX_APDU_LENGTH - 6u) : 250u;
+        (config::MAX_SERVICE_DATA_LENGTH - 4u) < 250u ? (config::MAX_SERVICE_DATA_LENGTH - 4u) : 250u;
 
 
     /**

@@ -113,9 +113,13 @@ constexpr bool STANDARD_FRAMES_ONLY = MAX_APDU_LENGTH <= 15;
  */
 constexpr size_t MAX_TP1_FRAME_LENGTH = MAX_APDU_LENGTH + (STANDARD_FRAMES_ONLY ? 8u : 9u);
 
-/// Largest TPDU (TPCI/APCI octets plus payload) a frame object holds: the two
-/// header octets and MAX_APDU_LENGTH of payload.
-constexpr size_t MAX_TPDU_LENGTH = 2u + MAX_APDU_LENGTH;
+/// Largest TPDU a frame object holds. The length field of a frame, and with it
+/// PID_MAX_APDU_LENGTH, does not count the TPCI octet (03/02/02 §2.2.4.1).
+constexpr size_t MAX_TPDU_LENGTH = 1u + MAX_APDU_LENGTH;
+
+/// Largest service data behind the two TPCI/APCI octets: the length does count
+/// the second of them. A service with a header of its own has that much less.
+constexpr size_t MAX_SERVICE_DATA_LENGTH = MAX_APDU_LENGTH - 1u;
 
 /// Frames the TP1 MAC layer queues between the medium and the data link layer.
 constexpr size_t TP1_RX_QUEUE_FRAMES = CONFIG_KNX_TP1_RX_QUEUE_FRAMES;
