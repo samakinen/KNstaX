@@ -385,6 +385,9 @@ util::Result<void> GroupRuntime::transmitOnSendingAddress(GroupObjectIndex objec
     }
 
     const auto* object = groupObject(objectIndex);
+    if (object != nullptr && !object->takesOctets(data.size())) {
+        return util::ErrorCode::InvalidParameter;
+    }
     const auto options = object != nullptr ? object->sendOptions() : GroupSendOptions{};
     const auto sent = (kind == MessageKind::GroupValueResponse)
                           ? _stackPort->sendGroupValueResponse(ga, data, options)
@@ -417,7 +420,7 @@ void GroupRuntime::updateLocalObjectsOnAddress(AddressTableIndex addressIdx,
             return;
         }
         if (kind == MessageKind::GroupValueWrite && _groupObjectWriteCallback) {
-            _groupObjectWriteCallback(objectIndex, data);
+            _groupObjectWriteCallback(objectIndex, obj->getRawValue());
         }
     });
 }
@@ -799,7 +802,7 @@ void GroupRuntime::processInboundGroupEvents()
                          destination.main(), destination.middle(), destination.sub(),
                          static_cast<unsigned>(objectIndex.value()));
                 if (kind == MessageKind::GroupValueWrite && _groupObjectWriteCallback) {
-                    _groupObjectWriteCallback(objectIndex, data);
+                    _groupObjectWriteCallback(objectIndex, obj->getRawValue());
                 }
             });
             continue;

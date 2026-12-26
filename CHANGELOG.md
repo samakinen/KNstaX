@@ -218,6 +218,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - With a change threshold, a DPT 9 value that became "invalid data" was not sent.
 - The stack did not compile with Clang or with ESP-IDF 5.3, both documented as
   supported.
+- A received value of another size than the datapoint type's no longer replaces
+  the group object's value: one octet for a two-octet type used to be stored and
+  passed to the application. Unused bits of a type of less than an octet are
+  dropped instead of being kept and sent on. Setting or sending a value of
+  another size is an error too.
 
 ### Security
 

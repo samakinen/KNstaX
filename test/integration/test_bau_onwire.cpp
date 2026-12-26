@@ -459,7 +459,7 @@ void test_bau_incoming_group_value_write_decodes_to_service_and_payload(void) {
 
     // Register the group object so the object-index write callback fires.
     const knx::GroupObjectIndex writeIdx = bauInstance->addGroupObject(GroupAddress(0, 1, 0),
-                                                                        application::dpt::Bool::descriptor,
+                                                                        application::dpt::SwitchControl::descriptor,
                                                                         false,
                                                                         true,
                                                                         false,

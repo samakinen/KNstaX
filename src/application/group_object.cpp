@@ -375,18 +375,37 @@ const PolicyState* GroupObject::policyState() const noexcept
 
 util::Result<void> GroupObject::storeValue(std::span<const uint8_t> data)
 {
-    // The object owns exactly the bytes its datapoint type needs.
-    if (data.size() > groupObjectValueBytes(dpt().format)) {
-        return util::ErrorCode::BufferTooSmall;
+    // The object owns exactly the bytes its datapoint type needs, and a value
+    // of another size is not a value of the type. An unknown type (0 bits)
+    // takes what fits.
+    if (!takesOctets(data.size())) {
+        KNX_LOGD(TAG, "Group object 0x%04X refuses a value of %u octets", _address.raw,
+                 static_cast<unsigned>(data.size()));
+        return data.size() > groupObjectValueBytes(dpt().format) ? util::ErrorCode::BufferTooSmall
+                                                                 : util::ErrorCode::InvalidParameter;
     }
-    std::copy(data.begin(), data.end(), _store->_pool.data() + _valueOffset);
+    const DptFormat format = dpt().format;
+    uint8_t* const value = _store->_pool.data() + _valueOffset;
+    std::copy(data.begin(), data.end(), value);
+    if (format.bits() != 0u && format.bits() < 8u) {
+        // "Unused data bits shall be set to zero" (03/03/07 §3.1.3): not kept
+        // from a sender that sets them, nor passed on.
+        value[0] &= static_cast<uint8_t>((1u << format.bits()) - 1u);
+    }
     _valueLength = static_cast<uint8_t>(data.size());
     setBit(kBitValid, true);
 
     if (_store->_onValue) {
-        _store->_onValue(index(), data);
+        _store->_onValue(index(), getRawValue());
     }
     return util::Result<void>::ok();
+}
+
+bool GroupObject::takesOctets(size_t octets) const noexcept
+{
+    const DptFormat format = dpt().format;
+    const size_t width = groupObjectValueBytes(format);
+    return format.bits() != 0u ? octets == width : octets <= width;
 }
 
 GroupSendOptions GroupObject::sendOptions() const noexcept {

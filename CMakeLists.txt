@@ -1048,6 +1048,8 @@ else()
         knx_add_test(test_netip_socket_wait SOURCES test/unit/test_netip_socket_wait.cpp LABELS unit TIMEOUT 20)
         # BAU on-wire golden tests
         knx_add_test(test_bau_onwire NEEDS SECURITY SOURCES test/integration/test_bau_onwire.cpp LABELS integration)
+        knx_add_test(test_dpt_onwire NEEDS DPT_CATALOGUE DPT_FLOAT DPT_TIME DPT_STRING DPT_COLOUR DPT_ACCESS
+            SOURCES test/integration/test_dpt_onwire.cpp LABELS integration)
         # Configuration set before BusAccessUnit::init(): factory default vs restored state
         knx_add_test(test_bau_preinit_configuration NEEDS SECURITY SOURCES test/integration/test_bau_preinit_configuration.cpp
             LABELS integration)
@@ -1090,7 +1092,7 @@ else()
         foreach(_full_capacity_test
                 test_product_commissioned_surface test_knx_stack_e2e test_tp1_ip_interface_bridge
                 test_tp1_ip_interface test_interface_object_manager_persistence test_interface_object_manager
-                test_memory_service test_bau_onwire test_bau_preinit_configuration
+                test_memory_service test_bau_onwire test_dpt_onwire test_bau_preinit_configuration
                 test_filter_table_type3_download test_data_secure_virtual_tp1
                 test_ets_connected_session test_ets_connected_session_routing)
             if(TEST ${_full_capacity_test})

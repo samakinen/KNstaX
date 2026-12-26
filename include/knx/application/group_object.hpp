@@ -345,8 +345,13 @@ public:
         return setRawValue(std::span<const uint8_t>(octets).first(encoded.value()));
     }
 
-    /// Set the value as it goes on the bus. BufferTooSmall when it is longer
-    /// than the datapoint type's width.
+    /// Whether a value of @p octets octets is one of the object's datapoint
+    /// type: exactly the type's width, or up to the maximum if it is unknown.
+    bool takesOctets(size_t octets) const noexcept;
+
+    /// Set the value as it goes on the bus. A size that is not the datapoint
+    /// type's (takesOctets()) is refused: BufferTooSmall when it is longer,
+    /// InvalidParameter when it is shorter.
     /// @thread_safety Owner-context only.
     util::Result<void> setRawValue(std::span<const uint8_t> octets) { return storeValue(octets); }
 
