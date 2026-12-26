@@ -389,6 +389,12 @@ util::Result<void> GroupObject::storeValue(std::span<const uint8_t> data)
     return util::Result<void>::ok();
 }
 
+GroupSendOptions GroupObject::sendOptions() const noexcept {
+    // An unknown type (0 bits) keeps the compact form for a small octet.
+    return {.priority = priority(),
+            .form = dpt().format.bits() > 6u ? GroupValueForm::WholeOctets : GroupValueForm::Compact};
+}
+
 uint8_t GroupObject::valueFieldType() const noexcept {
     const uint16_t bits = dpt().format.bits();
     if (bits == 0) {

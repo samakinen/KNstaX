@@ -42,6 +42,7 @@ struct SendOptions {
     bool retryOnTimeout{true};
     bool retryOnTransmissionFailed{false};
     Priority priority{Priority::Low};
+    GroupValueForm groupValueForm{GroupValueForm::Compact};
 };
 
 enum class SendPolicyPreset : uint8_t {
@@ -123,6 +124,7 @@ private:
                                              std::span<const uint8_t> data,
                                              AddressType destinationType,
                                              PointToPointMode mode,
+                                             GroupValueForm groupValueForm,
                                              transport::TDataFrame& tFrame,
                                              ASendOutcome& outcome) const;
     void enqueueSendOutcome(const ASendOutcome& outcome);

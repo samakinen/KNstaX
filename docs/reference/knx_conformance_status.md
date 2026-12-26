@@ -223,7 +223,7 @@ just declared. The Group Object Descriptor served from PID_TABLE matches
 
 The firmware's port declarations give the defaults. What an integrator sets in ETS replaces them,
 flags and priority, at the end of the download. The descriptor's value type is not taken from the
-download: it is the firmware's datapoint type (ETS6 leaves that octet 0). An object that is linked
+download: it is the firmware's datapoint type. An object that is linked
 to nothing gets the descriptor 0000h from ETS, so all its flags are off. After an unload the
 firmware's defaults are back from the next restart.
 

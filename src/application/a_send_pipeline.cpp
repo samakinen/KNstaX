@@ -154,6 +154,7 @@ util::Result<void> ASendPipeline::buildTransportTxFrame(const GroupAddress& dest
                                                         std::span<const uint8_t> data,
                                                         AddressType destinationType,
                                                         PointToPointMode mode,
+                                                        GroupValueForm groupValueForm,
                                                         transport::TDataFrame& tFrame,
                                                         ASendOutcome& outcome) const {
     outcome.destination = destination;
@@ -183,7 +184,8 @@ util::Result<void> ASendPipeline::buildTransportTxFrame(const GroupAddress& dest
     }
 
     // GroupValue has two encodings:
-    // - Short APDU: APCI low 6 bits contain the 1-byte value (0..63) and no payload.
+    // - Short APDU: APCI low 6 bits contain the value and no payload; for
+    //   datapoint types of up to 6 bits.
     // - Long APDU: APCI low 6 bits are 0 and payload carries the data bytes.
     const auto isGroupValueService = [](APCIService s) {
         return s == APCIService::GroupValueRead || s == APCIService::GroupValueWrite || s == APCIService::GroupValueResponse;
@@ -206,7 +208,7 @@ util::Result<void> ASendPipeline::buildTransportTxFrame(const GroupAddress& dest
                 return util::ErrorCode::InvalidParameter;
             }
 
-            if (data.size() == 1u && data[0] <= 0x3F) {
+            if (groupValueForm == GroupValueForm::Compact && data.size() == 1u && data[0] <= 0x3F) {
                 const auto apci = APCIField::create(service, data[0]);
                 auto buildResult = knx::protocol::buildTpduInPlace(
                     knx::protocol::TPCIField::create(knx::protocol::TPCI::UnnumberedData),
@@ -270,7 +272,8 @@ util::Result<void> ASendPipeline::sendData(const GroupAddress& destination,
                                            PointToPointMode mode) {
     transport::TDataFrame tFrame;
     ASendOutcome outcome;
-    auto buildResult = buildTransportTxFrame(destination, service, data, destinationType, mode, tFrame, outcome);
+    auto buildResult = buildTransportTxFrame(destination, service, data, destinationType, mode, options.groupValueForm,
+                                             tFrame, outcome);
     if (buildResult.isError()) {
         outcome.result = buildResult.error();
         enqueueSendOutcome(outcome);
@@ -311,7 +314,8 @@ util::Result<void> ASendPipeline::beginSendData(const GroupAddress& destination,
     transport::TDataFrame tFrame;
     ASendOutcome outcome;
     auto buildResult = buildTransportTxFrame(destination, service, data, destinationType,
-                                             PointToPointMode::Connectionless, tFrame, outcome);
+                                             PointToPointMode::Connectionless, options.groupValueForm, tFrame,
+                                             outcome);
     if (buildResult.isError()) {
         outcome.result = buildResult.error();
         enqueueSendOutcome(outcome);

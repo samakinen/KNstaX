@@ -158,6 +158,12 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- **A small value of a one-octet type is sent in an octet of its own.** A value
+  below 64 of DPT 5, 20, 21 and other 8-bit types went out in the short form
+  that belongs to types of up to 6 bits, and receivers that check the length,
+  ETS among them, did not take it. Raw sends with `sendGroupValue()` have no
+  datapoint type: pass `GroupValueForm::WholeOctets` for such a type. The
+  Selector flag of the group object diagnostics write is honoured.
 - **Communication flags and priority set in ETS take effect.** They were
   accepted and read back, but the device kept its own. They apply at the end of
   the download and after every restart, and a change made through `PID_TABLE`

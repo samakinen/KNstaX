@@ -242,7 +242,7 @@ void GroupObjectTableDomain::applyDescriptor(size_t slot, uint16_t descriptor) {
         return;
     }
     // The Value Field Type is the firmware's datapoint, which a download does
-    // not redefine. ETS6 leaves the octet 0 in every descriptor it writes.
+    // not redefine.
     uint8_t valueFieldType = 0;
     object->setFlags(application::decodeGroupObjectDescriptor(descriptor, valueFieldType));
 }

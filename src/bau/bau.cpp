@@ -426,12 +426,14 @@ void BusAccessUnit::setGroupObjectReadCallback(GroupObjectReadCallback callback)
     _groups.setGroupObjectReadCallback(std::move(callback));
 }
 
-util::Result<void> BusAccessUnit::sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data) {
-    return _groups.sendGroupValue(address, data);
+util::Result<void> BusAccessUnit::sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                                 GroupValueForm form) {
+    return _groups.sendGroupValue(address, data, form);
 }
 
-util::Result<void> BusAccessUnit::beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data) {
-    return _groups.beginSendGroupValue(address, data);
+util::Result<void> BusAccessUnit::beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                                      GroupValueForm form) {
+    return _groups.beginSendGroupValue(address, data, form);
 }
 
 util::Result<void> BusAccessUnit::sendGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data) {

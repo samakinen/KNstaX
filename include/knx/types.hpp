@@ -19,6 +19,7 @@
 #include <string_view>
 #include <cstring>
 #include <cstdio>
+#include <optional>
 #include <type_traits>
 #include "knx/util/result.hpp"
 
@@ -517,6 +518,20 @@ enum class Priority : uint8_t {
     Normal = 1,
     Urgent = 2,
     Low = 3
+};
+
+// Where a group value goes in A_GroupValue_Write and _Response (03/03/07
+// Figures 5 to 8). The datapoint type decides, not the value: receivers tell a
+// 1-bit from an 8-bit value by the length of the telegram.
+enum class GroupValueForm : uint8_t {
+    Compact,      ///< a single octet below 64 rides in the APCI; for types of up to 6 bits
+    WholeOctets   ///< always in octets after the APCI; for longer types
+};
+
+/// What a group object decides about the telegrams it sends.
+struct GroupSendOptions {
+    std::optional<Priority> priority{};   ///< none: that of the default send options
+    GroupValueForm form{GroupValueForm::Compact};
 };
 
 // ============================================================================

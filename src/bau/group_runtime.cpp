@@ -252,7 +252,7 @@ util::Result<void> GroupRuntime::requestGroupObjectValue(GroupObjectIndex index)
     if (!_running || _stackPort == nullptr) {
         return util::ErrorCode::NotInitialized;
     }
-    return _stackPort->sendGroupValueRead(address, obj->priority());
+    return _stackPort->sendGroupValueRead(address, obj->sendOptions());
 }
 
 GroupAddress GroupRuntime::sendingAddress(GroupObjectIndex index) const
@@ -276,20 +276,22 @@ void GroupRuntime::setGroupObjectReadCallback(GroupObjectReadCallback callback)
 
 // ─── Outbound ────────────────────────────────────────────────────────────────
 
-util::Result<void> GroupRuntime::sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data)
+util::Result<void> GroupRuntime::sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                                GroupValueForm form)
 {
     if (!_running || _stackPort == nullptr) {
         return util::ErrorCode::NotInitialized;
     }
-    return _stackPort->sendGroupValueWrite(address, data);
+    return _stackPort->sendGroupValueWrite(address, data, {.priority = {}, .form = form});
 }
 
-util::Result<void> GroupRuntime::beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data)
+util::Result<void> GroupRuntime::beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                                     GroupValueForm form)
 {
     if (!_running || _stackPort == nullptr) {
         return util::ErrorCode::NotInitialized;
     }
-    return _stackPort->beginSendGroupValueWrite(address, data);
+    return _stackPort->beginSendGroupValueWrite(address, data, {.priority = {}, .form = form});
 }
 
 util::Result<void> GroupRuntime::sendGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data)
@@ -383,10 +385,10 @@ util::Result<void> GroupRuntime::transmitOnSendingAddress(GroupObjectIndex objec
     }
 
     const auto* object = groupObject(objectIndex);
-    const auto priority = object != nullptr ? std::optional<Priority>(object->priority()) : std::nullopt;
+    const auto options = object != nullptr ? object->sendOptions() : GroupSendOptions{};
     const auto sent = (kind == MessageKind::GroupValueResponse)
-                          ? _stackPort->sendGroupValueResponse(ga, data, priority)
-                          : _stackPort->sendGroupValueWrite(ga, data, priority);
+                          ? _stackPort->sendGroupValueResponse(ga, data, options)
+                          : _stackPort->sendGroupValueWrite(ga, data, options);
     if (sent.isError()) {
         return sent;
     }
@@ -616,9 +618,9 @@ util::Result<void> GroupRuntime::beginProcessAutomaticResponse()
         return util::ErrorCode::OperationNotReady;
     }
 
-    auto beginResult = _stackPort->beginSendGroupValueResponse(response.destination, response.data, response.priority);
+    auto beginResult = _stackPort->beginSendGroupValueResponse(response.destination, response.data, response.options);
     if (beginResult.isError()) {
-        enqueueAutomaticResponse(response.destination, response.data, response.priority);
+        enqueueAutomaticResponse(response.destination, response.data, response.options);
         return beginResult.error();
     }
 
@@ -649,13 +651,13 @@ util::Result<GroupRuntime::TransmissionProgressState> GroupRuntime::pollProcessA
 
 util::Result<void> GroupRuntime::sendAutomaticResponseImmediate(const GroupAddress& destination,
                                                                 std::span<const uint8_t> data,
-                                                                Priority priority)
+                                                                const GroupSendOptions& options)
 {
     if (!_running || _stackPort == nullptr) {
         return util::ErrorCode::NotInitialized;
     }
 
-    auto beginResult = _stackPort->beginSendGroupValueResponse(destination, data, priority);
+    auto beginResult = _stackPort->beginSendGroupValueResponse(destination, data, options);
     if (beginResult.isError()) {
         return beginResult.error();
     }
@@ -682,7 +684,7 @@ util::Result<void> GroupRuntime::sendAutomaticResponseImmediate(const GroupAddre
 }
 
 void GroupRuntime::enqueueAutomaticResponse(const GroupAddress& destination, std::span<const uint8_t> data,
-                                            Priority priority)
+                                            const GroupSendOptions& options)
 {
     if (_autoResponseQueueCount >= AUTO_RESPONSE_QUEUE_CAPACITY
             || data.size() > application::RawValueBuffer::capacity()) {
@@ -696,7 +698,7 @@ void GroupRuntime::enqueueAutomaticResponse(const GroupAddress& destination, std
     const size_t index = (_autoResponseQueueHead + _autoResponseQueueCount) % AUTO_RESPONSE_QUEUE_CAPACITY;
     _autoResponseQueue[index].destination = destination;
     (void)_autoResponseQueue[index].data.assign(data);
-    _autoResponseQueue[index].priority = priority;
+    _autoResponseQueue[index].options = options;
     ++_autoResponseQueueCount;
 
     notifyWorkAvailableIfTransitioned();
@@ -830,10 +832,10 @@ void GroupRuntime::processInboundGroupEvents()
             }
             if (obj->isValid() && _stackPort != nullptr) {
                 if (_autoResponseMode == AutoResponseMode::Deferred) {
-                    enqueueAutomaticResponse(destination, obj->getRawValue(), obj->priority());
+                    enqueueAutomaticResponse(destination, obj->getRawValue(), obj->sendOptions());
                 } else {
                     if (const auto sent = sendAutomaticResponseImmediate(destination, obj->getRawValue(),
-                                                                             obj->priority());
+                                                                             obj->sendOptions());
                         sent.isError()) {
                         KNX_LOGW(TAG, "Automatic response for %d/%d/%d not sent: %s",
                                  destination.main(), destination.middle(), destination.sub(),

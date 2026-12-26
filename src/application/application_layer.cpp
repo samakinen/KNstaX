@@ -214,28 +214,31 @@ bool ApplicationLayer::isRequestPermitted(const ADataFrame& aFrame) const {
     return managementServicePermitted(aFrame.service, _management.securityModeEnabled(), aFrame.security);
 }
 
-SendOptions ApplicationLayer::groupSendOptions(std::optional<Priority> priority) const {
+SendOptions ApplicationLayer::groupSendOptions(const GroupSendOptions& group) const {
     SendOptions options = _defaultSendOptions;
-    options.priority = priority.value_or(options.priority);
+    options.priority = group.priority.value_or(options.priority);
+    options.groupValueForm = group.form;
     return options;
 }
 
 util::Result<void> ApplicationLayer::sendGroupValueWrite(const GroupAddress& destination,
                                                          std::span<const uint8_t> data,
-                                                         std::optional<Priority> priority) {
+                                                         const GroupSendOptions& options) {
     return _send.sendData(destination, APCIService::GroupValueWrite, data, AddressType::Group,
-                          groupSendOptions(priority));
+                          groupSendOptions(options));
 }
 
 util::Result<void> ApplicationLayer::beginSendGroupValueWrite(const GroupAddress& destination,
-                                                              std::span<const uint8_t> data) {
-    return _send.beginSendData(destination, APCIService::GroupValueWrite, data, AddressType::Group, _defaultSendOptions);
+                                                              std::span<const uint8_t> data,
+                                                              const GroupSendOptions& options) {
+    return _send.beginSendData(destination, APCIService::GroupValueWrite, data, AddressType::Group,
+                               groupSendOptions(options));
 }
 
 util::Result<void> ApplicationLayer::sendGroupValueRead(const GroupAddress& destination,
-                                                        std::optional<Priority> priority) {
+                                                        const GroupSendOptions& options) {
     return _send.sendData(destination, APCIService::GroupValueRead, std::span<const uint8_t>{}, AddressType::Group,
-                          groupSendOptions(priority));
+                          groupSendOptions(options));
 }
 
 util::Result<void> ApplicationLayer::beginSendGroupValueRead(const GroupAddress& destination) {
@@ -245,16 +248,16 @@ util::Result<void> ApplicationLayer::beginSendGroupValueRead(const GroupAddress&
 
 util::Result<void> ApplicationLayer::sendGroupValueResponse(const GroupAddress& destination,
                                                             std::span<const uint8_t> data,
-                                                            std::optional<Priority> priority) {
+                                                            const GroupSendOptions& options) {
     return _send.sendData(destination, APCIService::GroupValueResponse, data, AddressType::Group,
-                          groupSendOptions(priority));
+                          groupSendOptions(options));
 }
 
 util::Result<void> ApplicationLayer::beginSendGroupValueResponse(const GroupAddress& destination,
                                                                  std::span<const uint8_t> data,
-                                                                 std::optional<Priority> priority) {
+                                                                 const GroupSendOptions& options) {
     return _send.beginSendData(destination, APCIService::GroupValueResponse, data, AddressType::Group,
-                               groupSendOptions(priority));
+                               groupSendOptions(options));
 }
 
 } // namespace application

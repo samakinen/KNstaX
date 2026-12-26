@@ -68,8 +68,8 @@ constexpr uint8_t kFlagAuthentication = 0x01;
 constexpr uint8_t kFlagConfidentiality = 0x02;
 constexpr uint8_t kFlagSecurityMask = kFlagAuthentication | kFlagConfidentiality;
 /// WriteServiceID 01h only: "Selector", whether a 1-octet value below 64 may
-/// ride in the six data bits of the APCI.  This stack always uses the compact
-/// form for such values, which is what the flag's 0-value asks for.
+/// ride in the six data bits of the APCI (0) or goes in an octet of its own (1).
+/// The client knows the datapoint type; for longer data the flag means nothing.
 constexpr uint8_t kFlagSelector = 0x80;
 
 /// Transmission Status of the GO Status octet, Table 33.
@@ -257,7 +257,9 @@ util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnost
             // Step 1: put the telegram on the bus.  The return code is
             // explicitly independent of whether the transmission succeeds
             // (NOTE 42), so only a refusal to even build it is reported.
-            const auto sendResult = _groups.sendGroupValue(destination, value);
+            const auto sendResult = _groups.sendGroupValue(
+                destination, value,
+                (flags & kFlagSelector) != 0u ? GroupValueForm::WholeOctets : GroupValueForm::Compact);
             if (sendResult.isError()) {
                 KNX_LOGW(TAG, "GO diagnostics write on %d/%d/%d failed: %s",
                          destination.main(), destination.middle(), destination.sub(),

@@ -98,8 +98,10 @@ public:
     void setGroupObjectWriteCallback(GroupObjectWriteCallback callback);
     void setGroupObjectReadCallback(GroupObjectReadCallback callback);
 
-    util::Result<void> sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data);
-    util::Result<void> beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data);
+    util::Result<void> sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                      GroupValueForm form = GroupValueForm::Compact);
+    util::Result<void> beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                           GroupValueForm form = GroupValueForm::Compact);
     util::Result<void> sendGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data);
     util::Result<void> respondGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data);
     /// Unconditional group-value write on all associated addresses (the raw send
@@ -153,7 +155,7 @@ private:
     struct PendingAutoResponse {
         GroupAddress destination;
         application::RawValueBuffer data;
-        Priority priority{Priority::Low};
+        GroupSendOptions options{};
     };
 
     /**
@@ -180,8 +182,9 @@ private:
                                   std::span<const uint8_t> data);
     void clearInboundGroupEvents();
     util::Result<void> sendAutomaticResponseImmediate(const GroupAddress& destination,
-                                                      std::span<const uint8_t> data, Priority priority);
-    void enqueueAutomaticResponse(const GroupAddress& destination, std::span<const uint8_t> data, Priority priority);
+                                                      std::span<const uint8_t> data, const GroupSendOptions& options);
+    void enqueueAutomaticResponse(const GroupAddress& destination, std::span<const uint8_t> data,
+                                  const GroupSendOptions& options);
     /// The address an object sends and reads on: that of its first
     /// association, or when it has none the one the firmware gave it, which
     /// may be invalid.

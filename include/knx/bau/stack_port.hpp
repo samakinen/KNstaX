@@ -290,11 +290,12 @@ public:
     void setReceiveReadyListener(void (*listener)(void* context), void* context);
     /// Received frames waiting for processBackgroundWork().
     size_t receivedFramesWaiting() const;
-    // Without a priority: that of the default transmission options.
+    // Without options: the default priority and the compact form.
     util::Result<void> sendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data,
-                                           std::optional<Priority> priority = {});
-    util::Result<void> beginSendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data);
-    util::Result<void> sendGroupValueRead(const GroupAddress& address, std::optional<Priority> priority = {});
+                                           const GroupSendOptions& options = {});
+    util::Result<void> beginSendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data,
+                                                const GroupSendOptions& options = {});
+    util::Result<void> sendGroupValueRead(const GroupAddress& address, const GroupSendOptions& options = {});
     util::Result<void> beginSendGroupValueRead(const GroupAddress& address);
     util::Result<TransmissionProgressState> pollTransmissionProgress();
     bool transmissionInProgress() const;
@@ -303,9 +304,9 @@ public:
     bool popTransmissionOutcome(TransmissionOutcome& outcome);
     size_t queuedTransmissionOutcomeCount() const;
     util::Result<void> sendGroupValueResponse(const GroupAddress& address, std::span<const uint8_t> data,
-                                              std::optional<Priority> priority = {});
+                                              const GroupSendOptions& options = {});
     util::Result<void> beginSendGroupValueResponse(const GroupAddress& address, std::span<const uint8_t> data,
-                                                   std::optional<Priority> priority = {});
+                                                   const GroupSendOptions& options = {});
     void setProgrammingModeEnabled(bool enabled);
     bool programmingModeEnabled() const;
 

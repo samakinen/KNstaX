@@ -981,22 +981,23 @@ util::Result<void> BusAccessStackPort::registerMemoryRegion(const application::M
 
 util::Result<void> BusAccessStackPort::sendGroupValueWrite(const GroupAddress& address,
                                                            std::span<const uint8_t> data,
-                                                           std::optional<Priority> priority)
+                                                           const GroupSendOptions& options)
 {
-    return _application ? _application->sendGroupValueWrite(address, data, priority)
+    return _application ? _application->sendGroupValueWrite(address, data, options)
                         : util::Result<void>::err(util::ErrorCode::InvalidParameter);
 }
 
 util::Result<void> BusAccessStackPort::beginSendGroupValueWrite(const GroupAddress& address,
-                                                                std::span<const uint8_t> data)
+                                                                std::span<const uint8_t> data,
+                                                                const GroupSendOptions& options)
 {
-    return _application ? _application->beginSendGroupValueWrite(address, data)
+    return _application ? _application->beginSendGroupValueWrite(address, data, options)
                         : util::Result<void>::err(util::ErrorCode::InvalidParameter);
 }
 
-util::Result<void> BusAccessStackPort::sendGroupValueRead(const GroupAddress& address, std::optional<Priority> priority)
+util::Result<void> BusAccessStackPort::sendGroupValueRead(const GroupAddress& address, const GroupSendOptions& options)
 {
-    return _application ? _application->sendGroupValueRead(address, priority)
+    return _application ? _application->sendGroupValueRead(address, options)
                         : util::Result<void>::err(util::ErrorCode::InvalidParameter);
 }
 
@@ -1008,17 +1009,17 @@ util::Result<void> BusAccessStackPort::beginSendGroupValueRead(const GroupAddres
 
 util::Result<void> BusAccessStackPort::sendGroupValueResponse(const GroupAddress& address,
                                                               std::span<const uint8_t> data,
-                                                              std::optional<Priority> priority)
+                                                              const GroupSendOptions& options)
 {
-    return _application ? _application->sendGroupValueResponse(address, data, priority)
+    return _application ? _application->sendGroupValueResponse(address, data, options)
                         : util::Result<void>::err(util::ErrorCode::InvalidParameter);
 }
 
 util::Result<void> BusAccessStackPort::beginSendGroupValueResponse(const GroupAddress& address,
                                                                    std::span<const uint8_t> data,
-                                                                   std::optional<Priority> priority)
+                                                                   const GroupSendOptions& options)
 {
-    return _application ? _application->beginSendGroupValueResponse(address, data, priority)
+    return _application ? _application->beginSendGroupValueResponse(address, data, options)
                         : util::Result<void>::err(util::ErrorCode::InvalidParameter);
 }
 

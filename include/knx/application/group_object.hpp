@@ -295,6 +295,9 @@ public:
     /// Table 53 Value Field Type code for this object's current payload width.
     uint8_t valueFieldType() const noexcept;
 
+    /// How its telegrams carry the value and with which priority.
+    GroupSendOptions sendOptions() const noexcept;
+
     /// This object's entry in the Group Object Table (03/05/01 Table 52).
     uint16_t descriptor() const noexcept {
         return encodeGroupObjectDescriptor(flags(), valueFieldType());

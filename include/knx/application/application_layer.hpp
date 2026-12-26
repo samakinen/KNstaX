@@ -136,16 +136,17 @@ public:
     void setOwnAddress(const IndividualAddress& ownAddress) { _send.setOwnAddress(ownAddress); }
 
     /// A_GroupValue_Write / _Read / _Response with the default send options,
-    /// and with @p priority, a group object's, when there is one.
+    /// and what a group object says about its priority and the value's form.
     util::Result<void> sendGroupValueWrite(const GroupAddress& destination, std::span<const uint8_t> data,
-                                           std::optional<Priority> priority = {});
-    util::Result<void> beginSendGroupValueWrite(const GroupAddress& destination, std::span<const uint8_t> data);
-    util::Result<void> sendGroupValueRead(const GroupAddress& destination, std::optional<Priority> priority = {});
+                                           const GroupSendOptions& options = {});
+    util::Result<void> beginSendGroupValueWrite(const GroupAddress& destination, std::span<const uint8_t> data,
+                                                const GroupSendOptions& options = {});
+    util::Result<void> sendGroupValueRead(const GroupAddress& destination, const GroupSendOptions& options = {});
     util::Result<void> beginSendGroupValueRead(const GroupAddress& destination);
     util::Result<void> sendGroupValueResponse(const GroupAddress& destination, std::span<const uint8_t> data,
-                                              std::optional<Priority> priority = {});
+                                              const GroupSendOptions& options = {});
     util::Result<void> beginSendGroupValueResponse(const GroupAddress& destination, std::span<const uint8_t> data,
-                                                   std::optional<Priority> priority = {});
+                                                   const GroupSendOptions& options = {});
 
     static SendOptions optionsForPreset(SendPolicyPreset preset) {
         return ASendPipeline::optionsForPreset(preset);
@@ -268,7 +269,7 @@ private:
 
     DataCallback _rxCallback{};
     WorkAvailableCallback _receiveWorkAvailableCallback{};
-    SendOptions groupSendOptions(std::optional<Priority> priority) const;
+    SendOptions groupSendOptions(const GroupSendOptions& group) const;
 
     SendOptions _defaultSendOptions{};
 

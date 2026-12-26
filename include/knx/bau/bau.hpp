@@ -284,9 +284,13 @@ public:
     void setGroupObjectWriteCallback(GroupObjectWriteCallback callback);
     void setGroupObjectReadCallback(GroupObjectReadCallback callback);
 
-    // Send group value
-    util::Result<void> sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data);
-    util::Result<void> beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data);
+    // Send raw octets to a group address, without a group object. The stack does
+    // not know their datapoint type: pass GroupValueForm::WholeOctets for a
+    // one-octet type such as DPT 5, or a value below 64 goes out as a short one.
+    util::Result<void> sendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                      GroupValueForm form = GroupValueForm::Compact);
+    util::Result<void> beginSendGroupValue(const GroupAddress& address, std::span<const uint8_t> data,
+                                           GroupValueForm form = GroupValueForm::Compact);
 
     /// Send a group value write on all group addresses associated with a
     /// communication object index.  This is the preferred send path for

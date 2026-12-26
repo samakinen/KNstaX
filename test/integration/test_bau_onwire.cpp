@@ -1557,6 +1557,60 @@ void test_bau_go_diagnostics_numbers_objects_from_one(void) {
     TEST_ASSERT_TRUE(frames[0][13] >= 0x80u);     // a negative return code
 }
 
+// 03/03/07 Figures 5 to 8: only a value of up to 6 bits rides in the APCI. A
+// small value of a one-octet type has its own octet; ETS and other devices
+// take the short telegram for another type.
+void test_bau_group_value_form_follows_the_datapoint_type(void) {
+    const auto add = [](uint8_t sub, const application::DptDescriptor& dpt) {
+        return bauInstance->addGroupObject(GroupAddress(0, 1, sub), dpt, true, true, true, true);
+    };
+    const auto bit = add(0, application::dpt::Bool::descriptor);
+    const auto octet = add(1, application::dpt::Level::descriptor);
+
+    const std::vector<uint8_t> one{0x01};
+    TEST_ASSERT_TRUE(bauInstance->sendGroupValueForObject(bit, one).isOk());
+    auto frames = collectSentFrames(1);
+    TEST_ASSERT_EQUAL_UINT32(1u, frames.size());
+    TEST_ASSERT_EQUAL_HEX8(0xE1, frames[0][5]);  // length 1
+    TEST_ASSERT_EQUAL_HEX8(0x81, frames[0][7]);
+
+    TEST_ASSERT_TRUE(bauInstance->setGroupObjectValue(octet, one).isOk());
+    TEST_ASSERT_TRUE(bauInstance->sendGroupValueForObject(octet, one).isOk());
+    frames = collectSentFrames(1);
+    TEST_ASSERT_EQUAL_UINT32(1u, frames.size());
+    TEST_ASSERT_EQUAL_HEX8(0xE2, frames[0][5]);  // length 2
+    TEST_ASSERT_EQUAL_HEX8(0x80, frames[0][7]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, frames[0][8]);
+
+    // The answer to a read has the same form.
+    physicalLayer->injectFrame(withChecksum({0xBC, 0x11, 0x0B, 0x01, 0x01, 0xE1, 0x00, 0x00}));
+    frames = collectSentFrames(1);
+    TEST_ASSERT_EQUAL_UINT32(1u, frames.size());
+    TEST_ASSERT_EQUAL_HEX8(0xE2, frames[0][5]);
+    TEST_ASSERT_EQUAL_HEX8(0x40, frames[0][7]);
+    TEST_ASSERT_EQUAL_HEX8(0x01, frames[0][8]);
+}
+
+// §4.8.1.3.3: in the diagnostics write the client chooses, with the Selector.
+void test_bau_go_diagnostics_write_selector_chooses_the_form(void) {
+    (void)bauInstance->addGroupObject(GroupAddress(0, 1, 0), application::dpt::Level::descriptor,
+                                      true, true, true, true);
+    for (const uint8_t flags : {uint8_t{0x00}, uint8_t{0x80}}) {
+        physicalLayer->injectFrame(withChecksum({0x30, 0x60, 0x11, 0x0B, 0x11, 0x0A, 0x0C, 0x01, 0xD4, 0x00, 0x09,
+                                                 0x00, 0x10, 0x42, 0x00,
+                                                 0x01,           // WriteServiceID 01h - Send A_GroupValue_Write
+                                                 flags, 0x01, 0x00, 0x05}));
+        const auto frames = collectSentFrames(2);
+        TEST_ASSERT_EQUAL_UINT32(2u, frames.size());
+        if (flags == 0u) {
+            TEST_ASSERT_EQUAL_HEX8(0x85, frames[0][7]);
+        } else {
+            TEST_ASSERT_EQUAL_HEX8(0x80, frames[0][7]);
+            TEST_ASSERT_EQUAL_HEX8(0x05, frames[0][8]);
+        }
+    }
+}
+
 // §4.8.1.3.5 Table 39: E_DATA_VOID covers "Security is requested for GA for
 // which there is no GA Key". Sending in plain what the client asked to have
 // secured would be worse than refusing.
@@ -2361,6 +2415,8 @@ int main(void) {
     RUN_TEST(test_bau_downloaded_group_key_table_becomes_usable_key);
     RUN_TEST(test_bau_go_diagnostics_send_group_value_read_puts_read_on_bus);
     RUN_TEST(test_bau_go_diagnostics_numbers_objects_from_one);
+    RUN_TEST(test_bau_group_value_form_follows_the_datapoint_type);
+    RUN_TEST(test_bau_go_diagnostics_write_selector_chooses_the_form);
     RUN_TEST(test_bau_go_diagnostics_refuses_secure_read_without_group_key);
     RUN_TEST(test_bau_property_ext_write_tool_key_refused_when_unsecured);
     RUN_TEST(test_bau_secure_sync_request_is_answered_onwire_without_ack_request);
