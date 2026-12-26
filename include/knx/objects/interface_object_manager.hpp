@@ -115,7 +115,15 @@ public:
     /// (objectType << 8) | propertyId, so 0xFFFF cannot collide with a real
     /// property: it would require object type 0x00FF and property 0xFF, and
     /// object type 255 is not assigned.
+    ///
+    /// Its value is the product's schema version (big-endian u16), then
+    /// kPersistenceStackLayout.
     static constexpr uint16_t kPersistenceSchemaVersionKeyId = 0xFFFFu;
+
+    /// The stack's own part of the stored layout: raised when the stack
+    /// changes what stored octets mean, so that a product need not know.
+    /// 1: the association table holds group object numbers from 1.
+    static constexpr uint8_t kPersistenceStackLayout = 1u;
 
     /// Reserved persistence key holding the Sequence Number for Tool Access.
     ///

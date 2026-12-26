@@ -878,6 +878,62 @@ void test_GroupObjectTable_LentMemory() {
 
 // === Main Test Runner ===
 
+// The descriptors of the load segment, as ETS6 writes them (value type 0):
+// applied on request, on a restore, and to an object added after it.
+void test_GroupObjectTable_LoadSegmentSetsFlagsAndPriority() {
+    const auto makeConfig = [] {
+        application::GroupObjectConfig config{};
+        config.dpt = application::dpt::Bool::descriptor;
+        config.flags.communication = true;
+        config.flags.transmit = true;
+        return config;
+    };
+    // Object 1: C W with priority high; object 2: nothing (not linked).
+    const std::vector<uint8_t> record{0x00, 0x02, 0x15, 0x00, 0x00, 0x00};
+    const auto check = [](const GroupObjectTableObject& table) {
+        const auto first = table.getGroupObject(GroupObjectIndex(0))->flags();
+        TEST_ASSERT_TRUE(first.communication && first.write);
+        TEST_ASSERT_FALSE(first.transmit || first.read || first.update || first.readOnInit);
+        TEST_ASSERT_TRUE(first.priority == Priority::Normal);
+        TEST_ASSERT_FALSE(table.getGroupObject(GroupObjectIndex(1))->communicationEnabled());
+        // The value type stays the firmware's: 1 bit.
+        TEST_ASSERT_EQUAL_UINT8(0u, table.getGroupObject(GroupObjectIndex(0))->valueFieldType());
+    };
+
+    GroupObjectTableObject table;
+    for (int i = 0; i < 3; ++i) {
+        TEST_ASSERT_TRUE(table.addGroupObject(makeConfig()).isValid());
+    }
+    const auto segment = table.loadSegment();
+    TEST_ASSERT_EQUAL_UINT16(0u, table.applyLoadSegment());  // nothing loaded: the firmware's flags
+    TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(0))->transmit());
+    std::copy(record.begin(), record.end(), segment.begin());
+    TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(0))->transmit());  // not before LoadCompleted
+    TEST_ASSERT_EQUAL_UINT16(2u, table.applyLoadSegment());
+    check(table);
+    TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(2))->transmit());  // past the table: unchanged
+
+    // Restored before the objects exist, and after.
+    GroupObjectTableObject early;
+    early.restoreLoadSegment(table.persistenceRecord());
+    (void)early.addGroupObject(makeConfig());
+    (void)early.addGroupObject(makeConfig());
+    check(early);
+    GroupObjectTableObject late;
+    (void)late.addGroupObject(makeConfig());
+    (void)late.addGroupObject(makeConfig());
+    late.restoreLoadSegment(table.persistenceRecord());
+    check(late);
+
+    // A change through PID_TABLE reaches the segment, which is what is saved.
+    late.getGroupObject(GroupObjectIndex(1))->setFlags(makeConfig().flags);
+    late.updateLoadSegment();
+    const auto saved = late.persistenceRecord();
+    TEST_ASSERT_EQUAL_UINT32(6u, saved.size());
+    TEST_ASSERT_EQUAL_HEX8(0x15, saved[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x47, saved[4]);  // T C, low priority
+}
+
 int main(int argc, char **argv) {
     UNITY_BEGIN();
     
@@ -929,6 +985,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_GroupObjectTable_FullWorkflow);
     RUN_TEST(test_GroupObjectTable_StaticDatapointTypes);
     RUN_TEST(test_GroupObjectTable_LentMemory);
+    RUN_TEST(test_GroupObjectTable_LoadSegmentSetsFlagsAndPriority);
     
     return UNITY_END();
 }

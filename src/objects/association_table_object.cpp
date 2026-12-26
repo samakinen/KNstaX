@@ -22,7 +22,7 @@ struct ScalarCodec<AssociationEntry> {
         if (res.isError()) {
             return res;
         }
-        return out.u16be(value.groupObjectNumber.value());
+        return out.u16be(value.groupObjectNumber.number());
     }
 
     static util::Result<AssociationEntry> read(util::ByteReader& in) {
@@ -34,7 +34,7 @@ struct ScalarCodec<AssociationEntry> {
         if (go.isError()) {
             return go.error();
         }
-        return AssociationEntry(AddressTableIndex(addr.value()), GroupObjectIndex(go.value()));
+        return AssociationEntry(AddressTableIndex(addr.value()), GroupObjectIndex::fromNumber(go.value()));
     }
 };
 
@@ -135,8 +135,9 @@ void AssociationTableDomain::put(uint16_t position, const AssociationEntry& entr
     const size_t offset = 2u + kEntryBytes * position;
     _image[offset] = static_cast<uint8_t>(entry.addressIndex.raw >> 8);
     _image[offset + 1u] = static_cast<uint8_t>(entry.addressIndex.raw & 0xFFu);
-    _image[offset + 2u] = static_cast<uint8_t>(entry.groupObjectNumber.raw >> 8);
-    _image[offset + 3u] = static_cast<uint8_t>(entry.groupObjectNumber.raw & 0xFFu);
+    const uint16_t asap = entry.groupObjectNumber.number();
+    _image[offset + 2u] = static_cast<uint8_t>(asap >> 8);
+    _image[offset + 3u] = static_cast<uint8_t>(asap & 0xFFu);
 }
 
 void AssociationTableDomain::setSize(uint16_t size) {
@@ -235,7 +236,7 @@ uint16_t AssociationTableDomain::removeEntriesForAddress(AddressTableIndex addre
 uint16_t AssociationTableDomain::removeEntriesForGroupObject(GroupObjectIndex groupObjectNumber) {
     uint16_t kept = 0;
     for (uint16_t position = 0; position < _size; ++position) {
-        if (asapAt(position) == groupObjectNumber.raw) {
+        if (objectAt(position) == groupObjectNumber) {
             continue;
         }
         if (kept != position) {
@@ -276,7 +277,7 @@ util::Result<size_t> AssociationTableDomain::findAddressIndices(GroupObjectIndex
                                                                 std::span<AddressTableIndex> out) const {
     size_t required = 0;
     for (uint16_t position = 0; position < _size; ++position) {
-        if (asapAt(position) == groupObjectNumber.raw) {
+        if (objectAt(position) == groupObjectNumber) {
             ++required;
         }
     }
@@ -291,7 +292,7 @@ util::Result<size_t> AssociationTableDomain::findAddressIndices(GroupObjectIndex
 
     size_t written = 0;
     for (uint16_t position = 0; position < _size; ++position) {
-        if (asapAt(position) == groupObjectNumber.raw) {
+        if (objectAt(position) == groupObjectNumber) {
             out[written++] = AddressTableIndex(tsapAt(position));
         }
     }
@@ -300,7 +301,7 @@ util::Result<size_t> AssociationTableDomain::findAddressIndices(GroupObjectIndex
 
 AddressTableIndex AssociationTableDomain::sendingAddressIndex(GroupObjectIndex groupObjectNumber) const {
     for (uint16_t position = 0; position < _size; ++position) {
-        if (asapAt(position) == groupObjectNumber.raw) {
+        if (objectAt(position) == groupObjectNumber) {
             return AddressTableIndex(tsapAt(position));
         }
     }
@@ -309,7 +310,7 @@ AddressTableIndex AssociationTableDomain::sendingAddressIndex(GroupObjectIndex g
 
 bool AssociationTableDomain::hasAssociation(AddressTableIndex addressIndex, GroupObjectIndex groupObjectNumber) const {
     for (uint16_t position = 0; position < _size; ++position) {
-        if (tsapAt(position) == addressIndex.raw && asapAt(position) == groupObjectNumber.raw) {
+        if (tsapAt(position) == addressIndex.raw && objectAt(position) == groupObjectNumber) {
             return true;
         }
     }

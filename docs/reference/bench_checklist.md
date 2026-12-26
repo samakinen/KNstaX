@@ -42,6 +42,11 @@ device log and the ETS group or bus monitor recording from the same minute.
 | 2.3 | Read from the group monitor an object with the R flag | One answer |
 | 2.4 | Bus voltage return with objects that send or read at start | Each once, spread out, no burst of repeats |
 | 2.5 | A product that publishes DPT 9 "invalid data" on a sensor fault: cause the fault | 7FFFh is sent, not held back by the change threshold |
+| 2.6 | Clear T on a sending object in ETS, partial download, trigger it; cut the power, trigger it again | Nothing is sent, before and after |
+| 2.7 | Clear W on a receiving object, partial download, write to it | The object does not react |
+| 2.8 | Set the priority of a sending object to High, partial download, trigger it | The bus monitor shows the priority |
+| 2.9 | Do 2.6 with the object numbered 1 | As 2.6 |
+| 2.10 | Set I on a receiving object linked to an address another device answers, download | After the restart one read on that address, and the object has the value |
 
 ## 3. Data Secure
 

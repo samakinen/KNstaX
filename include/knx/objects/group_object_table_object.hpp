@@ -92,10 +92,15 @@ public:
         return slot < _store.size() ? _store.at(static_cast<uint16_t>(slot)) : nullptr;
     }
 
+    /// Take the communication flags and the priority of a Group Object
+    /// Descriptor (03/05/01 Table 87) for the object in @p slot. Its value
+    /// type is ignored: that is the firmware's. No object there: no effect.
+    void applyDescriptor(size_t slot, uint16_t descriptor);
+
     // KNX 03.05.02 load state (PID_LOAD_STATE_CONTROL), driven by the ETS
     // download procedure via LoadControlProperty. The group objects themselves
     // are firmware-defined (static ComObjectTable in the knxprod), so the load
-    // procedure only tracks state and must never discard them.
+    // procedure must never discard them: a download sets their flags.
     uint8_t loadState() const { return _loadState; }
     void setLoadState(uint8_t state) { _loadState = state; }
     void loadControlReset() {}
@@ -223,9 +228,11 @@ public:
     /**
      * @brief The memory-mapped load segment (table_segments.hpp)
      *
-     * A big-endian count, then one descriptor per group object. It is what the
-     * tool wrote, kept so that it reads back the same, also after a restart;
-     * the group objects themselves are the firmware's. Sized on first use for
+     * A big-endian count, then one descriptor per group object, object
+     * number 1 first. It is what the tool wrote, kept so that it reads back
+     * the same, also after a restart, and is applied again there. The group
+     * objects are the firmware's; the descriptors give them their
+     * communication flags and priority. Sized on first use for
      * the objects the device has then, and never moved after that: the memory
      * service points at it.
      */
@@ -236,8 +243,24 @@ public:
     /// which allocates when this is too small for the objects there are.
     void useLoadSegment(std::span<uint8_t> memory);
 
+    /**
+     * @brief Put the descriptors ETS wrote into force (the LoadCompleted event)
+     *
+     * From object @p first on. An object the table does not reach keeps the
+     * flags it has. Unload leaves the flags alone as well: the firmware's own
+     * are back after the restart, when there is no table to restore.
+     *
+     * @return the number of objects that took their flags from the table
+     */
+    uint16_t applyLoadSegment(uint16_t first = 0);
+
+    /// Write the flags in force into the segment, after a tool changed them
+    /// through PID_TABLE: it then reads back, and is saved, as it is.
+    void updateLoadSegment();
+
     /// The segment up to its last descriptor; empty when no table is loaded.
     std::span<const uint8_t> persistenceRecord() const;
+    /// The segment as it was saved; its descriptors are applied.
     void restoreLoadSegment(std::span<const uint8_t> record);
     void clearLoadSegment();
 

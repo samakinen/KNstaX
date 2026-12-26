@@ -89,9 +89,22 @@ struct DeviceType : StrongValue<DeviceType, uint16_t, 0> {
     using StrongValue::StrongValue;
 };
 
-// Group object index in the group object table.
+// Group object index in the group object table (0-based, inside the firmware).
+//
+// On the wire and in ETS a group object has a number from 1: the ASAP of the
+// association table (03/05/01 §4.17.5.2.5: "both starting with value 1"), the
+// element index of PID_TABLE and PID_GO_SECURITY_FLAGS, the Group Object
+// Number of PID_GO_DIAGNOSTICS and the ComObject number of the product file.
+// ETS skips an object numbered 0 when it writes the group object table.
 struct GroupObjectIndex : StrongValue<GroupObjectIndex, uint16_t, 0xFFFF, true, 0xFFFF> {
     using StrongValue::StrongValue;
+
+    /// The object with number @p number; number 0 is no object (invalid).
+    static constexpr GroupObjectIndex fromNumber(uint16_t number) {
+        return GroupObjectIndex(static_cast<uint16_t>(number - 1u));
+    }
+    /// The number ETS knows the object by; 0 for the invalid index.
+    constexpr uint16_t number() const { return static_cast<uint16_t>(raw + 1u); }
 };
 
 // Address table index (1-based; 0 means invalid/not found).

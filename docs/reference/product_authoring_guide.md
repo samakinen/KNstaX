@@ -605,7 +605,8 @@ semantics::WithPriority<
 ```
 
 Both carry through to the runtime *and* to the generated `.knxprod`, so what
-ETS shows is what the device does.
+ETS shows is what the device does. They are defaults: the flags and the
+priority an integrator sets in ETS replace them at the download.
 
 Use them sparingly, in both cases for the same reason — they cost bus capacity
 that every other device on the line shares:
@@ -755,6 +756,8 @@ downloaded again.
 - Changing a parameter's *value kind* (and therefore its byte width) → bump.
 - Changing only a display name, a group, or a default value → no bump needed;
   the layout is unchanged.
+- Updating KNstaX → no bump needed: the stack stores a number of its own beside
+  the version, and discards the state when its part of the layout has changed.
 
 Forgetting to bump is the dangerous direction, and it fails silently. If in
 doubt, bump — the cost is one ETS download.

@@ -115,6 +115,8 @@ struct ExportCommunicationObjectDescriptor {
     /// Communication enable (KNX flag C).  A declared port is enabled by
     /// default; ETS can still clear it at commissioning time.
     bool communication{true};
+    /// Priority of the telegrams the object sends; ETS can change it.
+    Priority priority{Priority::Low};
 };
 
 enum class ExportParameterValueKind : uint8_t {
@@ -200,7 +202,8 @@ constexpr ExportCommunicationObjectDescriptor makeExportCommunicationObjectDescr
     bool receivable,
     bool persisted,
     bool readOnInit = false,
-    bool communication = true)
+    bool communication = true,
+    Priority priority = Priority::Low)
 {
     return ExportCommunicationObjectDescriptor{
         exportNumber,
@@ -217,6 +220,7 @@ constexpr ExportCommunicationObjectDescriptor makeExportCommunicationObjectDescr
         persisted,
         readOnInit,
         communication,
+        priority,
     };
 }
 

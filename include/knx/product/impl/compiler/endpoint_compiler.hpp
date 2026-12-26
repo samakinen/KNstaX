@@ -110,6 +110,13 @@ struct CompiledEndpointDefinition {
 
 namespace detail {
 
+/// What PID_ORDER_INFO reports and the product file says: a product without
+/// an order number of its own goes by its product key.
+constexpr std::string_view orderNumberOf(const ProductIdentity& identity)
+{
+    return identity.orderNumber.empty() ? identity.productKey : identity.orderNumber;
+}
+
 /// The runtime descriptor of one port, built on demand from its table entry.
 template <typename PortIdEnum>
 constexpr auto makeRuntimeCommunicationObjectDescriptor(uint16_t slot, const PortDescriptor& port)
@@ -118,7 +125,7 @@ constexpr auto makeRuntimeCommunicationObjectDescriptor(uint16_t slot, const Por
     return RuntimeCommunicationObjectDescriptor<PortIdEnum>{
         .slot = slot,
         .logicalId = static_cast<PortIdEnum>(port.logicalId),
-        .exportNumber = slot,
+        .exportNumber = GroupObjectIndex(slot).number(),
         .defaultAddress = GroupAddress{},
         .dpt = port.dpt,
         .direction = port.direction,
@@ -152,7 +159,8 @@ constexpr auto makeExportCommunicationObjectDescriptorForPort(uint16_t exportNum
         port.receivable(),
         port.persisted(),
         port.readOnInit(),
-        true /* communication enable: a declared port is always wired up */);
+        true /* communication enable: a declared port is always wired up */,
+        port.priority());
 }
 
 template <typename PortIdEnum, size_t Count>
@@ -174,9 +182,8 @@ constexpr auto makeExportCommunicationObjects(const std::array<PortDescriptor, C
 {
     std::array<ExportCommunicationObjectDescriptor, Count> objects{};
     for (size_t slot = 0; slot < Count; ++slot) {
-        objects[slot] = makeExportCommunicationObjectDescriptorForPort(static_cast<uint16_t>(slot),
-                                                                       table[slot],
-                                                                       names[slot]);
+        const GroupObjectIndex index(static_cast<uint16_t>(slot));
+        objects[slot] = makeExportCommunicationObjectDescriptorForPort(index.number(), table[slot], names[slot]);
     }
     return objects;
 }
@@ -289,7 +296,7 @@ constexpr auto compileEndpointDefinition(const DefinitionT& definition)
             .maxApduLength = definition.identity.maxApduLength,
             .hardwareSerialNumber = definition.identity.hardwareSerialNumber,
             .hardwareVersion = definition.identity.hardwareVersion,
-            .orderNumber = definition.identity.orderNumber,
+            .orderNumber = detail::orderNumberOf(definition.identity),
         },
         .persistence = definition.persistence,
         .runtime = RuntimeDescriptorSet<cleaned_definition_t::kPortCount, port_id_type>{
@@ -309,7 +316,7 @@ constexpr auto compileEndpointDefinition(const DefinitionT& definition)
                         },
                     .hardwareSerialNumber = definition.identity.hardwareSerialNumber,
                     .hardwareVersion = definition.identity.hardwareVersion,
-                    .orderNumber = definition.identity.orderNumber,
+                    .orderNumber = detail::orderNumberOf(definition.identity),
                     .maxApduLength = definition.identity.maxApduLength,
                 },
             .features = detail::makeExportFeatureFlags(definition.persistence,

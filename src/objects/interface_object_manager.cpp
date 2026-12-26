@@ -597,9 +597,10 @@ void InterfaceObjectManager::enforcePersistenceSchemaVersion(uint16_t schemaVers
     const auto res = _persistence->loadById(kPersistenceSchemaVersionKeyId, stored);
 
     const auto writeCurrent = [&]() {
-        const std::array<uint8_t, 2> bytes{
+        const std::array<uint8_t, 3> bytes{
             static_cast<uint8_t>((schemaVersion >> 8) & 0xFFu),
-            static_cast<uint8_t>(schemaVersion & 0xFFu)};
+            static_cast<uint8_t>(schemaVersion & 0xFFu),
+            kPersistenceStackLayout};
         if (_persistence->saveById(kPersistenceSchemaVersionKeyId, bytes).isError()) {
             // Non-fatal, but worth shouting about: without the marker the next
             // boot cannot tell a layout change from a first boot.
@@ -625,7 +626,16 @@ void InterfaceObjectManager::enforcePersistenceSchemaVersion(uint16_t schemaVers
         return;
     }
 
-    if (res.isError() || stored.size() != 2u) {
+    // Two octets: written before the stack's own layout had a number.
+    if (res.isOk() && (stored.size() == 2u || (stored.size() == 3u && stored[2] != kPersistenceStackLayout))) {
+        KNX_LOGW(TAG, "Persisted state was written with another storage layout of the stack; "
+                      "discarding it. ETS must re-download.");
+        eraseAllPersistence("stack layout change");
+        writeCurrent();
+        return;
+    }
+
+    if (res.isError() || stored.size() != 3u) {
         KNX_LOGW(TAG, "Persistence schema version unreadable; discarding stored state");
         eraseAllPersistence("unreadable schema version");
         writeCurrent();
@@ -709,8 +719,7 @@ size_t InterfaceObjectManager::loadPersistedProperties(std::optional<InterfaceOb
             return;
         }
         if (objectType == InterfaceObjectType::groupObjectTable()) {
-            // What the tool wrote, for it to read back; not applied, as when
-            // it was downloaded.
+            // What the tool wrote: read back the same, and applied again.
             _groupObjectTablePtr->restoreLoadSegment(data);
             ++loaded;
             return;

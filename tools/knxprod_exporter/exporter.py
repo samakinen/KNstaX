@@ -93,6 +93,15 @@ def _object_size(payload_bits: int) -> str:
     return '1 Byte' if octets == 1 else f'{octets} Bytes'
 
 
+def _com_object_priority(priority: int) -> str:
+    """ETS's name of a knx::Priority: 1 normal, 2 urgent, 3 low.
+
+    System priority (0) is not one ETS gives a group object; the nearest is
+    Alert.
+    """
+    return {0: 'Alert', 1: 'High', 2: 'Alert', 3: 'Low'}[priority]
+
+
 # Parameter valueKind: ExportParameterValueKind in export_descriptor.hpp. The
 # width of a value is not derived from it here; the export carries sizeInBit.
 _PARAM_KIND_NONE = 0
@@ -859,6 +868,13 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
     for c in cos:
         co = ET.SubElement(com_objects_parent, 'ComObject')
         export_number = int(c.get('exportNumber', 0))
+        if export_number < 1:
+            # ETS writes no group object table entry for object 0, so the flags
+            # set there would never reach the device; ASAPs start at 1 as well.
+            raise SystemExit(
+                f"communication object '{c.get('key', '')}' is numbered {export_number}: "
+                'object numbers start at 1. Regenerate the JSON with the current '
+                'product exporter.')
         co_id = f'{app_ref}_O-{export_number}'
         co.set('Id', co_id)
         name = c.get('displayName', c.get('key', ''))
@@ -888,6 +904,9 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
         # from another device updates this object.  Distinct from WriteFlag.
         co.set('UpdateFlag', 'Enabled' if receivable else 'Disabled')
         co.set('ReadOnInitFlag', 'Enabled' if read_on_init else 'Disabled')
+        # ETS writes the priority into the descriptor too, so a product's own
+        # choice has to be the catalogue's default or the download undoes it.
+        co.set('Priority', _com_object_priority(int(c.get('priority', 3))))
 
         # DatapointType reference → must match an Id defined in MasterData/DatapointTypes
         co.set('DatapointType', _dpt_id(int(c['dpt_main']), int(c.get('dpt_sub', 0))))
@@ -917,6 +936,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
             cref.set('TransmitFlag', co.get('TransmitFlag'))
             cref.set('UpdateFlag', co.get('UpdateFlag'))
             cref.set('ReadOnInitFlag', co.get('ReadOnInitFlag'))
+            cref.set('Priority', co.get('Priority'))
             cref.set('ObjectSize', co.get('ObjectSize'))
             if view is not None and 'dpt_main' in view:
                 cref.set('DatapointType', _dpt_id(int(view['dpt_main']), int(view.get('dpt_sub', 0))))

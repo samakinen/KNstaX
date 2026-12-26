@@ -61,6 +61,15 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Changed
 
+- **Group objects are numbered from 1** where ETS sees them, as the standard
+  says: in the product file, the association table, `PID_GO_SECURITY_FLAGS`
+  and group object diagnostics. They were numbered from 0, and ETS never wrote
+  the flags of object 0. `GroupObjectIndex` still starts at 0;
+  `GroupObjectIndex::fromNumber()` and `number()` convert. **A product must
+  raise its application version**, and a device needs a new download after the
+  update: the state it stored is discarded, its device certificate is not.
+- A product without an order number reports its product key in
+  `PID_ORDER_INFO`, as its product file already did.
 - In Security Mode most plain reads are refused, as the standard's access
   policies ask: property values and descriptions, memory, and the device
   descriptor, which reads as FFFFh. A tool needs the Tool Key or a
@@ -149,6 +158,15 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- **Communication flags and priority set in ETS take effect.** They were
+  accepted and read back, but the device kept its own. They apply at the end of
+  the download and after every restart, and a change made through `PID_TABLE`
+  is now stored too.
+- Telegrams of a group object go out with the object's priority. All went out
+  as low, also those of a port declared with `WithPriority`, whose priority is
+  now in the product file as well.
+- Read on initialisation asks on the address the project linked. It used the
+  one the firmware had set, so after an ETS download it asked for nothing.
 - In Security Mode a management write without the Tool Key was dropped in
   silence, so a tool took the device for dead. It is still not carried out, and
   now gets the negative answer of its service (*access denied*). A plain

@@ -26,6 +26,7 @@
 #include "knx/util/result.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace knx {
@@ -134,13 +135,17 @@ public:
     bool transmissionInProgress() const { return _send.transmissionInProgress(); }
     void setOwnAddress(const IndividualAddress& ownAddress) { _send.setOwnAddress(ownAddress); }
 
-    /// A_GroupValue_Write / _Read / _Response with the default send options.
-    util::Result<void> sendGroupValueWrite(const GroupAddress& destination, std::span<const uint8_t> data);
+    /// A_GroupValue_Write / _Read / _Response with the default send options,
+    /// and with @p priority, a group object's, when there is one.
+    util::Result<void> sendGroupValueWrite(const GroupAddress& destination, std::span<const uint8_t> data,
+                                           std::optional<Priority> priority = {});
     util::Result<void> beginSendGroupValueWrite(const GroupAddress& destination, std::span<const uint8_t> data);
-    util::Result<void> sendGroupValueRead(const GroupAddress& destination);
+    util::Result<void> sendGroupValueRead(const GroupAddress& destination, std::optional<Priority> priority = {});
     util::Result<void> beginSendGroupValueRead(const GroupAddress& destination);
-    util::Result<void> sendGroupValueResponse(const GroupAddress& destination, std::span<const uint8_t> data);
-    util::Result<void> beginSendGroupValueResponse(const GroupAddress& destination, std::span<const uint8_t> data);
+    util::Result<void> sendGroupValueResponse(const GroupAddress& destination, std::span<const uint8_t> data,
+                                              std::optional<Priority> priority = {});
+    util::Result<void> beginSendGroupValueResponse(const GroupAddress& destination, std::span<const uint8_t> data,
+                                                   std::optional<Priority> priority = {});
 
     static SendOptions optionsForPreset(SendPolicyPreset preset) {
         return ASendPipeline::optionsForPreset(preset);
@@ -263,6 +268,8 @@ private:
 
     DataCallback _rxCallback{};
     WorkAvailableCallback _receiveWorkAvailableCallback{};
+    SendOptions groupSendOptions(std::optional<Priority> priority) const;
+
     SendOptions _defaultSendOptions{};
 
     bool _initialized{false};

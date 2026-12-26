@@ -290,9 +290,11 @@ public:
     void setReceiveReadyListener(void (*listener)(void* context), void* context);
     /// Received frames waiting for processBackgroundWork().
     size_t receivedFramesWaiting() const;
-    util::Result<void> sendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data);
+    // Without a priority: that of the default transmission options.
+    util::Result<void> sendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data,
+                                           std::optional<Priority> priority = {});
     util::Result<void> beginSendGroupValueWrite(const GroupAddress& address, std::span<const uint8_t> data);
-    util::Result<void> sendGroupValueRead(const GroupAddress& address);
+    util::Result<void> sendGroupValueRead(const GroupAddress& address, std::optional<Priority> priority = {});
     util::Result<void> beginSendGroupValueRead(const GroupAddress& address);
     util::Result<TransmissionProgressState> pollTransmissionProgress();
     bool transmissionInProgress() const;
@@ -300,8 +302,10 @@ public:
     const TransmissionOptions& defaultTransmissionOptions() const { return _defaultTransmissionOptions; }
     bool popTransmissionOutcome(TransmissionOutcome& outcome);
     size_t queuedTransmissionOutcomeCount() const;
-    util::Result<void> sendGroupValueResponse(const GroupAddress& address, std::span<const uint8_t> data);
-    util::Result<void> beginSendGroupValueResponse(const GroupAddress& address, std::span<const uint8_t> data);
+    util::Result<void> sendGroupValueResponse(const GroupAddress& address, std::span<const uint8_t> data,
+                                              std::optional<Priority> priority = {});
+    util::Result<void> beginSendGroupValueResponse(const GroupAddress& address, std::span<const uint8_t> data,
+                                                   std::optional<Priority> priority = {});
     void setProgrammingModeEnabled(bool enabled);
     bool programmingModeEnabled() const;
 

@@ -76,6 +76,7 @@ struct ProductIdentity {
     // when they disagree.
     uint16_t hardwareSerialNumber{1};
     uint8_t hardwareVersion{1};
+    /// PID_ORDER_INFO holds 10 characters. Empty: the product key is used.
     std::string_view orderNumber{};
 };
 

@@ -1347,7 +1347,7 @@ util::Result<void> ManagementServer::sendSecurityReport(uint8_t report) {
 
 void ManagementServer::sendRefusal(const ADataFrame& frame) {
     const std::span<const uint8_t> request(frame.data.data(), frame.data.size());
-    constexpr uint8_t kDenied = static_cast<uint8_t>(KnxReturnCode::AccessDenied);
+    [[maybe_unused]] constexpr uint8_t kDenied = static_cast<uint8_t>(KnxReturnCode::AccessDenied);
     ResponsePayload payload;
 
     // Each answer repeats the fields that identify the request, so a request

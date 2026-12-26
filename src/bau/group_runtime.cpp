@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -241,7 +242,26 @@ util::Result<void> GroupRuntime::requestGroupObjectValue(GroupObjectIndex index)
         return util::ErrorCode::InvalidAddress;
     }
 
-    return obj->requestValue();
+    if (!obj->communicationEnabled()) {
+        return util::ErrorCode::AccessDenied;
+    }
+    const GroupAddress address = sendingAddress(index);
+    if (!address.isValid()) {
+        return util::ErrorCode::InvalidAddress;
+    }
+    if (!_running || _stackPort == nullptr) {
+        return util::ErrorCode::NotInitialized;
+    }
+    return _stackPort->sendGroupValueRead(address, obj->priority());
+}
+
+GroupAddress GroupRuntime::sendingAddress(GroupObjectIndex index) const
+{
+    if (const auto associated = _associationTable.sendingAddressIndex(index); associated.isValid()) {
+        return _addressTable.getAddress(associated);
+    }
+    const auto* object = groupObject(index);
+    return object != nullptr ? object->getAddress() : GroupAddress{};
 }
 
 void GroupRuntime::setGroupObjectWriteCallback(GroupObjectWriteCallback callback)
@@ -300,6 +320,11 @@ util::Result<void> GroupRuntime::sendGroupValueForObject(GroupObjectIndex object
     const bool haveClock = static_cast<bool>(_timeSource);
     const uint32_t now = haveClock ? _timeSource() : 0u;
     auto* object = _groupObjectTable.getGroupObject(objectIndex);
+    // Transmit enable (T), or Communication enable, cleared in the ETS project:
+    // like an unlinked object, the value is kept and nothing is sent.
+    if (object != nullptr && !object->transmit()) {
+        return util::Result<void>::ok();
+    }
     if (object != nullptr) {
         switch (object->decidePublish(now)) {
             case application::PublishDecision::Suppress:
@@ -357,9 +382,11 @@ util::Result<void> GroupRuntime::transmitOnSendingAddress(GroupObjectIndex objec
         return util::Result<void>::ok();
     }
 
+    const auto* object = groupObject(objectIndex);
+    const auto priority = object != nullptr ? std::optional<Priority>(object->priority()) : std::nullopt;
     const auto sent = (kind == MessageKind::GroupValueResponse)
-                          ? _stackPort->sendGroupValueResponse(ga, data)
-                          : _stackPort->sendGroupValueWrite(ga, data);
+                          ? _stackPort->sendGroupValueResponse(ga, data, priority)
+                          : _stackPort->sendGroupValueWrite(ga, data, priority);
     if (sent.isError()) {
         return sent;
     }
@@ -464,6 +491,11 @@ void GroupRuntime::pumpGroupObjectTransmissions(uint32_t now)
 
 util::Result<void> GroupRuntime::respondGroupValueForObject(GroupObjectIndex objectIndex, std::span<const uint8_t> data)
 {
+    // Read enable (R) cleared in the ETS project: this device does not answer.
+    const auto* object = groupObject(objectIndex);
+    if (object != nullptr && !object->readable()) {
+        return util::Result<void>::ok();
+    }
     return transmitOnSendingAddress(objectIndex, data, MessageKind::GroupValueResponse);
 }
 
@@ -523,11 +555,11 @@ void GroupRuntime::pumpReadOnInit()
         if (obj == nullptr || !obj->readOnInit()) {
             continue;
         }
-        if (!obj->getAddress().isValid()) {
-            continue;  // Not yet bound by ETS — nothing to read from.
+        if (!sendingAddress(index).isValid()) {
+            continue;  // Not linked in the project: nothing to read from.
         }
 
-        const auto res = requestGroupValue(obj->getAddress());
+        const auto res = requestGroupObjectValue(index);
         if (res.isError()) {
             if (res.error() == util::ErrorCode::Busy || res.error() == util::ErrorCode::QueueFull) {
                 // Bus or rate limiter is saturated; retry this object next loop.
@@ -584,9 +616,9 @@ util::Result<void> GroupRuntime::beginProcessAutomaticResponse()
         return util::ErrorCode::OperationNotReady;
     }
 
-    auto beginResult = _stackPort->beginSendGroupValueResponse(response.destination, response.data);
+    auto beginResult = _stackPort->beginSendGroupValueResponse(response.destination, response.data, response.priority);
     if (beginResult.isError()) {
-        enqueueAutomaticResponse(response.destination, response.data);
+        enqueueAutomaticResponse(response.destination, response.data, response.priority);
         return beginResult.error();
     }
 
@@ -616,13 +648,14 @@ util::Result<GroupRuntime::TransmissionProgressState> GroupRuntime::pollProcessA
 }
 
 util::Result<void> GroupRuntime::sendAutomaticResponseImmediate(const GroupAddress& destination,
-                                                                std::span<const uint8_t> data)
+                                                                std::span<const uint8_t> data,
+                                                                Priority priority)
 {
     if (!_running || _stackPort == nullptr) {
         return util::ErrorCode::NotInitialized;
     }
 
-    auto beginResult = _stackPort->beginSendGroupValueResponse(destination, data);
+    auto beginResult = _stackPort->beginSendGroupValueResponse(destination, data, priority);
     if (beginResult.isError()) {
         return beginResult.error();
     }
@@ -648,7 +681,8 @@ util::Result<void> GroupRuntime::sendAutomaticResponseImmediate(const GroupAddre
     }
 }
 
-void GroupRuntime::enqueueAutomaticResponse(const GroupAddress& destination, std::span<const uint8_t> data)
+void GroupRuntime::enqueueAutomaticResponse(const GroupAddress& destination, std::span<const uint8_t> data,
+                                            Priority priority)
 {
     if (_autoResponseQueueCount >= AUTO_RESPONSE_QUEUE_CAPACITY
             || data.size() > application::RawValueBuffer::capacity()) {
@@ -662,6 +696,7 @@ void GroupRuntime::enqueueAutomaticResponse(const GroupAddress& destination, std
     const size_t index = (_autoResponseQueueHead + _autoResponseQueueCount) % AUTO_RESPONSE_QUEUE_CAPACITY;
     _autoResponseQueue[index].destination = destination;
     (void)_autoResponseQueue[index].data.assign(data);
+    _autoResponseQueue[index].priority = priority;
     ++_autoResponseQueueCount;
 
     notifyWorkAvailableIfTransitioned();
@@ -795,9 +830,10 @@ void GroupRuntime::processInboundGroupEvents()
             }
             if (obj->isValid() && _stackPort != nullptr) {
                 if (_autoResponseMode == AutoResponseMode::Deferred) {
-                    enqueueAutomaticResponse(destination, obj->getRawValue());
+                    enqueueAutomaticResponse(destination, obj->getRawValue(), obj->priority());
                 } else {
-                    if (const auto sent = sendAutomaticResponseImmediate(destination, obj->getRawValue());
+                    if (const auto sent = sendAutomaticResponseImmediate(destination, obj->getRawValue(),
+                                                                             obj->priority());
                         sent.isError()) {
                         KNX_LOGW(TAG, "Automatic response for %d/%d/%d not sent: %s",
                                  destination.main(), destination.middle(), destination.sub(),

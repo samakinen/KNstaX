@@ -254,8 +254,9 @@ inline constexpr uint16_t kRepublishAtLoop = 450;
 // The tables are the size of a real I/O module's: 60 group addresses (1/0/1 to
 // 1/0/60, one per group object), 80 associations (each object to its own
 // address, and 20 objects that also listen to the address of another object of
-// the same type) and 60 group object descriptors. Group object n is port n, so
-// the address table index of port n is n + 1 and its address is 0x0801 + n.
+// the same type) and 60 group object descriptors. Port n (from 0) is group
+// object number n + 1, its address table index is n + 1 and its address
+// 0x0801 + n.
 
 inline constexpr uint16_t kEtsStartLoop = 600;   // T_Connect
 inline constexpr uint16_t kEtsFrameGap = 8;      // loops (5 ms each) per frame: 40 ms, a TP1 frame and its ACK
@@ -303,11 +304,11 @@ constexpr Segment makeAssociationSegment() {
     for (size_t port = 0; port < kEtsObjects; ++port) {  // sorted by address table index
         const uint16_t tsap = static_cast<uint16_t>(port + 1u);
         put16(s, tsap);
-        put16(s, static_cast<uint16_t>(port));
+        put16(s, static_cast<uint16_t>(port + 1u));
         ++entries;
         if (const int other = extraListener(port); other >= 0) {
             put16(s, tsap);
-            put16(s, static_cast<uint16_t>(other));
+            put16(s, static_cast<uint16_t>(other + 1));
             ++entries;
         }
     }
@@ -319,7 +320,13 @@ constexpr Segment makeAssociationSegment() {
 constexpr Segment makeGroupObjectSegment() {
     Segment s;
     put16(s, kEtsObjects);
-    for (size_t port = 0; port < kEtsObjects; ++port) put16(s, 0x0044u);  // descriptor: accepted, not applied
+    // As ETS6 writes them, value type 0: C W of a command, C R T of a state
+    // (ports 16 to 31), all but I of an in/out port (32 to 39); low priority.
+    for (size_t port = 0; port < kEtsObjects; ++port) {
+        const bool state = port >= 16 && port < 32;
+        const bool inOut = port >= 32 && port < 40;
+        put16(s, state ? 0x4F00u : inOut ? 0xDF00u : 0x1700u);
+    }
     return s;
 }
 

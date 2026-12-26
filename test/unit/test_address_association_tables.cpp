@@ -427,17 +427,17 @@ void test_AssociationTable_PropertyAccess_TableData() {
                          .isOk());
     TEST_ASSERT_EQUAL_INT(8, value.size()); // 2 entries × 4 bytes
     
-    // First entry: addressIndex=1, groupObjectNumber=10
+    // First entry: TSAP 1, ASAP 11 (object index 10; numbers start at 1)
     TEST_ASSERT_EQUAL_UINT8(0x00, value[0]);
     TEST_ASSERT_EQUAL_UINT8(0x01, value[1]);
     TEST_ASSERT_EQUAL_UINT8(0x00, value[2]);
-    TEST_ASSERT_EQUAL_UINT8(0x0A, value[3]);
+    TEST_ASSERT_EQUAL_UINT8(0x0B, value[3]);
 }
 
 void test_AssociationTable_PropertyAccess_SetTableData() {
     std::vector<uint8_t> data = {
-        0x00, 0x01, 0x00, 0x0A,  // Entry 1: addrIdx=1, goNum=10
-        0x00, 0x02, 0x00, 0x14   // Entry 2: addrIdx=2, goNum=20
+        0x00, 0x01, 0x00, 0x0B,  // Entry 1: TSAP 1, ASAP 11 = object index 10
+        0x00, 0x02, 0x00, 0x15   // Entry 2: TSAP 2, ASAP 21 = object index 20
     };
     
     TEST_ASSERT_TRUE(writeAssociationProperty(*assocTable,
@@ -708,7 +708,7 @@ void test_AssociationTable_DownloadLikeEtsTakesEffectAtLoadCompleted(void) {
     TEST_ASSERT_EQUAL_UINT8(loadstate::kLoading, table.loadState());
 
     // 7 entries (30 octets): the 12-octet chunks end mid-entry.
-    const auto image = segmentImage(7, {1, 0,  1, 8,  2, 1,  3, 2,  3, 10,  4, 3,  5, 4});
+    const auto image = segmentImage(7, {1, 1,  1, 9,  2, 2,  3, 3,  3, 11,  4, 4,  5, 5});
     streamInChunks(table.loadSegment(), image);
 
     // Not in force before LoadCompleted...
@@ -747,12 +747,12 @@ void test_AssociationTable_DownloadLikeEtsTakesEffectAtLoadCompleted(void) {
 
 void test_AssociationTable_LoadDropsInvalidEntriesAndRepeats(void) {
     // The table a load leaves is the one adding the entries one by one built:
-    // a repeat and an entry with an invalid TSAP (0) or ASAP (0xFFFF) dropped,
+    // a repeat and an entry with an invalid TSAP or ASAP (0) dropped,
     // the order kept.
     AssociationTableObject table;
     loadEvent(table, loadstate::kEventStartLoading);
     streamInChunks(table.loadSegment(),
-                   segmentImage(6, {1, 0,  0, 1,  2, 1,  1, 0,  3, 0xFFFF,  4, 3}));
+                   segmentImage(6, {1, 1,  0, 2,  2, 2,  1, 1,  3, 0,  4, 4}));
     loadEvent(table, loadstate::kEventLoadCompleted);
     TEST_ASSERT_EQUAL_UINT16(3, table.applyLoadSegment().value());
     TEST_ASSERT_EQUAL_UINT16(3, table.entryCount());
@@ -779,7 +779,7 @@ void test_AssociationTable_LoadOverCapacityIsRefused(void) {
 void test_AssociationTable_FirmwareAppendIsRefusedWhileLoading(void) {
     AssociationTableObject table;
     loadEvent(table, loadstate::kEventStartLoading);
-    const auto image = segmentImage(2, {1, 0,  2, 1});
+    const auto image = segmentImage(2, {1, 1,  2, 2});
     streamInChunks(table.loadSegment(), image);
 
     // An append now would land on what ETS wrote.

@@ -48,10 +48,11 @@ using namespace knx::test;
 
 namespace {
 
-enum class Port : uint16_t { Switch = 0 };
+enum class Port : uint16_t { Switch = 0, Status = 1 };
 
 inline constexpr auto kProduct = makeCommissionedProduct(
-    makeEndpointDefinition<Port, semantics::SwitchCommand<Port::Switch, "switch", "Switch">>(
+    makeEndpointDefinition<Port, semantics::SwitchCommand<Port::Switch, "switch", "Switch">,
+                           semantics::SwitchState<Port::Status, "status", "Status">>(
         ProductIdentity{
             .productKey = "table_segments",
             .productDisplayName = "Table Segment Test",
@@ -82,17 +83,26 @@ constexpr auto kAddressBase = static_cast<uint16_t>(objects::tableseg::kGroupAdd
 constexpr auto kAssociationBase = static_cast<uint16_t>(objects::tableseg::kAssociationTableBase);
 constexpr auto kGroupObjectBase = static_cast<uint16_t>(objects::tableseg::kGroupObjectTableBase);
 
-// Two group addresses, 1/0/1 and 1/0/2, and an association of each with object 0.
+// Two group addresses, 1/0/1 and 1/0/2: the command, object 1, has the first
+// and the status, object 2, the second. ETS numbers objects from 1.
 constexpr std::array<uint8_t, 6> kAddresses{0x00, 0x02, 0x08, 0x01, 0x08, 0x02};
-constexpr std::array<uint8_t, 10> kAssociations{0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00};
-// One group object descriptor (the segment is accepted and not applied).
-constexpr std::array<uint8_t, 4> kGroupObjects{0x00, 0x01, 0x00, 0x44};
+constexpr std::array<uint8_t, 10> kAssociations{0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x02};
+// The group object descriptors as ETS6 writes them, with the value type left 0:
+// object 1 C W, object 2 C R T, both with low priority.
+constexpr std::array<uint8_t, 6> kGroupObjects{0x00, 0x02, 0x17, 0x00, 0x4F, 0x00};
+constexpr GroupAddress kSwitchAddress(1, 0, 1);
+constexpr GroupAddress kStatusAddress(1, 0, 2);
 
 std::unique_ptr<knx::platform::LinuxPlatform> gPlatform;
 MockPhysicalLayer* gPhysical = nullptr;
 std::function<void()> gLoop;
 
+int gCommands = 0;
+
 struct SentFrame {
+    GroupAddress destination{};
+    AddressType destinationType{};
+    Priority priority{};
     protocol::TPCI tpci{};
     uint8_t sequenceNumber{0};
     uint16_t apci{0};
@@ -135,7 +145,8 @@ std::vector<SentFrame> pump(int budgetMs = 120)
             }
             const auto header = protocol::unpackTpduHeader(decoded.tpdu[0],
                                                            decoded.tpdu.size() > 1u ? decoded.tpdu[1] : 0u);
-            sent.push_back(SentFrame{header.tpci.type(), header.tpci.seqNum(), header.apci.raw,
+            sent.push_back(SentFrame{decoded.destination, decoded.destinationType, decoded.priority,
+                                     header.tpci.type(), header.tpci.seqNum(), header.apci.raw,
                                      std::vector<uint8_t>(
                                          decoded.tpdu.begin() + (decoded.tpdu.size() > 2u ? 2 : decoded.tpdu.size()),
                                          decoded.tpdu.end())});
@@ -272,6 +283,9 @@ private:
     uint8_t _seq{0};
 };
 
+/// What the device sent right after its last start.
+std::vector<SentFrame> gStartFrames;
+
 auto startProduct()
 {
     gPlatform = std::make_unique<knx::platform::LinuxPlatform>();
@@ -283,14 +297,65 @@ auto startProduct()
     options.standaloneDemoIndividualAddress = kOwnAddress;
 
     auto started = startCommissionedProduct(*gPlatform, kProduct,
-                                            makeCommissionedBindings(kProduct).onCommand<Port::Switch>([](bool) {}),
+                                            makeCommissionedBindings(kProduct)
+                                                .onCommand<Port::Switch>([](bool) { ++gCommands; })
+                                                .provideState<Port::Status>([] { return true; }),
                                             std::move(stackPort), std::move(options));
     TEST_ASSERT_TRUE(started.isOk());
     auto product = std::move(started.value());
     product->setTimeSource([] { return gPlatform->millis(); });
     gLoop = [raw = product.get()] { raw->loop(); };
-    (void)pump(20);
+    gStartFrames = pump(20);
     return product;
+}
+
+void injectGroup(GroupAddress destination, application::APCIService service, uint8_t data6 = 0)
+{
+    datalink::LDataFrame frame;
+    frame.source = kEtsAddress;
+    frame.destination = destination;
+    frame.destinationType = AddressType::Group;
+    frame.priority = Priority::Low;
+    frame.hopCount = 6;
+    const auto tpdu = protocol::buildTpdu(protocol::TPCIField::create(protocol::TPCI::UnnumberedData, 0),
+                                          application::APCIField::create(service, data6), std::span<const uint8_t>{});
+    frame.tpdu.assign(std::span<const uint8_t>(tpdu.data(), tpdu.size()));
+    std::array<uint8_t, datalink::LDataFrame::MAX_FRAME_SIZE + 8u> buffer{};
+    auto encoded = datalink::FrameCodec::encodeFrame(frame, buffer);
+    TEST_ASSERT_TRUE(encoded.isOk());
+    gPhysical->injectFrame(std::vector<uint8_t>(buffer.begin(), buffer.begin() + encoded.value()));
+}
+
+/// The group telegram of @p service on @p destination among @p sent, or null.
+const SentFrame* findGroup(const std::vector<SentFrame>& sent, GroupAddress destination,
+                           application::APCIService service)
+{
+    for (const auto& frame : sent) {
+        if (frame.destinationType == AddressType::Group && frame.destination == destination
+            && (frame.apci & kGroupMask) == static_cast<uint16_t>(service)) {
+            return &frame;
+        }
+    }
+    return nullptr;
+}
+
+/// A whole download with @p switchFlags and @p statusFlags as the high octets
+/// of the two group object descriptors.
+void download(uint8_t switchFlags, uint8_t statusFlags)
+{
+    EtsSession ets;
+    ets.loadTable(kGroupObjectTableIndex, kGroupObjectBase,
+                  std::array<uint8_t, 6>{0x00, 0x02, switchFlags, 0x00, statusFlags, 0x00});
+    ets.loadTable(kAddressTableIndex, kAddressBase, kAddresses);
+    ets.loadTable(kAssociationTableIndex, kAssociationBase, kAssociations);
+}
+
+int commandsAfterOneWrite()
+{
+    gCommands = 0;
+    injectGroup(kSwitchAddress, application::APCIService::GroupValueWrite, 1);
+    (void)pump();
+    return gCommands;
 }
 
 }  // namespace
@@ -380,9 +445,82 @@ void test_the_tables_load_one_at_a_time(void)
     product.reset();
 }
 
+// Object 1 of the project is the first port, object 2 the second.
+void test_the_first_object_is_number_one(void)
+{
+    auto product = startProduct();
+    download(0x17, 0x4F);
+    TEST_ASSERT_TRUE(product->isPortLinked(Port::Switch));
+    TEST_ASSERT_TRUE(product->isPortLinked(Port::Status));
+    TEST_ASSERT_EQUAL_INT(1, commandsAfterOneWrite());
+    TEST_ASSERT_TRUE(product->publish(Port::Status, true).isOk());
+    const auto sent = pump();
+    const auto* telegram = findGroup(sent, kStatusAddress, application::APCIService::GroupValueWrite);
+    TEST_ASSERT_NOT_NULL(telegram);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(Priority::Low), static_cast<int>(telegram->priority));
+    product.reset();
+}
+
+// The flags and the priority an integrator sets in ETS are the device's, also
+// after a restart.
+void test_the_downloaded_flags_take_effect_and_survive_a_restart(void)
+{
+    auto product = startProduct();
+    // Object 1 without W; object 2 with R and T and priority high (01).
+    download(0x07, 0x4D);
+    const auto check = [&] {
+        TEST_ASSERT_EQUAL_INT(0, commandsAfterOneWrite());
+
+        TEST_ASSERT_TRUE(product->publish(Port::Status, true).isOk());
+        auto sent = pump();
+        const auto* telegram = findGroup(sent, kStatusAddress, application::APCIService::GroupValueWrite);
+        TEST_ASSERT_NOT_NULL(telegram);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(Priority::Normal), static_cast<int>(telegram->priority));
+
+        injectGroup(kStatusAddress, application::APCIService::GroupValueRead);
+        sent = pump();
+        const auto* answer = findGroup(sent, kStatusAddress, application::APCIService::GroupValueResponse);
+        TEST_ASSERT_NOT_NULL(answer);
+        TEST_ASSERT_EQUAL_INT(static_cast<int>(Priority::Normal), static_cast<int>(answer->priority));
+    };
+    check();
+    (void)pump(700);  // saved once the writes have stopped for 400 ms
+    product.reset();
+    product = startProduct();
+    check();
+
+    // Neither R nor T: the publish is accepted, as for an unlinked object,
+    // and nothing is sent; a read gets no answer.
+    download(0x17, 0x07);
+    TEST_ASSERT_EQUAL_INT(1, commandsAfterOneWrite());
+    TEST_ASSERT_TRUE(product->publish(Port::Status, true).isOk());
+    TEST_ASSERT_NULL(findGroup(pump(), kStatusAddress, application::APCIService::GroupValueWrite));
+    injectGroup(kStatusAddress, application::APCIService::GroupValueRead);
+    TEST_ASSERT_NULL(findGroup(pump(), kStatusAddress, application::APCIService::GroupValueResponse));
+    product.reset();
+}
+
+// Read on initialisation (I), set in ETS only: after the restart the device
+// asks on the address the project gave the object.
+void test_read_on_init_asks_on_the_linked_address(void)
+{
+    auto product = startProduct();
+    download(0x17, 0x6F);
+    (void)pump(700);
+    product.reset();
+    product = startProduct();
+    const auto frames = gStartFrames;
+    TEST_ASSERT_NOT_NULL(findGroup(frames, kStatusAddress, application::APCIService::GroupValueRead));
+    TEST_ASSERT_NULL(findGroup(frames, kSwitchAddress, application::APCIService::GroupValueRead));
+    product.reset();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_the_first_object_is_number_one);
+    RUN_TEST(test_the_downloaded_flags_take_effect_and_survive_a_restart);
+    RUN_TEST(test_read_on_init_asks_on_the_linked_address);
     RUN_TEST(test_the_tables_load_in_the_order_ets_loads_them);
     RUN_TEST(test_the_tables_load_one_at_a_time);
     RUN_TEST(test_the_segments_read_as_written_after_a_restart);

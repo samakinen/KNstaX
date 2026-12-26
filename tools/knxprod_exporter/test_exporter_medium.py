@@ -17,6 +17,8 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exporter import export_product_json_to_knxprod  # noqa: E402
 
@@ -39,7 +41,7 @@ def _doc(medium, hardware_serial=1, hardware_version=1, app_number=1):
         'capacities': {'addressTableMaxEntries': 256,
                        'associationTableMaxEntries': 512},
         'communicationObjects': [{
-            'exportNumber': 0, 'logicalId': 0, 'key': 'k', 'displayName': 'K',
+            'exportNumber': 1, 'logicalId': 0, 'key': 'k', 'displayName': 'K',
             'defaultAddress': 0, 'dpt_main': 1, 'dpt_sub': 1, 'payloadBits': 1,
             'readable': True, 'writable': False, 'transmit': True, 'receivable': False,
             'readOnInit': False, 'communication': True, 'persisted': False}],
@@ -97,6 +99,26 @@ def test_medium_ids_agree_with_the_values_they_carry():
         assert _one(root, 'Hardware2Program').get('MediumTypes') == medium_id
         assert _one(root, 'ApplicationProgram').get('MaskVersion') == \
             _one(root, 'MaskVersion').get('Id')
+
+
+def test_the_priority_of_an_object_is_exported():
+    # ETS downloads the priority with the flags: without it in the catalogue
+    # every object would become low.
+    for priority, name in ((1, 'High'), (2, 'Alert'), (3, 'Low')):
+        doc = _doc(TP1)
+        doc['communicationObjects'][0]['priority'] = priority
+        root = ET.fromstring(export_product_json_to_knxprod(doc))
+        assert _one(root, 'ComObject').get('Priority') == name
+        assert _one(root, 'ComObjectRef').get('Priority') == name
+    assert _one(_root(TP1), 'ComObject').get('Priority') == 'Low'
+
+
+def test_an_object_numbered_zero_is_refused():
+    # ETS never writes the flags of object 0.
+    doc = _doc(TP1)
+    doc['communicationObjects'][0]['exportNumber'] = 0
+    with pytest.raises(SystemExit, match='start at 1'):
+        export_product_json_to_knxprod(doc)
 
 
 def test_neither_medium_claims_a_domain_address():

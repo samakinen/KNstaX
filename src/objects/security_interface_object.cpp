@@ -1258,8 +1258,9 @@ void SecurityInterfaceObject::useGoSecurityFlagStorage(std::span<uint8_t> memory
     std::fill_n(memory.data(), memory.size(), uint8_t{0});  // may have been used before
 }
 
-uint8_t SecurityInterfaceObject::goSecurityFlags(uint16_t number) const {
-    return number < _goSecurityFlagsCount ? _goSecurityFlags[number] : uint8_t{0};
+uint8_t SecurityInterfaceObject::goSecurityFlags(GroupObjectIndex index) const {
+    // Element n of the property belongs to group object number n (§6.3.15).
+    return index.value() < _goSecurityFlagsCount ? _goSecurityFlags[index.value()] : uint8_t{0};
 }
 
 // === Helper Methods ===

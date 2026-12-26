@@ -182,9 +182,9 @@ so the levels only bite once a key has been written.
 |---|---|---|
 | Device | 0 | Address, serial, order info, load state machine, programming mode |
 | Address Table | 1 | Memory-mapped download via PID_TABLE_REFERENCE |
-| Association Table | 2 | Memory-mapped download |
+| Association Table | 2 | Memory-mapped download. TSAP and ASAP both start at 1 (03/05/01 §4.17.5.2.5) |
 | Application Program | 3 | Program version, load state, parameter memory segment |
-| Group Object Table | 9 | PID_TABLE (23, PDT_GENERIC_02[], writeable, 256 elements; 03/05/01 §4.18.6.2.4, Tables 85–87) serves and accepts the Group Object Descriptors, one per element, element 0 being the length. PID_GO_DIAGNOSTICS (§4.8.1) is implemented in the BAU and declared here as a PDT_FUNCTION property, which is how a Management Client discovers Group Object Diagnostics exists |
+| Group Object Table | 9 | PID_TABLE (23, PDT_GENERIC_02[], writeable, 256 elements; 03/05/01 §4.18.6.2.4, Tables 85–87) serves and accepts the Group Object Descriptors, one per element, element 0 being the length. The memory-mapped download of ETS brings the same descriptors; they are applied at LoadCompleted and again after a restart. PID_GO_DIAGNOSTICS (§4.8.1) is implemented in the BAU and declared here as a PDT_FUNCTION property, which is how a Management Client discovers Group Object Diagnostics exists |
 | Security | 17 | Data Secure keys, sequence numbers, security mode via Function Property |
 
 ### Array properties: the current number of elements
@@ -221,15 +221,21 @@ All six KNX flags plus transmission priority are modelled and **enforced**, not
 just declared. The Group Object Descriptor served from PID_TABLE matches
 03/05/01 Table 52 bit for bit.
 
+The firmware's port declarations give the defaults. What an integrator sets in ETS replaces them,
+flags and priority, at the end of the download. The descriptor's value type is not taken from the
+download: it is the firmware's datapoint type (ETS6 leaves that octet 0). An object that is linked
+to nothing gets the descriptor 0000h from ETS, so all its flags are off. After an unload the
+firmware's defaults are back from the next restart.
+
 | Flag | Behaviour |
 |---|---|
 | Communication (C) | Master gate. When clear, the object is disconnected in both directions and no firmware callback fires. |
 | Read (R) | The device answers A_GroupValue_Read for this object. Objects without it stay silent, which is what lets several devices share a group address with one designated responder. |
 | Write (W) | An inbound A_GroupValue_Write updates the value. |
-| Transmit (T) | The device may originate telegrams for this object. |
+| Transmit (T) | The device may originate telegrams for this object. When clear, a publish by the firmware stores the value and sends nothing, as for an unlinked object. |
 | Response-Update (U) | An inbound A_GroupValue_Response updates the value. Distinct from W. |
-| Read on Init (I) | After reset the device issues A_GroupValue_Read. Spread across `loop()` calls and pushed through the rate limiter — 03/05/01 §4.12.5.2.4.1.3 warns this multiplies bus load after a whole-installation restart. |
-| Priority | 2-bit transmission priority, per object. |
+| Read on Init (I) | After reset the device issues A_GroupValue_Read on the object's first linked address. Spread across `loop()` calls and pushed through the rate limiter — 03/05/01 §4.12.5.2.4.1.3 warns this multiplies bus load after a whole-installation restart. |
+| Priority | 2-bit transmission priority of the writes, reads and responses the object sends. |
 
 ## Programming mode
 

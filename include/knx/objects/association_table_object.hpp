@@ -44,7 +44,7 @@ enum class AssociationTableProperty : uint8_t {
  */
 struct AssociationEntry {
     AddressTableIndex addressIndex;      ///< Index into address table (1-based)
-    GroupObjectIndex groupObjectNumber; ///< Group object index
+    GroupObjectIndex groupObjectNumber; ///< Group object index (0-based; the ASAP on the wire is one more)
 
     AssociationEntry() : addressIndex(AddressTableIndex::invalid()), groupObjectNumber(GroupObjectIndex::invalid()) {}
     AssociationEntry(AddressTableIndex addrIdx, GroupObjectIndex goNum)
@@ -64,7 +64,7 @@ struct AssociationEntry {
  * The entries are held once, in the form ETS loads them: the association
  * table's load segment (a big-endian entry count, then per entry the TSAP,
  * which is the address table index, and the ASAP, the group object number,
- * both big-endian u16). A_Memory_Write lands in that storage, A_Memory_Read
+ * both from 1 and big-endian u16). A_Memory_Write lands in that storage, A_Memory_Read
  * reads it, persistence saves the entries straight from it, and lookups
  * decode it in place. There is no parsed copy and no index beside it.
  *
@@ -120,7 +120,7 @@ public:
     void forEachGroupObject(AddressTableIndex addressIndex, Visitor&& visit) const {
         for (uint16_t position = 0; position < _size; ++position) {
             if (tsapAt(position) == addressIndex.raw) {
-                visit(GroupObjectIndex(asapAt(position)));
+                visit(objectAt(position));
             }
         }
     }
@@ -170,9 +170,11 @@ private:
         return static_cast<uint16_t>((static_cast<uint16_t>(_image[offset]) << 8) | _image[offset + 1u]);
     }
     uint16_t tsapAt(uint16_t position) const { return u16At(2u + kEntryBytes * position); }
-    uint16_t asapAt(uint16_t position) const { return u16At(4u + kEntryBytes * position); }
+    GroupObjectIndex objectAt(uint16_t position) const {
+        return GroupObjectIndex::fromNumber(u16At(4u + kEntryBytes * position));
+    }
     AssociationEntry at(uint16_t position) const {
-        return AssociationEntry(AddressTableIndex(tsapAt(position)), GroupObjectIndex(asapAt(position)));
+        return AssociationEntry(AddressTableIndex(tsapAt(position)), objectAt(position));
     }
     void put(uint16_t position, const AssociationEntry& entry);
     /// Entries in force, and the segment's count with them.

@@ -1168,7 +1168,7 @@ util::Result<FunctionPropertyResult> DeviceManagement::invokeFunctionProperty(co
     if (!type.has_value()) {
         return util::ErrorCode::InvalidAddress;
     }
-    const InterfaceObjectType objectType = *type;
+    [[maybe_unused]] const InterfaceObjectType objectType = *type;
 #if KNX_FEATURE_PRODUCT_INTERFACE_OBJECTS
     if (auto* object = _model.interfaceObjectManager()->productObjectAt(request.objectIndex)) {
         return object->invokeFunctionProperty(source, request);

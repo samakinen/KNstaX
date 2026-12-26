@@ -32,7 +32,7 @@ def _doc(blocks, option_types=(), image_size=None):
         'features': {},
         'capacities': {'addressTableMaxEntries': 256, 'associationTableMaxEntries': 512},
         'communicationObjects': [{
-            'exportNumber': 0, 'logicalId': 0, 'key': 'k', 'displayName': 'K',
+            'exportNumber': 1, 'logicalId': 0, 'key': 'k', 'displayName': 'K',
             'defaultAddress': 0, 'dpt_main': 1, 'dpt_sub': 1, 'payloadBits': 1,
             'readable': True, 'writable': False, 'transmit': True, 'receivable': False,
             'readOnInit': False, 'communication': True, 'persisted': False}],

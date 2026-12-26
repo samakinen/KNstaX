@@ -127,14 +127,13 @@ util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnost
         return result;
     };
 
-    // Resolve the Group Object Number, which §4.8.1 defines as the ASAP — the
-    // same number ETS downloads in the Association Table, and therefore the
-    // index this stack stores group objects under.
+    // Resolve the Group Object Number, which §4.8.1 defines as the ASAP: the
+    // number ETS downloads in the Association Table, from 1.
     const auto resolveObject = [&](application::GroupObject** out) -> bool {
         if (serviceInfo.size() < 2u) {
             return false;
         }
-        *out = _model.groupObjectTable().getGroupObject(GroupObjectIndex(readU16(serviceInfo)));
+        *out = _model.groupObjectTable().getGroupObject(GroupObjectIndex::fromNumber(readU16(serviceInfo)));
         return *out != nullptr;
     };
 
@@ -173,15 +172,15 @@ util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnost
                 // of GO Config are the higher octet of the System B Group
                 // Object Descriptor (U/T/I/W/R/C + priority), bit 8 auth, bit 9
                 // conf, bit 10 "at least one GA is linked to this GO".
-                const uint16_t goNumber = readU16(serviceInfo);
+                const auto index = GroupObjectIndex::fromNumber(readU16(serviceInfo));
                 uint16_t config = static_cast<uint16_t>(object->descriptor() >> 8);
 
 #if KNX_SECURE_ENABLED
-                const uint8_t security = _model.securityObject().goSecurityFlags(goNumber);
+                const uint8_t security = _model.securityObject().goSecurityFlags(index);
                 if ((security & kFlagAuthentication) != 0u) config |= 0x0100u;
                 if ((security & kFlagConfidentiality) != 0u) config |= 0x0200u;
 #endif
-                if (_groups.isGroupObjectLinked(GroupObjectIndex(goNumber))) {
+                if (_groups.isGroupObjectLinked(index)) {
                     config |= 0x0400u;
                 }
 
@@ -281,7 +280,7 @@ util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnost
             if (!object->transmit()) {
                 return answer(FunctionPropertyReturnCode::GdConfigFlags);
             }
-            const GroupObjectIndex index(readU16(serviceInfo));
+            const auto index = GroupObjectIndex::fromNumber(readU16(serviceInfo));
             // The raw emit path, not sendGroupValueForObject(): a diagnostic
             // request must not be swallowed by the send-on-change filter or
             // deferred by the min-interval floor.

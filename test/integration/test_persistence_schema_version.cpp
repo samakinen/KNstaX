@@ -74,7 +74,8 @@ uint16_t storedSchemaVersion() {
         persistence->loadById(InterfaceObjectManager::kPersistenceSchemaVersionKeyId, marker);
     persistence->close();
     TEST_ASSERT_EQUAL(util::ErrorCode::Success, res.error());
-    TEST_ASSERT_EQUAL(2u, marker.size());
+    TEST_ASSERT_EQUAL(3u, marker.size());
+    TEST_ASSERT_EQUAL(InterfaceObjectManager::kPersistenceStackLayout, marker[2]);
     return static_cast<uint16_t>((static_cast<uint16_t>(marker[0]) << 8) | marker[1]);
 }
 
@@ -95,6 +96,28 @@ void test_state_is_discarded_when_the_schema_changes(void) {
     // stored bytes no longer mean what they used to.
     bootAndPersist(7, 0x01);
     TEST_ASSERT_EQUAL(0u, bootAndLoad(8));
+}
+
+// The stack's own stored layout has a number too: state from before it (two
+// octets, no layout) or from another one is discarded although the product's
+// schema version did not change.
+void test_state_of_another_stack_layout_is_discarded(void) {
+    const std::vector<std::vector<uint8_t>> markers{
+        {0x00, 0x07},
+        {0x00, 0x07, static_cast<uint8_t>(InterfaceObjectManager::kPersistenceStackLayout + 1u)}};
+    for (const auto& marker : markers) {
+        bootAndPersist(7, 0x01);
+        TEST_ASSERT_TRUE(bootAndLoad(7) > 0u);
+        {
+            auto persistence = createPersistence();
+            TEST_ASSERT_TRUE(persistence->init(kNamespace));
+            TEST_ASSERT_TRUE(
+                persistence->saveById(InterfaceObjectManager::kPersistenceSchemaVersionKeyId, marker).isOk());
+            persistence->close();
+        }
+        TEST_ASSERT_EQUAL(0u, bootAndLoad(7));
+        TEST_ASSERT_EQUAL(7u, storedSchemaVersion());
+    }
 }
 
 void test_downgrade_also_discards(void) {
@@ -220,6 +243,7 @@ int main(void) {
     RUN_TEST(test_product_records_and_the_sending_ceiling_outlive_a_discard);
     RUN_TEST(test_state_survives_a_reboot_on_the_same_schema);
     RUN_TEST(test_state_is_discarded_when_the_schema_changes);
+    RUN_TEST(test_state_of_another_stack_layout_is_discarded);
     RUN_TEST(test_downgrade_also_discards);
     RUN_TEST(test_new_version_is_recorded_so_the_discard_happens_once);
     RUN_TEST(test_unversioned_legacy_state_is_discarded);

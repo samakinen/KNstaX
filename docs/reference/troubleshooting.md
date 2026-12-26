@@ -86,7 +86,9 @@ LoadCompleted event never arrived or was rejected.
    firmware bug.
 2. **Check the association.** The group address must be linked to the *right*
    communication object number. An address linked to the wrong object produces
-   silence with no error anywhere.
+   silence with no error anywhere. Object numbers start at 1 in ETS, in the
+   association table and in the device's log; `GroupObjectIndex` inside the
+   firmware starts at 0.
 3. Enable debug logging on `KNX.BAU` — a rejected telegram logs which flag
    rejected it.
 

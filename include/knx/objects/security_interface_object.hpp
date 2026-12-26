@@ -446,8 +446,8 @@ public:
     /// only when this is too small.
     void useGoSecurityFlagStorage(std::span<uint8_t> memory);
 
-    /// PID_GO_SECURITY_FLAGS of group object @p number (0 when not written).
-    uint8_t goSecurityFlags(uint16_t number) const;
+    /// PID_GO_SECURITY_FLAGS of a group object (0 when not written).
+    uint8_t goSecurityFlags(GroupObjectIndex index) const;
 
     // === Load state (PID_LOAD_STATE_CONTROL) ===
     //

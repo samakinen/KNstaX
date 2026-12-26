@@ -54,8 +54,8 @@ util::Result<uint16_t> tableLength(const PropertyContext& context, const void* /
 // A write of the length (element 0). ETS sets it to 0 to clear a table before
 // downloading it again (see resizeProperty), and refusing that would fail the
 // download. The group objects are defined by the firmware, so the write is
-// accepted and not applied, as the streamed PID_TABLE_REFERENCE content is: a
-// read of element 0 keeps answering the real number of group objects.
+// accepted and not applied: a read of element 0 keeps answering the real
+// number of group objects.
 util::Result<void> acceptTableLength(const PropertyContext& /*context*/, uint16_t elementCount,
                                      const void* /*userData*/)
 {
@@ -107,31 +107,16 @@ util::Result<void> writeTableData(
     }
 
     // ETS downloads descriptors to apply the flags an integrator set on each
-    // communication object. Only the policy bits are adopted: the Value Field
-    // Type is a property of the firmware's datapoint, not something a download
-    // may redefine, so a mismatch is reported rather than silently applied.
-    // A descriptor for a slot the firmware has no object for changes nothing.
+    // communication object. Only the policy bits are adopted
+    // (GroupObjectTableDomain::applyDescriptor). A descriptor for a slot the
+    // firmware has no object for changes nothing.
     for (uint16_t i = 0; i < elementCount; ++i) {
         auto word = in.u16be();
         if (word.isError()) {
             return word.error();
         }
 
-        const size_t slot = static_cast<size_t>(startIndex.value) + i;
-        auto* obj = domain->objectAt(slot);
-        if (obj == nullptr) {
-            continue;
-        }
-
-        uint8_t valueFieldType = 0;
-        const auto flags = application::decodeGroupObjectDescriptor(word.value(), valueFieldType);
-        if (valueFieldType != obj->valueFieldType()) {
-            KNX_LOGW(TAG,
-                     "Slot %zu descriptor value type 0x%02X != firmware 0x%02X; keeping firmware width",
-                     slot, static_cast<unsigned>(valueFieldType),
-                     static_cast<unsigned>(obj->valueFieldType()));
-        }
-        obj->setFlags(flags);
+        domain->applyDescriptor(static_cast<size_t>(startIndex.value) + i, word.value());
     }
 
     return util::Result<void>::ok();
@@ -162,7 +147,7 @@ static constexpr PropertyHandler kGroupObjectTableHandlers[] = {
         static_cast<application::PropertyID>(GroupObjectTableProperty::LoadStateControl)),
 
     // PID_TABLE_REFERENCE: address of the memory-mapped load segment; the
-    // streamed content is accepted but not applied (firmware-defined objects).
+    // descriptors ETS streams there are applied at LoadCompleted.
     ScalarProperty<GroupObjectTableDomain, uint32_t>::make(
         static_cast<application::PropertyID>(GroupObjectTableProperty::TableReference),
         application::PropertyDataType::UnsignedLong,
@@ -249,6 +234,17 @@ const application::GroupObject* GroupObjectTableDomain::get(Index index) const {
 
 uint16_t GroupObjectTableDomain::size() const {
     return _store.size();
+}
+
+void GroupObjectTableDomain::applyDescriptor(size_t slot, uint16_t descriptor) {
+    auto* object = objectAt(slot);
+    if (object == nullptr) {
+        return;
+    }
+    // The Value Field Type is the firmware's datapoint, which a download does
+    // not redefine. ETS6 leaves the octet 0 in every descriptor it writes.
+    uint8_t valueFieldType = 0;
+    object->setFlags(application::decodeGroupObjectDescriptor(descriptor, valueFieldType));
 }
 
 void GroupObjectTableDomain::clear() {
@@ -375,6 +371,7 @@ GroupObjectIndex GroupObjectTableObject::addGroupObject(const application::Group
         KNX_LOGW("KNX.GOTable", "Group object table full");
         return GroupObjectIndex::invalid();
     }
+    applyLoadSegment(res.value().value);  // an object added after the restore
     return GroupObjectIndex(res.value().value);
 }
 
@@ -478,10 +475,36 @@ std::span<const uint8_t> GroupObjectTableObject::persistenceRecord() const {
     return std::as_const(_segment).span().first(std::min(_segment.size(), 2u + 2u * count));
 }
 
+uint16_t GroupObjectTableObject::applyLoadSegment(uint16_t first) {
+    const auto record = persistenceRecord();
+    uint16_t applied = 0;
+    for (size_t slot = first; slot < objectCount() && 2u * slot + 4u <= record.size(); ++slot) {
+        const size_t offset = 2u + 2u * slot;
+        _table.applyDescriptor(slot, static_cast<uint16_t>((static_cast<uint16_t>(record[offset]) << 8)
+                                                           | record[offset + 1u]));
+        ++applied;
+    }
+    return applied;
+}
+
+void GroupObjectTableObject::updateLoadSegment() {
+    const auto segment = loadSegment();
+    const auto count = static_cast<uint16_t>(std::min<size_t>(objectCount(), (segment.size() - 2u) / 2u));
+    const auto put = [&](size_t offset, uint16_t value) {
+        segment[offset] = static_cast<uint8_t>(value >> 8);
+        segment[offset + 1u] = static_cast<uint8_t>(value & 0xFFu);
+    };
+    put(0, count);
+    for (uint16_t slot = 0; slot < count; ++slot) {
+        put(2u + 2u * slot, _table.objectAt(slot)->descriptor());
+    }
+}
+
 void GroupObjectTableObject::restoreLoadSegment(std::span<const uint8_t> record) {
     const auto segment = loadSegment();
     clearLoadSegment();
     std::copy_n(record.begin(), std::min(record.size(), segment.size()), segment.begin());
+    (void)applyLoadSegment();
 }
 
 void GroupObjectTableObject::clearLoadSegment() {

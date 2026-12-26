@@ -219,6 +219,14 @@ shows is what the firmware enforces:
 | `TransmitFlag` | Port transmits |
 | `UpdateFlag` | Port accepts `A_GroupValue_Response` (Response-Update enable) |
 | `ReadOnInitFlag` | Port declares `ReadOnInit` |
+| `Priority` | Port's `WithPriority`: `Low` (default), `High` (normal) or `Alert` (urgent) |
+
+These are the defaults ETS starts from. What the integrator changes is
+downloaded with the group object table and takes effect in the device.
+
+Objects are numbered from 1 in port order (`exportNumber`). ETS writes no entry
+of the group object table for an object numbered 0, so the numbers must not
+start there.
 
 `ReadOnInitFlag` defaults to Disabled. Enable it deliberately: the KNX spec warns
 it multiplies bus load after a whole-installation restart.

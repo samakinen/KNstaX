@@ -970,8 +970,8 @@ route (15 in all, 7 after the download) before it accepts the heap figure.
 - **Limits.** The restart ends the run, so the group traffic runs before it and the boot that follows
   a restart (the restore from persistence) is not run. The additional load controls of ETS's
   DefaultProcedure (segment allocation, data relative allocation) are not sent: the stack treats the
-  event as a no-op and the segments sit at fixed addresses. The associations use the port slot as
-  ASAP (0-based), because the stack applies ASAP unchanged as the group object index.
+  event as a no-op and the segments sit at fixed addresses. The associations use the port slot + 1
+  as ASAP: group object numbers start at 1.
 
 **Step 2: one copy of the address list** (`ARCHITECTURE.md`, "Who owns the group address list").
 The list existed in the address table (264 B), the stack port (260 B), the data link layer (260 B) and

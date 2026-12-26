@@ -259,7 +259,8 @@ void test_Persistence_LegacyUnmarkedLayoutIsLoadedAndMigrated(void) {
     {
         auto p = createPersistence();
         TEST_ASSERT_TRUE(p->init("knx_objects"));
-        const std::vector<uint8_t> schema = {0x00, 0x01};  // init()'s default schema version
+        // init()'s default schema version, then the stack's layout
+        const std::vector<uint8_t> schema = {0x00, 0x01, InterfaceObjectManager::kPersistenceStackLayout};
         TEST_ASSERT_EQUAL(util::ErrorCode::Success,
                           p->saveById(InterfaceObjectManager::kPersistenceSchemaVersionKeyId, schema).error());
         const std::vector<uint8_t> subnet = {0x12};

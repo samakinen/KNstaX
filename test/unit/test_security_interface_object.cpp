@@ -571,7 +571,7 @@ void test_SecurityInterfaceObject_SecureDownloadAllocatesNothing() {
         TEST_ASSERT_TRUE(sec.getGroupKey(GroupAddress(1, 2, 5), found).isOk());
         TEST_ASSERT_TRUE(sec.getDeviceKey(IndividualAddress(1, 1, 2), found).isOk());
         TEST_ASSERT_EQUAL_UINT16(3, sec.keyTableSummary().groupKeys);
-        TEST_ASSERT_EQUAL_UINT8(0x03, sec.goSecurityFlags(23));
+        TEST_ASSERT_EQUAL_UINT8(0x03, sec.goSecurityFlags(GroupObjectIndex(23)));
         // Every listed partner, and as many unlisted senders as there are slots.
         for (uint8_t device = 1; device <= 8; ++device) {
             TEST_ASSERT_TRUE(sec.setPeerSequence(IndividualAddress(1, 1, device), 1000u + device).isOk());

@@ -136,7 +136,7 @@ void test_product_compiler_derives_runtime_descriptor_set_from_definition(void)
 
     TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(CompilerThermostatPort::HvacMode),
                              static_cast<uint16_t>(kCompiledThermostat.runtime.communicationObjects[2].logicalId));
-    TEST_ASSERT_EQUAL_UINT16(2u, kCompiledThermostat.runtime.communicationObjects[2].exportNumber);
+    TEST_ASSERT_EQUAL_UINT16(3u, kCompiledThermostat.runtime.communicationObjects[2].exportNumber);  // from 1
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PortDirection::StateInOut),
                            static_cast<unsigned int>(kCompiledThermostat.runtime.communicationObjects[2].direction));
     TEST_ASSERT_TRUE(kCompiledThermostat.runtime.communicationObjects[2].dpt == dpt::HvacMode::descriptor);

@@ -196,7 +196,7 @@ void DeviceModel::bind()
                                   objects::tableseg::kAssociationTableSize,
                                   application::MemoryAccessMode::ReadWrite, "AssocTable"},
         _associationTable.loadSegment());
-    // The group object table's segment is only read back, not applied.
+    // The group object table's segment holds the flags of the objects.
     const auto groupObjectSegment = _groupObjectTable.loadSegment();
     (void)stackPort.registerMemoryRegion(
         application::MemoryRegion{MemoryAddress(objects::tableseg::kGroupObjectTableBase),
@@ -506,6 +506,11 @@ void DeviceModel::afterTableObjectWrite(InterfaceObjectType objectType,
         && data[0] == objects::loadstate::kEventLoadCompleted;
     if (isLoadCompleted) {
         applyLoadedTableSegment(objectType);
+    } else if (objectType == InterfaceObjectType::groupObjectTable()
+               && propertyId == static_cast<application::PropertyID>(objects::GroupObjectTableProperty::TableData)) {
+        // Descriptors written through PID_TABLE: the segment is what a tool
+        // reads from memory and what is saved.
+        _groupObjectTable.updateLoadSegment();
     }
     // Every write to the address table can change what the data link layers
     // filter on (Unload and StartLoading empty it, a table write changes
@@ -588,9 +593,12 @@ void DeviceModel::applyLoadedTableSegment(InterfaceObjectType objectType)
         return;
     }
 
-    // Group object table: content is firmware-defined (static
-    // ComObjectTable). The segment bytes are accepted for the download to
-    // complete but not applied.
+    if (objectType == InterfaceObjectType::groupObjectTable()) {
+        // The objects are the firmware's (static ComObjectTable); the
+        // download brings the flags and priority the project gave them.
+        const uint16_t applied = _groupObjectTable.applyLoadSegment();
+        KNX_LOGI(TAG, "Applied the flags of %u group objects from load segment", static_cast<unsigned>(applied));
+    }
 }
 
 void DeviceModel::resubscribeGroupAddresses()

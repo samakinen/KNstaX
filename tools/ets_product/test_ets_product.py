@@ -36,7 +36,7 @@ def _doc(version=1, display='Switch', number=1):
         'features': {},
         'capacities': {'addressTableMaxEntries': 64, 'associationTableMaxEntries': 96},
         'communicationObjects': [{
-            'exportNumber': 0, 'logicalId': 0, 'key': 'k', 'displayName': 'K',
+            'exportNumber': 1, 'logicalId': 0, 'key': 'k', 'displayName': 'K',
             'defaultAddress': 0, 'dpt_main': 1, 'dpt_sub': 1, 'payloadBits': 1,
             'readable': True, 'writable': False, 'transmit': True, 'receivable': False,
             'readOnInit': False, 'communication': True, 'persisted': False}],

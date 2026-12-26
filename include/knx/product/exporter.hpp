@@ -123,6 +123,7 @@ std::string exportDescriptorToJson(const DescT& d, std::string_view extraMembers
         o << "\"receivable\":" << c.receivable << ",";
         o << "\"readOnInit\":" << c.readOnInit << ",";
         o << "\"communication\":" << c.communication << ",";
+        o << "\"priority\":" << static_cast<unsigned>(c.priority) << ",";
         o << "\"persisted\":" << c.persisted;
         o << "}";
     }

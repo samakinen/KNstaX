@@ -50,7 +50,7 @@ BITS = {1: 1, 2: 2, 3: 4, 5: 8, 16: 112, 17: 8, 232: 24, 251: 48, 60001: 40}
 
 
 def _co(number, key, main, sub, writable=False):
-    return {'exportNumber': number, 'logicalId': number, 'key': key, 'displayName': key.upper(),
+    return {'exportNumber': number + 1, 'logicalId': number, 'key': key, 'displayName': key.upper(),
             'defaultAddress': 0, 'dpt_main': main, 'dpt_sub': sub, 'payloadBits': BITS[main],
             'readable': True, 'writable': writable, 'transmit': True, 'receivable': False,
             'readOnInit': False, 'communication': True, 'persisted': False}
@@ -123,7 +123,7 @@ SWITCH_VIEWS = [
 def test_a_port_with_views_has_one_reference_per_view_under_its_condition():
     root = _root(SWITCH_VIEWS)
     refs = {r.get('Id'): r for r in root.findall('.//k:ComObjectRef', NS)}
-    a_refs = [r for r in refs.values() if r.get('RefId').endswith('_O-0')]
+    a_refs = [r for r in refs.values() if r.get('RefId').endswith('_O-1')]
     assert [r.get('FunctionText') for r in a_refs] == ['Switch', 'Move']
     assert [r.get('DatapointType') for r in a_refs] == ['DPST-1-1', 'DPST-1-8']
     # The text stays the port's display name where the view gives none.
@@ -138,12 +138,12 @@ def test_a_port_with_views_has_one_reference_per_view_under_its_condition():
 def test_one_comobject_per_port_whatever_the_views():
     root = _root(SWITCH_VIEWS)
     numbers = [int(co.get('Number')) for co in root.findall('.//k:ComObject', NS)]
-    assert numbers == [0, 1, 2]
+    assert numbers == [1, 2, 3]
 
 
 def test_a_view_text_and_datapoint_type_replace_the_ports():
     root = _root(SWITCH_VIEWS)
-    d_ref = [r for r in root.findall('.//k:ComObjectRef', NS) if r.get('RefId').endswith('_O-1')]
+    d_ref = [r for r in root.findall('.//k:ComObjectRef', NS) if r.get('RefId').endswith('_O-2')]
     assert len(d_ref) == 1
     assert d_ref[0].get('Text') == 'Value'
     assert d_ref[0].get('FunctionText') == 'Value'
@@ -156,15 +156,15 @@ def test_a_view_text_and_datapoint_type_replace_the_ports():
 
 def test_a_port_without_views_is_exported_as_before():
     root = _root(SWITCH_VIEWS)
-    plain = [r for r in root.findall('.//k:ComObjectRef', NS) if r.get('RefId').endswith('_O-2')]
+    plain = [r for r in root.findall('.//k:ComObjectRef', NS) if r.get('RefId').endswith('_O-3')]
     assert len(plain) == 1
-    assert plain[0].get('Id').endswith('_O-2_R-2')
+    assert plain[0].get('Id').endswith('_O-3_R-3')
     assert dict(_dynamic_refrefs(root))[plain[0].get('Id')] == []
 
 
 def test_a_view_without_condition_is_always_shown():
     root = _root([{'logicalId': 1, 'instance': 0, 'function': 'Level', 'dpt_main': 5, 'dpt_sub': 1, 'payloadBits': BITS[5]}])
-    d_ref = [r for r in root.findall('.//k:ComObjectRef', NS) if r.get('RefId').endswith('_O-1')][0]
+    d_ref = [r for r in root.findall('.//k:ComObjectRef', NS) if r.get('RefId').endswith('_O-2')][0]
     assert dict(_dynamic_refrefs(root))[d_ref.get('Id')] == []
     assert d_ref.get('DatapointType') == 'DPST-5-1'
 
@@ -207,7 +207,7 @@ def test_objects_below_an_octet_use_the_schemas_spelling():
     doc['communicationObjects'] += [_co(3, 'forced', 2, 1), _co(4, 'dim', 3, 7)]
     root = ET.fromstring(export_product_json_to_knxprod(doc))
     sizes = {int(co.get('Number')): co.get('ObjectSize') for co in root.findall('.//k:ComObject', NS)}
-    assert sizes[3] == '2 Bit' and sizes[4] == '4 Bit'
+    assert sizes[4] == '2 Bit' and sizes[5] == '4 Bit'
     _validate_against_the_knx_schema(export_product_json_to_knxprod(doc))
 
 
@@ -219,7 +219,7 @@ def test_the_object_size_is_the_width_the_product_exports():
     text = export_product_json_to_knxprod(doc)
     root = ET.fromstring(text)
     sizes = {int(co.get('Number')): co.get('ObjectSize') for co in root.findall('.//k:ComObject', NS)}
-    assert [sizes[n] for n in (3, 4, 5, 6)] == ['14 Bytes', '3 Bytes', '6 Bytes', '5 Bytes']
+    assert [sizes[n] for n in (4, 5, 6, 7)] == ['14 Bytes', '3 Bytes', '6 Bytes', '5 Bytes']
     widths = {t.get('Id'): t.get('SizeInBit') for t in root.findall('.//k:DatapointType', NS)}
     assert widths['DPT-16'] == '112' and widths['DPT-60001'] == '40'
     _validate_against_the_knx_schema(text)

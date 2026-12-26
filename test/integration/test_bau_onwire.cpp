@@ -1527,6 +1527,36 @@ void test_bau_go_diagnostics_send_group_value_read_puts_read_on_bus(void) {
     TEST_ASSERT_EQUAL_HEX8(0x03, response[14]); // WriteServiceID echoed back
 }
 
+// The Group Object Number of the service is the ASAP, which starts at 1: number
+// 1 is the first object, number 0 is none.
+void test_bau_go_diagnostics_numbers_objects_from_one(void) {
+    const GroupAddress dest(0, 1, 0);
+    const knx::GroupObjectIndex idx =
+        bauInstance->addGroupObject(dest, application::dpt::Bool::descriptor, true, true, true, true);
+    TEST_ASSERT_EQUAL_UINT16(0u, idx.value());
+    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bool>(true).isOk());
+
+    const auto sendLocalValue = [](uint8_t number) {
+        return withChecksum({0x30, 0x60, 0x11, 0x0B, 0x11, 0x0A, 0x0A, 0x01, 0xD4, 0x00, 0x09, 0x00, 0x10, 0x42,
+                             0x00,            // Reserved
+                             0x02,            // WriteServiceID 02h - Send local GO value on bus
+                             0x00, number});  // Group Object Number
+    };
+
+    physicalLayer->injectFrame(sendLocalValue(1));
+    auto frames = collectSentFrames(2);
+    TEST_ASSERT_EQUAL_UINT32(2u, frames.size());
+    TEST_ASSERT_EQUAL_HEX8(0x01, frames[0][3]);  // dest group 0/1/0
+    TEST_ASSERT_EQUAL_HEX8(0x81, frames[0][7]);  // A_GroupValue_Write, value 1
+    TEST_ASSERT_EQUAL_HEX8(0xD6, frames[1][7]);
+
+    physicalLayer->injectFrame(sendLocalValue(0));
+    frames = collectSentFrames(1);
+    TEST_ASSERT_EQUAL_UINT32(1u, frames.size());  // the refusal only
+    TEST_ASSERT_EQUAL_HEX8(0xD6, frames[0][7]);
+    TEST_ASSERT_TRUE(frames[0][13] >= 0x80u);     // a negative return code
+}
+
 // §4.8.1.3.5 Table 39: E_DATA_VOID covers "Security is requested for GA for
 // which there is no GA Key". Sending in plain what the client asked to have
 // secured would be worse than refusing.
@@ -2330,6 +2360,7 @@ int main(void) {
     RUN_TEST(test_bau_programming_mode_serial_scan_is_silent_without_programming_mode);
     RUN_TEST(test_bau_downloaded_group_key_table_becomes_usable_key);
     RUN_TEST(test_bau_go_diagnostics_send_group_value_read_puts_read_on_bus);
+    RUN_TEST(test_bau_go_diagnostics_numbers_objects_from_one);
     RUN_TEST(test_bau_go_diagnostics_refuses_secure_read_without_group_key);
     RUN_TEST(test_bau_property_ext_write_tool_key_refused_when_unsecured);
     RUN_TEST(test_bau_secure_sync_request_is_answered_onwire_without_ack_request);
