@@ -17,8 +17,6 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from exporter import export_product_json_to_knxprod  # noqa: E402
 
@@ -117,8 +115,12 @@ def test_an_object_numbered_zero_is_refused():
     # ETS never writes the flags of object 0.
     doc = _doc(TP1)
     doc['communicationObjects'][0]['exportNumber'] = 0
-    with pytest.raises(SystemExit, match='start at 1'):
+    try:
         export_product_json_to_knxprod(doc)
+    except SystemExit as error:
+        assert 'start at 1' in str(error)
+    else:
+        raise AssertionError('an object numbered 0 must not be rendered')
 
 
 def test_neither_medium_claims_a_domain_address():
