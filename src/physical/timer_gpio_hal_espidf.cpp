@@ -135,10 +135,17 @@ bool ensureGpioIsrService()
     // The flag obliges EVERY handler attached to this shared service to be
     // IRAM-resident and to touch no flash-mapped data; onRxEdge/onStatusEdge
     // below satisfy that, and so must any application handler added later.
+    //
+    // Asked for once: ESP-IDF logs an error for every further attempt.
+    static bool available = false;
+    if (available) {
+        return true;
+    }
     const int installFlags = CONFIG_KNX_TP1_BITBANG_ISR_SERVICE_FLAGS | ESP_INTR_FLAG_IRAM;
 
     const auto installResult = gpio_install_isr_service(installFlags);
-    return installResult == ESP_OK || installResult == ESP_ERR_INVALID_STATE;
+    available = installResult == ESP_OK || installResult == ESP_ERR_INVALID_STATE;
+    return available;
 }
 
 bool installRxEdgeIsr(void* opaque, knx_timer_gpio_hal_gpio_edge_isr_t isr, void* isr_context)

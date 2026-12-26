@@ -34,10 +34,13 @@ void NetworkLayer::finishTxOperation() {
 
 util::Result<void> NetworkLayer::init(const IndividualAddress& ownAddress) {
     if (_initialized) {
-        KNX_LOGW(TAG, "Already initialized");
+        // The transport layer asks too, in case nobody else has.
+        if (ownAddress != _ownAddress) {
+            KNX_LOGW(TAG, "Already initialized with another address");
+        }
         return util::Result<void>::ok();
     }
-    
+
     _ownAddress = ownAddress;
     _datalink.setReceiveCallback([this](datalink::LDataFrame& frame) {
         handleDlRx(frame);
