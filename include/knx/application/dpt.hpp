@@ -453,6 +453,10 @@ struct Dpt1 {
 
 /**
  * @brief DPT 5 - Unsigned integer (0-255)
+ *
+ * The value is the octet on the bus for every sub-type. For DPT 5.001
+ * (dpt::Percent) 255 is 100 %: percentToScaling() and scalingToPercent()
+ * convert.
  */
 struct Dpt5 {
     using Value = uint8_t;
@@ -460,6 +464,16 @@ struct Dpt5 {
     static util::Result<size_t> encode(uint8_t value, std::span<uint8_t> data);
     static util::Result<void> decode(std::span<const uint8_t> data, uint8_t& value);
 };
+
+/// A percentage (0..100, more counts as 100) as the octet of DPT 5.001.
+constexpr uint8_t percentToScaling(uint8_t percent) noexcept {
+    return static_cast<uint8_t>(((percent > 100u ? 100u : percent) * 255u + 50u) / 100u);
+}
+
+/// The octet of DPT 5.001 as a percentage, rounded to whole ones.
+constexpr uint8_t scalingToPercent(uint8_t octet) noexcept {
+    return static_cast<uint8_t>((octet * 100u + 127u) / 255u);
+}
 
 /**
  * @brief DPT 9 - Float (2 bytes), 03_07_02 §3.10

@@ -158,6 +158,9 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- `dpt::Percent` (DPT 5.001) was described as 0 to 100. It is the octet on the
+  bus, where 255 is 100 %; a product that published 100 showed 39 %. Use the
+  new `percentToScaling()` and `scalingToPercent()`.
 - **A small value of a one-octet type is sent in an octet of its own.** A value
   below 64 of DPT 5, 20, 21 and other 8-bit types went out in the short form
   that belongs to types of up to 6 bits, and receivers that check the length,

@@ -67,7 +67,7 @@ KNX_DPT_CATALOG_ENTRY(Char88591, 4, 2, Dpt4, "DPT-4.002", "DPT_Char_8859_1")
 
 /* DPT 5 */
 KNX_DPT_CATALOG_ENTRY(Unsigned8, 5, 0, Dpt5, "DPT-5", "8-bit unsigned value")
-KNX_DPT_CATALOG_ENTRY(Percent, 5, 1, Dpt5, "DPT-5.001", "Percentage (0..100)")
+KNX_DPT_CATALOG_ENTRY(Percent, 5, 1, Dpt5, "DPT-5.001", "Percentage (0..255 = 0..100 %)")
 KNX_DPT_CATALOG_ENTRY(AngleUnsigned, 5, 3, Dpt5, "DPT-5.003", "Angle (0..360 in 1.4118° steps)")
 KNX_DPT_CATALOG_ENTRY(PercentU8, 5, 4, Dpt5, "DPT-5.004", "DPT_Percent_U8")
 KNX_DPT_CATALOG_ENTRY(DecimalFactor, 5, 5, Dpt5, "DPT-5.005", "DPT_DecimalFactor")

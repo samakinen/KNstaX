@@ -100,6 +100,17 @@ void test_dpt5_decode_255(void) {
     TEST_ASSERT_EQUAL(255, value);
 }
 
+// 03/07/02 DPT 5.001: 255 is 100 %.
+void test_dpt5_percent_is_scaled(void) {
+    TEST_ASSERT_EQUAL_UINT8(0u, percentToScaling(0));
+    TEST_ASSERT_EQUAL_UINT8(128u, percentToScaling(50));
+    TEST_ASSERT_EQUAL_UINT8(255u, percentToScaling(100));
+    TEST_ASSERT_EQUAL_UINT8(255u, percentToScaling(200));
+    for (uint8_t percent = 0; percent <= 100u; ++percent) {
+        TEST_ASSERT_EQUAL_UINT8(percent, scalingToPercent(percentToScaling(percent)));
+    }
+}
+
 void test_dpt5_roundtrip(void) {
     uint8_t original = 42;
     uint8_t decoded = 0;
@@ -520,6 +531,7 @@ int run_all_dpt_tests(void) {
     
     // DPT 5 tests
     RUN_TEST(test_dpt5_encode_0);
+    RUN_TEST(test_dpt5_percent_is_scaled);
     RUN_TEST(test_dpt5_encode_255);
     RUN_TEST(test_dpt5_encode_128);
     RUN_TEST(test_dpt5_decode_0);

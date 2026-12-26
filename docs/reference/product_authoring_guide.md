@@ -432,7 +432,7 @@ definition declares.
 |---|---|---|
 | Boolean command (switch on/off) | `semantics::SwitchCommand<>` | `CommandPort<Id, Key, Name, application::dpt::Switch>` |
 | Boolean state (readable) | `semantics::SwitchState<>` | `StatePort<Id, Key, Name, application::dpt::Switch>` |
-| Percentage (0–100%) | `semantics::PercentCommand<>` / `semantics::PercentState<>` | — |
+| Percentage (DPT 5.001: 0–255 is 0–100 %, see `percentToScaling()`) | `semantics::PercentCommand<>` / `semantics::PercentState<>` | — |
 | Temperature (DPT 9.001) | `semantics::TemperatureState<>` / `semantics::TemperatureStateInOut<>` | — |
 | HVAC mode | `semantics::HvacModeStateInOut<>` | — |
 | RGB colour | `semantics::RgbColorCommand<>` / `semantics::RgbColorState<>` | — |
