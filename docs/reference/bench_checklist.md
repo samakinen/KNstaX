@@ -15,7 +15,7 @@ device log and the ETS group or bus monitor recording from the same minute.
       `tools/scripts/rtt_console.sh`. Send `s` now and at the end, and keep both outputs.
 - [ ] Habinari TP1: `tools/build_variants.sh knx`, then `idf.py -B build_knx flash monitor`.
 - [ ] Habinari IP: `tools/build_variants.sh knxip`, then `idf.py -B build_knxip flash monitor`.
-- [ ] Import the new product files into ETS (H8i8o application version 6, Habinari 11) and change
+- [ ] Import the new product files into ETS (H8i8o application version 7, Habinari 13) and change
       the application program of the devices in the project. Objects and parameters are the same.
 - [ ] First start on a device that was commissioned before: address, parameters and links are
       still there. A routing count stored by older firmware reads as 6.
@@ -46,7 +46,8 @@ device log and the ETS group or bus monitor recording from the same minute.
 | 2.7 | Clear W on a receiving object, partial download, write to it | The object does not react |
 | 2.8 | Set the priority of a sending object to High, partial download, trigger it | The bus monitor shows the priority |
 | 2.9 | Do 2.6 with the object numbered 1 | As 2.6 |
-| 2.10 | Set I on a receiving object linked to an address another device answers, download | After the restart one read on that address, and the object has the value |
+| 2.10 | Set I (and U) on a receiving object linked to an address another device answers, download | After the restart one read on that address, and the device acts on the answer |
+| 2.11 | Give an object cyclic sending and restart; do not change its value | It is sent at the interval from the start, with the present value |
 
 ## 3. Data Secure
 
@@ -100,6 +101,18 @@ check after each restart, and group telegrams both ways all pass.
 
 Tried on hardware through a Weinzierl IP interface, on an H8i8o and a Habinari (TP1): address
 assignment through programming mode, full download, partial downloads, read-back of parameters,
-links and flags, and group telegrams all pass. BusForge supports neither KNXnet/IP Secure (switch
-secure tunnelling off in the interface) nor Data Secure: a device ETS left in Security Mode has
-to be reset first, or it refuses the download.
+links and flags, and group telegrams all pass, as do lines 2.1 to 2.3 and 2.6 to 2.10.
+
+Data Secure, tried on the H8i8o: activation from the device certificate, full and parameter
+downloads, secured group telegrams both ways, and the refusals of lines 3.2, 3.5 and 3.6 pass.
+A device ETS left in Security Mode has to be reset first: BusForge does not have its Tool Key.
+
+What to know when using it:
+
+- KNXnet/IP Secure is not supported: switch secure tunnelling off in the interface.
+- Changed flags and priorities are written by a full download only, not by the partial download of
+  group addresses. "Revert" discards an edit that is not downloaded yet, no more.
+- An object cannot have secured and plain addresses at once, and an address can be secured only when
+  every device linked to it has its certificate in the project.
+- BusForge sends to a secured address only from a tunnel address listed as a sender of it, and needs
+  the address's datapoint type in the form `1.001`.
