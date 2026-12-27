@@ -378,6 +378,8 @@ public:
      *
      * Primarily intended for simulator-backed tests and explicit progression hooks.
      * Returns the number of frames successfully decoded and delivered to the upper layer.
+     * Delivers nothing while a frame of ours is being sent: call it again
+     * after that, and between two sends.
      */
     size_t processRxAvailable(uint32_t firstReadTimeoutMs = 100);
 

@@ -185,6 +185,13 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- **A telegram received while the device was sending is answered.** One that
+  ended while a telegram of the device's own was on its way was handed up from
+  inside that send, where its acknowledgement and its answer found the link busy
+  and were dropped. A management request was then lost now and then, the more
+  often the more the device sends, and the tool had to repeat it or gave up. Such
+  a telegram now waits until the send is over. The IP interface bridge leaves the
+  line a pass between two telegrams for the same reason.
 - **The answer to a read now reaches the application.** A group value response
   accepted by an object with the update flag (U) changed the stored value, but
   no handler was called, so "read on init" had no effect on the device. It is

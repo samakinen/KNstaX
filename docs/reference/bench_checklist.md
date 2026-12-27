@@ -71,6 +71,7 @@ device log and the ETS group or bus monitor recording from the same minute.
 | 4.3 | The same with a gap of 0 | None lost; repeats only from collisions |
 | 4.4 | Send to an address nobody has | Repeats, then a failed transmission; the device goes on |
 | 4.5 | Disconnect the bus for 5 s with the device on another supply (Habinari) | Link down, then up; group telegrams work again |
+| 4.6 | Requests back to back on one connection for a minute, while the device sends an object every 2 s | None lost |
 
 ## 5. Habinari on KNXnet/IP
 
@@ -101,10 +102,13 @@ check after each restart, and group telegrams both ways all pass.
 
 Tried on hardware through a Weinzierl IP interface, on an H8i8o and a Habinari (TP1): address
 assignment through programming mode, full download, partial downloads, read-back of parameters,
-links and flags, and group telegrams all pass, as do lines 2.1 to 2.3 and 2.6 to 2.10.
+links and flags, and group telegrams all pass, as do lines 2.1 to 2.3 and 2.6 to 2.11.
 
 Data Secure, tried on the H8i8o: activation from the device certificate, full and parameter
 downloads, secured group telegrams both ways, and the refusals of lines 3.2, 3.5 and 3.6 pass.
+Lines 3.3 and 3.7 pass with a reset by the debug probe, which gives the firmware no warning, in
+place of the power cut; the failures log was read with a script, as BusForge does not read it.
+After a factory reset the Tool's sequence numbers still have to be newer than the last ones used.
 A device ETS left in Security Mode has to be reset first: BusForge does not have its Tool Key.
 
 What to know when using it:

@@ -395,7 +395,12 @@ util::Result<void> TransportLayer::sendControlFrame(protocol::TPCIField tpci, co
     if (built.isError()) {
         return built.error();
     }
-    return _network.sendFrame(frame);
+    const auto sent = _network.sendFrame(frame);
+    if (sent.isError()) {
+        KNX_LOGW(TAG, "Control telegram 0x%02X to 0x%04X not sent: %s", frame.tpdu[0], destination.raw,
+                 util::errorCodeToString(sent.error()));
+    }
+    return sent;
 }
 
 util::Result<void> TransportLayer::sendConnect(const IndividualAddress& remoteAddress) {

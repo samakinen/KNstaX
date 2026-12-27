@@ -741,6 +741,90 @@ void test_two_devices_exchange_a_group_write_through_their_chips(void)
     TEST_ASSERT_EQUAL_UINT32(0u, a.received.size());  // A's own echo stays in its backend
 }
 
+// --- A telegram to us that ends while our own is on its way --------------------------
+
+namespace {
+
+datalink::LDataFrame groupValueWrite()
+{
+    datalink::LDataFrame f;
+    f.standardFrame = true;
+    f.priority = Priority::Low;
+    f.ackRequested = false;
+    f.source = IndividualAddress(OWN_ADDRESS);
+    f.destination = GroupAddress(GROUP_NOT_IN_TABLE);
+    f.destinationType = AddressType::Group;
+    f.hopCount = 6;
+    f.setTpdu(protocol::TPCI::UnnumberedData, application::APCIService::GroupValueWrite, {0x01u});
+    return f;
+}
+
+/// Answers every telegram from its receive callback, as the transport layer
+/// answers with a T_ACK.
+struct Answering : Fixture {
+    unsigned answered{0};
+    unsigned refused{0};
+
+    Answering()
+    {
+        peer.groups = {GROUP_NOT_IN_TABLE};
+        dev.withStack(platform);
+        dev.dataLink->setReceiveCallback([this](const datalink::LDataFrame& f) {
+            datalink::LDataFrame reply = f;
+            reply.source = IndividualAddress(OWN_ADDRESS);
+            reply.destination = GroupAddress(f.source.raw);
+            ++(dev.dataLink->sendFrame(reply).isOk() ? answered : refused);
+        });
+        run(20u * MS);
+    }
+
+    /// The peer's telegram is on the line, its last octets still to come.
+    void peerSends(uint64_t leadUs)
+    {
+        peer.send(deviceDescriptorRead(PEER_ADDRESS, OWN_ADDRESS));
+        run(leadUs);
+    }
+};
+
+} // namespace
+
+// Seen on the H8i8o (27 December 2026): object 1's cyclic telegram was started
+// while a request of a management connection came in. The request was delivered
+// from inside that send, so its T_ACK and its response found the link busy.
+void test_telegram_received_during_our_own_send_is_answered(void)
+{
+    // Whatever the phase of the peer's telegram when ours starts.
+    for (uint64_t leadUs = 0; leadUs <= 20u * MS; leadUs += 2u * MS) {
+        Answering f;
+        f.peerSends(leadUs);
+        TEST_ASSERT_TRUE(f.dev.dataLink->sendFrame(groupValueWrite()).isOk());
+        f.run(60u * MS);
+        TEST_ASSERT_EQUAL_UINT32(0u, f.refused);
+        TEST_ASSERT_EQUAL_UINT32(1u, f.answered);
+    }
+}
+
+void test_telegram_received_during_an_asynchronous_send_is_answered(void)
+{
+    for (uint64_t leadUs = 0; leadUs <= 20u * MS; leadUs += 2u * MS) {
+        Answering f;
+        f.peerSends(leadUs);
+        TEST_ASSERT_TRUE(f.dev.dataLink->beginTransmit(groupValueWrite()).isOk());
+        for (unsigned i = 0; i < 1000u; ++i) {
+            const auto progress = f.dev.dataLink->pollTransmit();
+            TEST_ASSERT_TRUE(progress.isOk());
+            if (progress.value() != datalink::Tp1DataLinkLayer::TxProgressState::Pending) {
+                TEST_ASSERT_TRUE(progress.value() == datalink::Tp1DataLinkLayer::TxProgressState::Success);
+                break;
+            }
+            f.run(STEP_US);  // the main loop goes on, and asks for received frames
+        }
+        f.run(60u * MS);
+        TEST_ASSERT_EQUAL_UINT32(0u, f.refused);
+        TEST_ASSERT_EQUAL_UINT32(1u, f.answered);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -767,5 +851,7 @@ int main(void)
     RUN_TEST(test_frame_corrupted_on_the_line_is_nacked_and_reported_as_a_receive_error);
     RUN_TEST(test_frames_to_the_device_are_answered_busy_during_an_erase_and_received_after_it);
     RUN_TEST(test_two_devices_exchange_a_group_write_through_their_chips);
+    RUN_TEST(test_telegram_received_during_our_own_send_is_answered);
+    RUN_TEST(test_telegram_received_during_an_asynchronous_send_is_answered);
     return UNITY_END();
 }

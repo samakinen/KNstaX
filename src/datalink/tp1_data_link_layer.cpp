@@ -171,6 +171,11 @@ void Tp1DataLinkLayer::finishTxOperation() {
     if (ownsMutex && _txMutex.handle()) {
         _platform.unlockMutex(_txMutex.handle());
     }
+    // The owner may have been woken for a frame it had to leave (see
+    // processRxAvailable()).
+    if (kOwnerDeliveryBuilt && _receiveReadyListener != nullptr && receiveReady()) {
+        _receiveReadyListener(_receiveReadyContext);
+    }
 }
 
 void Tp1DataLinkLayer::finishRxOperation() {
@@ -594,6 +599,14 @@ void Tp1DataLinkLayer::setReceiveCallback(LDataCallback callback) {
 }
 
 size_t Tp1DataLinkLayer::processRxAvailable(uint32_t firstReadTimeoutMs) {
+    // Half duplex above this layer: a frame delivered while one of ours is on
+    // its way could not be answered (beginTransmit() is Busy, so its T_ACK and
+    // its response were lost), and a peer's T_ACK would come before the send
+    // it acknowledges was recorded. The medium's queue keeps it meanwhile, and
+    // answers BUSY when it fills up.
+    if (_txBusy.load(std::memory_order_acquire)) {
+        return 0u;
+    }
     if (rxTask()) {
         return (kOwnerDeliveryBuilt && _config.deliverOnOwner) ? takeHandedOverFrames() : 0u;
     }
@@ -819,8 +832,9 @@ void Tp1DataLinkLayer::physicalRxCallback(void* context) {
         return;
     }
 
-    if (self->_rxProcessing.load()) {
-        KNX_LOGD(TAG, "Physical RX callback ignored because RX processing is already active");
+    // The frame stays queued: for the pass that is running, or for the next
+    // one after our own transmission (see processRxAvailable()).
+    if (self->_rxProcessing.load() || self->_txBusy.load(std::memory_order_acquire)) {
         return;
     }
 

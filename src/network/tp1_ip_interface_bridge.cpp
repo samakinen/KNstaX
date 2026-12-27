@@ -200,8 +200,7 @@ void Tp1IpInterfaceBridge::onTunnelingCemi(ChannelId channelId, std::span<const 
     }
 
     requests_[(requestHead_ + requestCount_) % kRequestQueueDepth] = request;
-    ++requestCount_;
-    pumpTransmit();
+    ++requestCount_;  // poll() sends it
 }
 
 void Tp1IpInterfaceBridge::pumpTransmit()
@@ -232,13 +231,13 @@ void Tp1IpInterfaceBridge::pumpTransmit()
             case datalink::Tp1DataLinkLayer::TxProgressState::Success:
                 transmitting_ = false;
                 finishRequest(true);
-                break;
+                return;  // the line delivers what it received before the next frame
             case datalink::Tp1DataLinkLayer::TxProgressState::Busy:
             case datalink::Tp1DataLinkLayer::TxProgressState::TransmissionFailed:
             case datalink::Tp1DataLinkLayer::TxProgressState::Timeout:
                 transmitting_ = false;
                 finishRequest(false);
-                break;
+                return;
         }
     }
 }
