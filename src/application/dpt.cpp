@@ -58,15 +58,21 @@ unsigned textLength(const uint8_t* data, unsigned octets)
 
 size_t utf8Length(std::string_view text, size_t octets)
 {
-    const size_t length = std::min(text.size(), octets);
-    // The last character begins at most three octets before its last one.
-    for (size_t back = 1; back <= 4u && back <= length; ++back) {
+    size_t length = std::min(text.size(), octets);
+    // Without its end a character is dropped, and in malformed text what is
+    // then the last one may be incomplete as well.
+    for (size_t back = 1; back <= 4u && back <= length;) {
         const auto lead = static_cast<uint8_t>(text[length - back]);
         if ((lead & 0xC0u) == 0x80u) {
+            ++back;
             continue;
         }
-        const size_t needed = lead < 0xC0u ? 1u : lead < 0xE0u ? 2u : lead < 0xF0u ? 3u : 4u;
-        return needed > back ? length - back : length;
+        const size_t needed = lead < 0xC0u || lead >= 0xF8u ? 1u : lead < 0xE0u ? 2u : lead < 0xF0u ? 3u : 4u;
+        if (needed <= back) {
+            break;
+        }
+        length -= back;
+        back = 1;
     }
     return length;
 }

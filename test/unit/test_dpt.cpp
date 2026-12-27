@@ -331,6 +331,10 @@ void test_text_of_variable_length(void)
     TEST_ASSERT_TRUE(decoded<Short>({'a', 'b', 0xC3, 0xA4, 'c', 0}).view() == "ab\xC3\xA4");
     TEST_ASSERT_TRUE(value::Text<4>::utf8("\xF0\x9F\x8F\xA0!").view() == "\xF0\x9F\x8F\xA0");
     TEST_ASSERT_TRUE(value::Text<3>::utf8("\xF0\x9F\x8F\xA0").empty());
+    // Malformed text: trimmed once, it is not trimmed again.
+    TEST_ASSERT_TRUE(value::Text<8>::utf8("a\xC3\xC3").view() == "a");
+    TEST_ASSERT_TRUE(value::Text<8>::utf8("\xC3\xFE\xFF").view() == "\xC3\xFE\xFF");
+    TEST_ASSERT_TRUE(value::Text<8>::utf8("\x80\x80\x80\x80\x80").size() == 5u);
 
     both<dpt::DateTimeUTF8>({.at = {.year = 2026}, .text = "ok"}, {126, 1, 1, 0, 0, 0, 0, 0, 'o', 'k', 0});
     TEST_ASSERT_TRUE(refusesOctets<dpt::DateTimeUTF8>(Octets(8)));
