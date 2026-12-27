@@ -276,12 +276,16 @@ public:
     /// sendGroupValueForObject). For a value of a datapoint type:
     /// `groupObject(index)->set<dpt::ValueTemp>(21.5f)`, and get<>() to read it.
     util::Result<void> setGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value);
+    /// The same, and an object with a cyclic interval that has not sent yet
+    /// begins it now.
+    util::Result<void> holdGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value);
     util::Result<void> requestGroupObjectValue(GroupObjectIndex index);
 
     // Callbacks (communication-object-index-based, preferred for ETS-commissioned devices)
     // Invoked from loop() owner context after the inbound event has been marshaled
     // out of the lower-layer callback thread.
     void setGroupObjectWriteCallback(GroupObjectWriteCallback callback);
+    // The read callback also runs before a cyclic send: the value is about to go out.
     void setGroupObjectReadCallback(GroupObjectReadCallback callback);
 
     // Send raw octets to a group address, without a group object. The stack does

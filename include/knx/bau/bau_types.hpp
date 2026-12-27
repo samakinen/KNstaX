@@ -34,7 +34,10 @@ class CouplerRoutingPolicy;
 namespace bau {
 
 /**
- * @brief Callback for group value write routed to a specific communication object.
+ * @brief Callback for a value from the bus for a specific communication object.
+ *
+ * Called when the bus updated the object: by an A_GroupValue_Write (flag W), or
+ * by an A_GroupValue_Response (flag U), such as the answer to a read on init.
  *
  * This is the preferred callback for ETS-commissioned devices.  The
  * GroupObjectIndex identifies the communication object declared by the

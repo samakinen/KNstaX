@@ -634,7 +634,8 @@ priority an integrator sets in ETS replace them at the download.
 Use them sparingly, in both cases for the same reason — they cost bus capacity
 that every other device on the line shares:
 
-- **`ReadOnInit`** makes the device issue `A_GroupValue_Read` after reset.
+- **`ReadOnInit`** makes the device issue `A_GroupValue_Read` after reset. The
+  answer reaches the port's handler (`onCommand`, `onStateWrite`) like a write.
   KNX 03/05/01 §4.12.5.2.4.1.3 explicitly warns against enabling it by default,
   because a whole-installation power-up turns into a read storm. It earns its
   keep on values the device cannot derive locally — a setpoint or operating mode
@@ -684,6 +685,10 @@ included: the lock covers every allocation in the image, not only the stack's.
   slot. Call `reserveTransmitPolicy()` for every port the product may give a
   policy (cyclic sending, send on change, a minimum interval) before `lock()`;
   `setTransmitPolicy()` on those ports then never allocates.
+- Cyclic sending begins with a port's first `publish()`. For a state that is
+  known at start and may never change, such as a contact, call `setValue()`: it
+  sends nothing, and the interval begins. Each cyclic telegram carries what the
+  port's state provider returns at that moment.
 - Capacities that are promises for the whole run are part of the product
   object: the transport connection entries (one on an end device) and the
   group objects with their values. The persistence save buffer is reserved

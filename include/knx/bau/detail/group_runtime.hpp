@@ -94,6 +94,7 @@ public:
     size_t groupObjectAssociationCount(GroupObjectIndex index) const;
     bool isGroupObjectLinked(GroupObjectIndex index) const;
     util::Result<void> setGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value);
+    util::Result<void> holdGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value);
     util::Result<void> requestGroupObjectValue(GroupObjectIndex index);
     void setGroupObjectWriteCallback(GroupObjectWriteCallback callback);
     void setGroupObjectReadCallback(GroupObjectReadCallback callback);

@@ -1763,6 +1763,15 @@ public:
         return _runtime.publish(logicalId, value);
     }
 
+    /// Store a port's value without sending it. A port with a cyclic interval
+    /// (setTransmitPolicy()) sends it from now on at that interval, without a
+    /// publish() before: for a state that is known at start and may never change.
+    template <typename ValueT>
+    auto setValue(port_id_type logicalId, const ValueT& value) -> util::Result<void>
+    {
+        return _runtime.setValue(logicalId, value);
+    }
+
     /// True when the ETS project linked a group address to this port. Publishing
     /// on an unlinked port succeeds without emitting a telegram, so query this
     /// when you want to report the unused datapoints of a project.

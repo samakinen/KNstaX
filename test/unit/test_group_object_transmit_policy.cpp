@@ -123,6 +123,21 @@ void test_cyclic_heartbeat() {
     TEST_ASSERT_TRUE(go.dueForCyclic(2000));
 }
 
+// A value that is held and never published is sent cyclically as well.
+void test_cyclic_without_a_publish() {
+    GroupObjectTransmitPolicy policy{};
+    policy.cyclicIntervalMs = 1000;
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, policy));
+
+    TEST_ASSERT_FALSE(go.dueForCyclic(5000));   // no value of the application's yet
+    go.startCyclic(5000);
+    TEST_ASSERT_FALSE(go.dueForCyclic(5999));
+    TEST_ASSERT_TRUE(go.dueForCyclic(6000));
+    go.startCyclic(5900);                       // running: does not start over
+    TEST_ASSERT_TRUE(go.dueForCyclic(6000));
+    TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 5950));  // still the first publish
+}
+
 // A publish inside the min-interval floor defers; the pump releases it later.
 void test_min_interval_defers() {
     GroupObjectTransmitPolicy policy{};
@@ -239,6 +254,7 @@ int main() {
     RUN_TEST(test_on_change_threshold);
     RUN_TEST(test_on_change_bool_any_change);
     RUN_TEST(test_cyclic_heartbeat);
+    RUN_TEST(test_cyclic_without_a_publish);
     RUN_TEST(test_min_interval_defers);
     RUN_TEST(test_change_plus_cyclic);
     RUN_TEST(test_change_threshold_follows_the_datapoint_format);

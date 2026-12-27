@@ -543,8 +543,16 @@ bool GroupObject::dueForCyclic(uint32_t nowMs) const noexcept {
     const PolicyState* state = policyState();
     return state != nullptr
         && state->policy.cyclicIntervalMs != 0u
-        && state->lastSentValid
+        && state->cyclicRunning
         && (nowMs - state->lastSentMs) >= state->policy.cyclicIntervalMs;
+}
+
+void GroupObject::startCyclic(uint32_t nowMs) noexcept {
+    PolicyState* state = policyState();
+    if (state != nullptr && !state->cyclicRunning) {
+        state->lastSentMs = nowMs;
+        state->cyclicRunning = true;
+    }
 }
 
 bool GroupObject::readyToSendDeferred(uint32_t nowMs) const noexcept {
@@ -568,6 +576,7 @@ void GroupObject::noteTransmitted(uint32_t nowMs) {
     std::copy(value.begin(), value.end(), _store->_lastSent.data() + state->lastSentOffset);
     state->lastSentLength = static_cast<uint8_t>(value.size());
     state->lastSentValid = true;
+    state->cyclicRunning = true;
     state->lastSentMs = nowMs;
 }
 

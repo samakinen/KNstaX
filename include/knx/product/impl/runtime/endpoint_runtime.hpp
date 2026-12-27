@@ -407,7 +407,8 @@ public:
         requires std::same_as<std::remove_cvref_t<ValueT>, port_value_t<definition_type, LogicalId>>
     util::Result<void> publish(const ValueT& value)
     {
-        return publishAs<port_dpt_t<definition_type, LogicalId>>(slotOfId<LogicalId>(), value);
+        return encodeFor<port_dpt_t<definition_type, LogicalId>>(slotOfId<LogicalId>(), value,
+            [this](uint16_t slot, std::span<const uint8_t> octets) { return publishSlot(slot, octets); });
     }
 
     /// The same for a port chosen at run time. InvalidParameter when there is no
@@ -417,7 +418,20 @@ public:
         requires(port_table_has_value_type<definition_type, std::remove_cvref_t<ValueT>>)
     util::Result<void> publish(port_id_type logicalId, const ValueT& value)
     {
-        return publishMatching(logicalId, value, static_cast<typename definition_type::ports_tuple*>(nullptr));
+        return withPortOf(logicalId, value, [this](uint16_t slot, std::span<const uint8_t> octets) {
+            return publishSlot(slot, octets);
+        }, static_cast<typename definition_type::ports_tuple*>(nullptr));
+    }
+
+    /// Store the value of a port without sending it (after start()). A port with
+    /// a cyclic interval sends it from now on, without a publish() before.
+    template <typename ValueT>
+        requires(port_table_has_value_type<definition_type, std::remove_cvref_t<ValueT>>)
+    util::Result<void> setValue(port_id_type logicalId, const ValueT& value)
+    {
+        return withPortOf(logicalId, value, [this](uint16_t slot, std::span<const uint8_t> octets) {
+            return _core.hold(slot, octets);
+        }, static_cast<typename definition_type::ports_tuple*>(nullptr));
     }
 
     template <auto LogicalId>
@@ -1004,25 +1018,27 @@ private:
         return result;
     }
 
-    template <typename DptT>
-    util::Result<void> publishAs(uint16_t slot, const typename DptT::value_type& value)
+    /// Hands @p use the slot and the octets of @p value.
+    template <typename DptT, typename Use>
+    static util::Result<void> encodeFor(uint16_t slot, const typename DptT::value_type& value, Use use)
     {
         std::array<uint8_t, DptT::format.octets()> octets{};
         const auto written = DptT::encode(value, octets);
         if (written.isError()) {
             return written.error();
         }
-        return publishSlot(slot, std::span<const uint8_t>(octets).first(written.value()));
+        return use(slot, std::span<const uint8_t>(octets).first(written.value()));
     }
 
-    template <typename ValueT, typename... Ports>
-    util::Result<void> publishMatching(port_id_type logicalId, const ValueT& value, std::tuple<Ports...>*)
+    /// encodeFor() of the port @p logicalId, if it carries a ValueT.
+    template <typename ValueT, typename Use, typename... Ports>
+    static util::Result<void> withPortOf(port_id_type logicalId, const ValueT& value, Use use, std::tuple<Ports...>*)
     {
         util::Result<void> result = util::ErrorCode::InvalidParameter;
         const auto tryPort = [&]<typename Port>(std::type_identity<Port>) {
             if constexpr (std::same_as<typename Port::value_type, ValueT>) {
                 if (Port::logicalId == logicalId) {
-                    result = publishAs<typename Port::dpt_type>(slotOfId<Port::logicalId>(), value);
+                    result = encodeFor<typename Port::dpt_type>(slotOfId<Port::logicalId>(), value, use);
                     return true;
                 }
             }

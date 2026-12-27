@@ -185,6 +185,15 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- **The answer to a read now reaches the application.** A group value response
+  accepted by an object with the update flag (U) changed the stored value, but
+  no handler was called, so "read on init" had no effect on the device. It is
+  now handed to the port's handlers like a write.
+- **Cyclic sending of a state that never changes.** It only began after the first
+  `publish()`, so a contact that stayed as it was after a restart was never
+  sent. `setValue()` gives a port its value without sending it and begins the
+  interval. A cyclic telegram now asks the state provider for the value, as a
+  read does, instead of repeating the last one published.
 - `dpt::Percent` (DPT 5.001) was described as 0 to 100. It is the octet on the
   bus, where 255 is 100 %; a product that published 100 showed 39 %. It is now
   `dpt::Scaling` with a value in per cent.

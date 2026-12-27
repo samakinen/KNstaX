@@ -135,6 +135,10 @@ public:
     /// (device has no individual address yet), QueueFull (not started, queue full).
     util::Result<void> publish(uint16_t slot, std::span<const uint8_t> value);
 
+    /// Store a value without sending it; an object with a cyclic interval begins
+    /// it. The same errors, and OperationNotReady before start.
+    util::Result<void> hold(uint16_t slot, std::span<const uint8_t> value);
+
     /// Answer a read of the port from its state provider; same queueing rules.
     /// AccessDenied for a port that is not readable, OperationNotReady without a provider.
     util::Result<void> respond(uint16_t slot);
@@ -153,7 +157,8 @@ public:
     /// nothing handled it.
     util::Result<void> dispatchValue(uint16_t slot, std::span<const uint8_t> value);
 
-    /// A bus read reached the object: refresh its value from the state provider.
+    /// A bus read reached the object, or its cyclic send is due: refresh its
+    /// value from the state provider.
     util::Result<void> prepareRead(GroupObjectIndex slot);
 
     // ── Pending actions ──────────────────────────────────────────────────────

@@ -223,11 +223,65 @@ void test_product_runtime_switch_runs_through_started_runtime(void)
     physicalRaw->injectFrame(inboundWriteRaw);
     TEST_ASSERT_TRUE(pumpRuntimeUntil(runtime, [&]() { return relayState; }));
 
+    // Another device's answer to a read updates the port like a write.
+    datalink::LDataFrame inboundResponse = inboundWrite;
+    inboundResponse.setTpdu(protocol::TPCI::UnnumberedData,
+                            application::APCIField::create(APCIService::GroupValueResponse, 0x00),
+                            {});
+    physicalRaw->injectFrame(encodeTp1Frame(inboundResponse));
+    TEST_ASSERT_TRUE(pumpRuntimeUntil(runtime, [&]() { return !relayState; }));
+
     runtime.setProgrammingMode(true);
     pumpRuntime(runtime, 50);
     TEST_ASSERT_TRUE(runtime.isProgrammingModeActive());
     TEST_ASSERT_TRUE(programmingMode);
 
+    runtime.stop();
+}
+
+// A state that never changes is still sent cyclically, and as it is now.
+void test_product_runtime_sends_a_held_state_cyclically(void)
+{
+    bool relayState = false;
+    uint32_t nowMs = 1000;
+    auto bindings = EndpointBindings<decltype(kSwitchDefinition)>{}
+                        .onCommand<SwitchPort::RelayCommand>([](bool) {})
+                        .provideState<SwitchPort::RelayState>([&]() { return relayState; });
+    auto physical = std::make_unique<test::MockPhysicalLayer>();
+    auto* physicalRaw = physical.get();
+    auto stackPort = test::createTp1TestStackPort(*gPlatform, std::move(physical));
+    EndpointRuntime<decltype(kSwitchDefinition)> runtime(
+        kSwitchDefinition, std::move(bindings),
+        EndpointInstanceConfig{
+            .defaultIndividualAddress = IndividualAddress(1, 1, 41),
+            .persistenceNamespace = "switch_runtime_cyclic",
+            .restoreKnxStateOnBoot = true,
+        });
+    TEST_ASSERT_TRUE(runtime.bindGroupAddress<SwitchPort::RelayState>(GroupAddress(2, 0, 2)).isOk());
+    TEST_ASSERT_TRUE(runtime.setValue(SwitchPort::RelayState, false).isError());  // not started
+    TEST_ASSERT_TRUE(runtime.start(*gPlatform, std::move(stackPort)).isOk());
+    runtime.setTimeSource([&nowMs]() { return nowMs; });
+    application::GroupObjectTransmitPolicy policy{};
+    policy.cyclicIntervalMs = 2000u;
+    TEST_ASSERT_TRUE(runtime.setTransmitPolicy(SwitchPort::RelayState, policy).isOk());
+
+    std::vector<uint8_t> sentFrame;
+    nowMs += 5000u;
+    pumpRuntime(runtime, 5);
+    TEST_ASSERT_FALSE(physicalRaw->getSentFrame(sentFrame));  // the application gave no value yet
+
+    TEST_ASSERT_TRUE(runtime.setValue(SwitchPort::RelayState, false).isOk());
+    nowMs += 1999u;
+    pumpRuntime(runtime, 5);
+    TEST_ASSERT_FALSE(physicalRaw->getSentFrame(sentFrame));
+    relayState = true;  // without a publish
+    nowMs += 1u;
+    pumpRuntime(runtime, 5);
+    TEST_ASSERT_TRUE(physicalRaw->getSentFrame(sentFrame));
+    const auto sent = decodeTp1Frame(sentFrame);
+    TEST_ASSERT_EQUAL_UINT16(GroupAddress(2, 0, 2).value(), sent.destination.value());
+    TEST_ASSERT_EQUAL_UINT8(1u, sent.apci().data6());
+    TEST_ASSERT_FALSE(physicalRaw->getSentFrame(sentFrame));  // once
     runtime.stop();
 }
 
@@ -367,6 +421,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_product_runtime_keeps_configuration_set_before_start);
     RUN_TEST(test_product_runtime_switch_runs_through_started_runtime);
+    RUN_TEST(test_product_runtime_sends_a_held_state_cyclically);
     RUN_TEST(test_product_runtime_thermostat_derives_read_response_and_state_updates_when_started);
     return UNITY_END();
 }

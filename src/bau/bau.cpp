@@ -414,6 +414,10 @@ util::Result<void> BusAccessUnit::setGroupObjectValue(GroupObjectIndex index, st
     return _groups.setGroupObjectValue(index, value);
 }
 
+util::Result<void> BusAccessUnit::holdGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value) {
+    return _groups.holdGroupObjectValue(index, value);
+}
+
 util::Result<void> BusAccessUnit::requestGroupObjectValue(GroupObjectIndex index) {
     return _groups.requestGroupObjectValue(index);
 }

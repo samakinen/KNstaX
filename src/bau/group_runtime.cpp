@@ -217,6 +217,15 @@ util::Result<void> GroupRuntime::setGroupObjectValue(GroupObjectIndex index, std
     return obj->setRawValue(value);
 }
 
+util::Result<void> GroupRuntime::holdGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value)
+{
+    const auto stored = setGroupObjectValue(index, value);
+    if (stored.isOk() && _timeSource) {
+        groupObject(index)->startCyclic(_timeSource());
+    }
+    return stored;
+}
+
 bool GroupRuntime::isGroupObjectValid(GroupObjectIndex index) const
 {
     const auto* obj = groupObject(index);
@@ -486,6 +495,10 @@ void GroupRuntime::pumpGroupObjectTransmissions(uint32_t now)
         }
         if (!_txRateLimiter.tryConsume(now)) {
             break;
+        }
+        if (cyclic && _groupObjectReadCallback) {
+            // As for a read: the state may have changed without a publish.
+            _groupObjectReadCallback(index);
         }
         const auto result = emitGroupValueForObject(index, object->getRawValue());
         if (result.isOk()) {
@@ -794,7 +807,9 @@ void GroupRuntime::processInboundGroupEvents()
                          kind == MessageKind::GroupValueWrite ? "write" : "response",
                          destination.main(), destination.middle(), destination.sub(),
                          static_cast<unsigned>(objectIndex.value()));
-                if (kind == MessageKind::GroupValueWrite && _groupObjectWriteCallback) {
+                // A response is an update like a write (03/05/01 4.12.3, "update
+                // enable"): the answer to a read on init must reach the firmware.
+                if (_groupObjectWriteCallback) {
                     _groupObjectWriteCallback(objectIndex, obj->getRawValue());
                 }
             });

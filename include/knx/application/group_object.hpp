@@ -31,7 +31,9 @@ namespace application {
  *  - send-on-change: suppress a publish whose value has not moved by at least
  *    `changeThreshold` (engineering units) from the last transmitted value;
  *  - cyclic/heartbeat: re-send the current value every `cyclicIntervalMs` even
- *    when unchanged, so receivers can detect liveness;
+ *    when unchanged, so receivers can detect liveness. It begins with the first
+ *    publish, or without one when the object is given a value to hold
+ *    (`setValue()` of a product, BusAccessUnit::holdGroupObjectValue());
  *  - per-object floor: never send the same object more often than
  *    `minIntervalMs` apart (defers, keeping the latest value).
  *
@@ -423,6 +425,10 @@ public:
     /// @thread_safety Owner-context only.
     PublishDecision decidePublish(uint32_t nowMs) const;
 
+    /// The object holds a value worth sending: its cyclic interval begins at
+    /// `nowMs`, unless a publish already began it.
+    void startCyclic(uint32_t nowMs) noexcept;
+
     /// True when a cyclic/heartbeat re-send is due at `nowMs`.
     bool dueForCyclic(uint32_t nowMs) const noexcept;
 
@@ -482,7 +488,8 @@ struct PolicyState {
     uint32_t lastSentMs{0};
     uint16_t lastSentOffset{0};  // copy of the value, in the store's _lastSent
     uint8_t  lastSentLength{0};
-    bool     lastSentValid{false};
+    bool     lastSentValid : 1 {false};
+    bool     cyclicRunning : 1 {false};  // lastSentMs is what the cyclic interval counts from
 };
 
 /**

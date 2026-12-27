@@ -189,6 +189,20 @@ Result<void> ProductPortCore::publish(uint16_t slot, std::span<const uint8_t> va
     return enqueue(PendingBusActionKind::Publish, slot, value);
 }
 
+Result<void> ProductPortCore::hold(uint16_t slot, std::span<const uint8_t> value)
+{
+    if (slot >= _portCount) {
+        return ErrorCode::InvalidParameter;
+    }
+    if (!_ports[slot].transmit()) {
+        return ErrorCode::AccessDenied;
+    }
+    if (_bau == nullptr) {
+        return ErrorCode::OperationNotReady;
+    }
+    return _bau->holdGroupObjectValue(GroupObjectIndex(slot), value);
+}
+
 Result<void> ProductPortCore::respond(uint16_t slot)
 {
     if (slot >= _portCount) {

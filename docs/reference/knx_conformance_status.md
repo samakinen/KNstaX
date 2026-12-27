@@ -233,7 +233,7 @@ firmware's defaults are back from the next restart.
 | Read (R) | The device answers A_GroupValue_Read for this object. Objects without it stay silent, which is what lets several devices share a group address with one designated responder. |
 | Write (W) | An inbound A_GroupValue_Write updates the value. |
 | Transmit (T) | The device may originate telegrams for this object. When clear, a publish by the firmware stores the value and sends nothing, as for an unlinked object. |
-| Response-Update (U) | An inbound A_GroupValue_Response updates the value. Distinct from W. |
+| Response-Update (U) | An inbound A_GroupValue_Response updates the value and reaches the application, as a write does. Distinct from W. |
 | Read on Init (I) | After reset the device issues A_GroupValue_Read on the object's first linked address. Spread across `loop()` calls and pushed through the rate limiter — 03/05/01 §4.12.5.2.4.1.3 warns this multiplies bus load after a whole-installation restart. |
 | Priority | 2-bit transmission priority of the writes, reads and responses the object sends. |
 
