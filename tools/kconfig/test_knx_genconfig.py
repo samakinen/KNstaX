@@ -65,7 +65,6 @@ def test_tp1_small_is_tp1_only_baremetal_without_logs():
                    'CONFIG_KNX_BUILD_ETS_TOOLING', 'CONFIG_KNX_BUILD_TEST_HOOKS', 'CONFIG_KNX_BUILD_ZLIB',
                    'CONFIG_KNX_ENABLE_PROPERTY_EXT', 'CONFIG_KNX_ENABLE_MEMORY_EXT',
                    'CONFIG_KNX_ENABLE_NETWORK_PARAMETER', 'CONFIG_KNX_ENABLE_GO_DIAGNOSTICS', 'CONFIG_KNX_DPT_FLOAT',
-                   'CONFIG_KNX_DPT_TIME', 'CONFIG_KNX_DPT_STRING', 'CONFIG_KNX_DPT_COLOUR', 'CONFIG_KNX_DPT_ACCESS',
                    'CONFIG_KNX_ENABLE_DPT_CATALOGUE'):
         assert absent not in text, f'{absent} must be absent when n'
     assert '#define CONFIG_KNX_ENABLE_FUNCTION_PROPERTIES 1' in text
@@ -97,8 +96,7 @@ def _without_capacities(profile):
 
 OPTIONAL_FEATURES = ('KNX_ENABLE_FUNCTION_PROPERTIES', 'KNX_ENABLE_PROPERTY_EXT', 'KNX_ENABLE_MEMORY_EXT',
                      'KNX_ENABLE_NETWORK_PARAMETER', 'KNX_ENABLE_REFERENCE_OBJECTS', 'KNX_ENABLE_GO_DIAGNOSTICS',
-                     'KNX_DPT_FLOAT', 'KNX_DPT_TIME',
-                     'KNX_DPT_STRING', 'KNX_DPT_COLOUR', 'KNX_DPT_ACCESS', 'KNX_ENABLE_DPT_CATALOGUE')
+                     'KNX_DPT_FLOAT', 'KNX_ENABLE_DPT_CATALOGUE')
 
 
 def _features(profile):

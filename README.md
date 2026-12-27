@@ -404,8 +404,8 @@ group object diagnostics, which ETS needs with a secure device),
 `KNX_ENABLE_NETWORK_PARAMETER`, `KNX_ENABLE_REFERENCE_OBJECTS` (the optional
 interface objects; KNXnet/IP and the coupler select it),
 `KNX_PRODUCT_INTERFACE_OBJECTS` (how many of its own the product adds, 0 for
-none), the datapoint families `KNX_DPT_FLOAT`,
-`_TIME`, `_STRING`, `_COLOUR`, `_ACCESS`, and `KNX_ENABLE_DPT_CATALOGUE`. All
+none), `KNX_DPT_FLOAT` (the datapoint types with a floating point value) and
+`KNX_ENABLE_DPT_CATALOGUE`. All
 default to on except the coupler and Security. A feature that is off is not
 compiled and not exposed to ETS, and a product that uses it fails to build.
 `-DKNX_HOST_PROFILE=host-minimal` runs the host suite with the `tp1-small`

@@ -61,6 +61,8 @@ enum class ErrorCode : uint8_t {
     ReadOnly,
     /// A read of something that can only be written.
     WriteOnly,
+    /// A value that is not the size its type has.
+    SizeMismatch,
     UnknownError = 255
 };
 
@@ -95,6 +97,7 @@ enum class ErrorCode : uint8_t {
         case ErrorCode::StorageError: return "Storage error";
         case ErrorCode::ReadOnly: return "Read only";
         case ErrorCode::WriteOnly: return "Write only";
+        case ErrorCode::SizeMismatch: return "Size mismatch";
         case ErrorCode::UnknownError: return "Unknown error";
         default: return "Undefined error";
     }

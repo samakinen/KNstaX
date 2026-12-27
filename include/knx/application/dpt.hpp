@@ -31,6 +31,8 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include "knx/application/dpt_fields.hpp"
+#include "knx/application/dpt_format.hpp"
 #include "knx/config.hpp"
 #include "knx/util/result.hpp"
 
@@ -52,50 +54,6 @@ struct DptId {
     constexpr bool operator==(const DptId&) const = default;
 };
 
-/// How the octets of a value read as a number, for the send-on-change threshold.
-enum class DptNumeric : uint8_t {
-    None = 0,  ///< Not a number: any difference is a change.
-    Unsigned,  ///< Big-endian, 1…64 bits.
-    Signed,    ///< Big-endian two's complement, whole octets, up to 64 bits.
-    Float16,   ///< DPT 9.
-    Float32,   ///< IEEE 754 single precision.
-};
-
-/**
- * @brief What the runtime has to know of a type: its width and how to compare it.
- *
- * The width sizes the value's storage and gives the Group Object Descriptor and
- * the ETS `ObjectSize`. Two octets, kept in the port table in flash.
- */
-class DptFormat {
-public:
-    /// Unknown width: raw octets up to KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES.
-    constexpr DptFormat() = default;
-
-    /// @p bits is 1…7, or a multiple of 8 up to 2040.
-    constexpr DptFormat(uint16_t bits, DptNumeric numeric = DptNumeric::None)
-        : _octets(static_cast<uint8_t>((bits + 7u) / 8u))
-        , _kind(static_cast<uint8_t>((static_cast<unsigned>(numeric) << 4) | (bits % 8u)))
-    {
-    }
-
-    /// Width on the bus in bits; 0 when unknown.
-    constexpr uint16_t bits() const
-    {
-        const uint16_t partial = _kind & 0x07u;
-        return partial != 0u ? partial : static_cast<uint16_t>(_octets * 8u);
-    }
-    /// Width in whole octets, a value of less than an octet taking one.
-    constexpr uint8_t octets() const { return _octets; }
-    constexpr DptNumeric numeric() const { return static_cast<DptNumeric>(_kind >> 4); }
-
-    constexpr bool operator==(const DptFormat&) const = default;
-
-private:
-    uint8_t _octets{0};
-    uint8_t _kind{0};  // numeric in the high nibble, bits of a partial octet in the low
-};
-
 /// A type as the runtime sees it: number and format. 6 bytes.
 struct DptDescriptor {
     DptId id{};
@@ -104,20 +62,9 @@ struct DptDescriptor {
     constexpr bool operator==(const DptDescriptor&) const = default;
 };
 
-/// Bases of the codecs a build can configure out (Kconfig KNX_DPT_*).
-struct DptFamilyFloat {};
-struct DptFamilyTime {};
-struct DptFamilyString {};
-struct DptFamilyColour {};
-struct DptFamilyAccess {};
-
 /// Whether @p Codec is part of this build.
 template <typename Codec>
-inline constexpr bool dptCodecEnabled = (KNX_FEATURE_DPT_FLOAT || !std::is_base_of_v<DptFamilyFloat, Codec>)
-    && (KNX_FEATURE_DPT_TIME || !std::is_base_of_v<DptFamilyTime, Codec>)
-    && (KNX_FEATURE_DPT_STRING || !std::is_base_of_v<DptFamilyString, Codec>)
-    && (KNX_FEATURE_DPT_COLOUR || !std::is_base_of_v<DptFamilyColour, Codec>)
-    && (KNX_FEATURE_DPT_ACCESS || !std::is_base_of_v<DptFamilyAccess, Codec>);
+inline constexpr bool dptCodecEnabled = (KNX_FEATURE_DPT_FLOAT || !std::is_base_of_v<DptFamilyFloat, Codec>);
 
 template <typename Codec>
 concept DptCodec = requires(const typename Codec::Value& value, typename Codec::Value& out,
@@ -133,18 +80,6 @@ struct DptType {
     static_assert(KNX_FEATURE_DPT_FLOAT || !std::is_base_of_v<DptFamilyFloat, Codec>,
                   "DPT 9, 14, 222 and 255 (floating point) are configured out of this build: "
                   "enable KNX_DPT_FLOAT (CONFIG_KNX_DPT_FLOAT=y) or use an integer datapoint type");
-    static_assert(KNX_FEATURE_DPT_TIME || !std::is_base_of_v<DptFamilyTime, Codec>,
-                  "DPT 10, 11 and 19 (time and date) are configured out of this build: "
-                  "enable KNX_DPT_TIME (CONFIG_KNX_DPT_TIME=y)");
-    static_assert(KNX_FEATURE_DPT_STRING || !std::is_base_of_v<DptFamilyString, Codec>,
-                  "DPT 4 and 16 (character and string) are configured out of this build: "
-                  "enable KNX_DPT_STRING (CONFIG_KNX_DPT_STRING=y)");
-    static_assert(KNX_FEATURE_DPT_COLOUR || !std::is_base_of_v<DptFamilyColour, Codec>,
-                  "DPT 232, 242 to 244 and 249 to 254 (colour) are configured out of this build: "
-                  "enable KNX_DPT_COLOUR (CONFIG_KNX_DPT_COLOUR=y)");
-    static_assert(KNX_FEATURE_DPT_ACCESS || !std::is_base_of_v<DptFamilyAccess, Codec>,
-                  "DPT 15 (access identification) is configured out of this build: "
-                  "enable KNX_DPT_ACCESS (CONFIG_KNX_DPT_ACCESS=y)");
     static_assert(DptCodec<Codec>, "a datapoint codec needs Value, kFormat, encode() and decode(); see dpt.hpp");
     static_assert(Codec::kFormat.bits() != 0u, "a datapoint codec's kFormat needs the width on the bus");
 
@@ -525,7 +460,7 @@ struct Dpt3 {
  * 
  * 8 bits: ASCII character (ISO-8859-1)
  */
-struct Dpt4 : DptFamilyString {
+struct Dpt4 {
     using Value = char;
     static constexpr DptFormat kFormat{8, DptNumeric::Unsigned};
     static util::Result<size_t> encode(char value, std::span<uint8_t> data);
@@ -575,7 +510,7 @@ struct Dpt8 {
  * Day: 0 = no day, 1 = Monday … 7 = Sunday; hour 0…23, minutes 0…59,
  * seconds 0…59. Reserved bits are sent as 0 and ignored on reception.
  */
-struct Dpt10 : DptFamilyTime {
+struct Dpt10 {
     static constexpr DptFormat kFormat{24};
     using Value = Dpt10Value;
 
@@ -592,7 +527,7 @@ struct Dpt10 : DptFamilyTime {
  * Day: 1-31, Month: 1-12, Year: 0-99 (century rule of 03_07_02 §3.12:
  * 90…99 = 1990…1999, 0…89 = 2000…2089; see Dpt11Value::fullYear()).
  */
-struct Dpt11 : DptFamilyTime {
+struct Dpt11 {
     static constexpr DptFormat kFormat{24};
     using Value = Dpt11Value;
 
@@ -611,7 +546,7 @@ struct Dpt11 : DptFamilyTime {
  * non-zero minutes or seconds is rejected. The six reserved bits of the last
  * octet must be 0 (Note 15: "Receivers shall check these bits to be 0").
  */
-struct Dpt19 : DptFamilyTime {
+struct Dpt19 {
     static constexpr DptFormat kFormat{64};
     using Value = Dpt19Value;
 
@@ -664,7 +599,7 @@ struct Dpt14 : DptFamilyFloat {
  * 14 octets A112 (03_07_02 §3.17): up to 14 characters, unused trailing
  * octets set to NUL. A 14-character string has no terminator on the wire.
  */
-struct Dpt16 : DptFamilyString {
+struct Dpt16 {
     using Value = std::string;
     static constexpr DptFormat kFormat{112};
     static util::Result<size_t> encode(const std::string& value, std::span<uint8_t> data);
@@ -693,7 +628,7 @@ struct Dpt17 {
  * Each digit 0…9; E = detection error, P = permission, D = read direction,
  * C = encryption, Index 0…15.
  */
-struct Dpt15 : DptFamilyAccess {
+struct Dpt15 {
     static constexpr DptFormat kFormat{32};
     using Value = Dpt15Value;
 
@@ -737,7 +672,7 @@ struct Dpt20 {
  * 
  * 3 bytes: Red, Green, Blue (0-255 each)
  */
-struct Dpt232 : DptFamilyColour {
+struct Dpt232 {
     static constexpr DptFormat kFormat{24};
     using Value = Dpt232Value;
 
@@ -753,7 +688,7 @@ struct Dpt232 : DptFamilyColour {
  * 6 octets U16U16U8r6B2: x, y, brightness, then [0 0 0 0 0 0 C B] with
  * C = colour (x/y) valid and B = brightness valid.
  */
-struct Dpt242 : DptFamilyColour {
+struct Dpt242 {
     static constexpr DptFormat kFormat{48};
     using Value = Dpt242Value;
 
@@ -769,7 +704,7 @@ struct Dpt242 : DptFamilyColour {
  * (Time Period, x-axis, y-axis, Brightness) and xknx; the octet diagram in
  * the same clause is typeset ambiguously.
  */
-struct Dpt243 : DptFamilyColour {
+struct Dpt243 {
     static constexpr DptFormat kFormat{64};
     using Value = Dpt243Value;
 
@@ -783,7 +718,7 @@ struct Dpt243 : DptFamilyColour {
  * 2 octets N4B4N2N2N2N2: [CM(4) 0 0 HS1 HS0] [FP(2) DP(2) PP(2) CF(2)].
  * Reserved values (CM 10…15, FP/DP/PP/CF 3, HS bits 2/3) are rejected.
  */
-struct Dpt244 : DptFamilyColour {
+struct Dpt244 {
     static constexpr DptFormat kFormat{16};
     using Value = Dpt244Value;
 
@@ -928,7 +863,7 @@ struct Dpt238 {
 };
 
 /// DPT 249.600 DPT_Brightness_Colour_Temperature_Transition.
-struct Dpt249 : DptFamilyColour {
+struct Dpt249 {
     using Value = Dpt249Value;
     static constexpr DptFormat kFormat{48};
     static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
@@ -936,7 +871,7 @@ struct Dpt249 : DptFamilyColour {
 };
 
 /// DPT 250.600 DPT_Brightness_Colour_Temperature_Control.
-struct Dpt250 : DptFamilyColour {
+struct Dpt250 {
     using Value = Dpt250Value;
     static constexpr DptFormat kFormat{24};
     static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
@@ -944,7 +879,7 @@ struct Dpt250 : DptFamilyColour {
 };
 
 /// DPT 251.600 DPT_Colour_RGBW.
-struct Dpt251 : DptFamilyColour {
+struct Dpt251 {
     using Value = Dpt251Value;
     static constexpr DptFormat kFormat{48};
     static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
@@ -952,7 +887,7 @@ struct Dpt251 : DptFamilyColour {
 };
 
 /// DPT 252.600 DPT_Relative_Control_RGBW.
-struct Dpt252 : DptFamilyColour {
+struct Dpt252 {
     using Value = Dpt252Value;
     static constexpr DptFormat kFormat{40};
     static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
@@ -960,7 +895,7 @@ struct Dpt252 : DptFamilyColour {
 };
 
 /// DPT 253.600 DPT_Relative_Control_xyY.
-struct Dpt253 : DptFamilyColour {
+struct Dpt253 {
     using Value = Dpt253Value;
     static constexpr DptFormat kFormat{32};
     static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
@@ -968,7 +903,7 @@ struct Dpt253 : DptFamilyColour {
 };
 
 /// DPT 254.600 DPT_Relative_Control_RGB.
-struct Dpt254 : DptFamilyColour {
+struct Dpt254 {
     using Value = Dpt254Value;
     static constexpr DptFormat kFormat{24};
     static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
@@ -995,19 +930,6 @@ using symbol = DptType<codecType, mainNumber, subNumber>;
 #undef KNX_DPT_CATALOG_ENTRY
 
 } // namespace dpt
-
-/// Widest value of the catalogue in this build, in octets.
-consteval uint8_t maxCatalogPayloadOctets()
-{
-    uint8_t widest = 0;
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainNumber, subNumber, codecType, shortName, description) \
-    if (dptCodecEnabled<codecType> && codecType::kFormat.octets() > widest) {                   \
-        widest = codecType::kFormat.octets();                                                   \
-    }
-#include "knx/application/dpt_catalog.inc"
-#undef KNX_DPT_CATALOG_ENTRY
-    return widest;
-}
 
 #if KNX_FEATURE_DPT_CATALOGUE
 /**

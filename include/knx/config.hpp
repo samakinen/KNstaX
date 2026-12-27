@@ -420,26 +420,6 @@ constexpr uint16_t RESTART_PROCESS_TIME_S = CONFIG_KNX_RESTART_PROCESS_TIME_S;
 #else
 #  define KNX_FEATURE_DPT_FLOAT 0
 #endif
-#if defined(CONFIG_KNX_DPT_TIME)
-#  define KNX_FEATURE_DPT_TIME 1
-#else
-#  define KNX_FEATURE_DPT_TIME 0
-#endif
-#if defined(CONFIG_KNX_DPT_STRING)
-#  define KNX_FEATURE_DPT_STRING 1
-#else
-#  define KNX_FEATURE_DPT_STRING 0
-#endif
-#if defined(CONFIG_KNX_DPT_COLOUR)
-#  define KNX_FEATURE_DPT_COLOUR 1
-#else
-#  define KNX_FEATURE_DPT_COLOUR 0
-#endif
-#if defined(CONFIG_KNX_DPT_ACCESS)
-#  define KNX_FEATURE_DPT_ACCESS 1
-#else
-#  define KNX_FEATURE_DPT_ACCESS 0
-#endif
 #if defined(CONFIG_KNX_ENABLE_DPT_CATALOGUE)
 #  define KNX_FEATURE_DPT_CATALOGUE 1
 #else

@@ -67,11 +67,6 @@ enum class PublishDecision {
 /// Octets of one group object value on their way between tasks.
 using RawValueBuffer = util::FixedVector<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES>;
 
-// The bound covers the catalogue. A product's own wider type is refused where
-// the product names it (PortSpec).
-static_assert(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES >= maxCatalogPayloadOctets(),
-              "MAX_GROUP_OBJECT_PAYLOAD_BYTES is too small for the widest catalog DPT");
-
 /**
  * @brief KNX group object communication flags.
  *
@@ -312,15 +307,15 @@ public:
      * @brief The current value as @p DptT, e.g. `object.get<dpt::Temperature>()`.
      *
      * NotInitialized before the object has a value, InvalidParameter when the
-     * object is of another main type (sub-types share a codec, so any of the
-     * same main number will do).
+     * object is of another type. The general type of the main number (sub 0,
+     * e.g. dpt::Unsigned8) reads the octets of all its sub-types.
      *
      * @thread_safety Owner-context only; do not call concurrently with mutation.
      */
     template <DatapointType DptT>
     util::Result<typename DptT::value_type> get() const
     {
-        if (dptId().main != DptT::id.main) {
+        if (!isOfType(DptT::id)) {
             return util::ErrorCode::InvalidParameter;
         }
         if (!isValid()) {
@@ -334,7 +329,7 @@ public:
     template <DatapointType DptT>
     util::Result<void> set(const typename DptT::value_type& value)
     {
-        if (dptId().main != DptT::id.main) {
+        if (!isOfType(DptT::id)) {
             return util::ErrorCode::InvalidParameter;
         }
         std::array<uint8_t, DptT::format.octets()> octets{};
@@ -345,13 +340,18 @@ public:
         return setRawValue(std::span<const uint8_t>(octets).first(encoded.value()));
     }
 
+    /// Whether @p id is the object's datapoint type, or its main type in general.
+    bool isOfType(DptId id) const noexcept
+    {
+        return id == dptId() || id == DptId{dptId().main};
+    }
+
     /// Whether a value of @p octets octets is one of the object's datapoint
     /// type: exactly the type's width, or up to the maximum if it is unknown.
     bool takesOctets(size_t octets) const noexcept;
 
-    /// Set the value as it goes on the bus. A size that is not the datapoint
-    /// type's (takesOctets()) is refused: BufferTooSmall when it is longer,
-    /// InvalidParameter when it is shorter.
+    /// Set the value as it goes on the bus. SizeMismatch when it is not the
+    /// size of the datapoint type; see takesOctets().
     /// @thread_safety Owner-context only.
     util::Result<void> setRawValue(std::span<const uint8_t> octets) { return storeValue(octets); }
 

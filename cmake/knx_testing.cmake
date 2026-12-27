@@ -39,13 +39,12 @@ function(knx_add_test name)
     # prefix, or the group KNX_ENABLE_ stripped: COUPLER, SECURITY,
     # GO_DIAGNOSTICS, FUNCTION_PROPERTIES, PROPERTY_EXT, MEMORY_EXT,
     # NETWORK_PARAMETER, REFERENCE_OBJECTS, PRODUCT_INTERFACE_OBJECTS, NETIP,
-    # DPT_FLOAT, DPT_TIME, DPT_STRING, DPT_COLOUR, DPT_ACCESS, DPT_CATALOGUE) the test cannot run without. A feature that is
+    # DPT_FLOAT, DPT_CATALOGUE) the test cannot run without. A feature that is
     # off is absent from the build, so the test is not registered at all; the
     # reason goes to knx_tests_not_registered.txt in the build directory and to
     # the configure log, so a profile's gaps are listed rather than silent.
     foreach(feature IN LISTS arg_NEEDS)
-        if(feature STREQUAL "DPT_FLOAT" OR feature STREQUAL "DPT_TIME" OR feature STREQUAL "DPT_STRING"
-           OR feature STREQUAL "DPT_COLOUR" OR feature STREQUAL "DPT_ACCESS")
+        if(feature STREQUAL "DPT_FLOAT")
             set(_knx_symbol "CONFIG_KNX_${feature}")
         elseif(feature STREQUAL "NETIP")
             set(_knx_symbol "CONFIG_KNX_BUILD_NETIP")

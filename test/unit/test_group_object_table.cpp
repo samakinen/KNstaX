@@ -811,11 +811,12 @@ void test_GroupObjectTable_StaticDatapointTypes() {
     // The typed accessors want the object's main type and a value to read.
     TEST_ASSERT_TRUE(solo.get<dpt::Percent>().error() == util::ErrorCode::NotInitialized);
     TEST_ASSERT_TRUE(solo.set<dpt::Switch>(true).error() == util::ErrorCode::InvalidParameter);
-    TEST_ASSERT_TRUE(solo.set<dpt::AngleUnsigned>(7).isOk());  // the same main type
+    TEST_ASSERT_TRUE(solo.set<dpt::AngleUnsigned>(7).error() == util::ErrorCode::InvalidParameter);
+    TEST_ASSERT_TRUE(solo.set<dpt::Unsigned8>(7).isOk());  // the main type in general
     TEST_ASSERT_TRUE(solo.get<dpt::Switch>().error() == util::ErrorCode::InvalidParameter);
     TEST_ASSERT_EQUAL_UINT8(7u, solo.get<dpt::Percent>().value());
     const uint8_t tooLong[2] = {1, 2};
-    TEST_ASSERT_TRUE(solo.setRawValue(tooLong).error() == util::ErrorCode::BufferTooSmall);
+    TEST_ASSERT_TRUE(solo.setRawValue(tooLong).error() == util::ErrorCode::SizeMismatch);
 }
 
 // A product lends the memory for its objects. It is used as it is, cleared of

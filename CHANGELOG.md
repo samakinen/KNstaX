@@ -145,8 +145,17 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - ESP32 parts with one timer per group drive it at register level (with an
   ESP-IDF that names the count, such as 6.1; the driver is used otherwise).
 
+- A value of another size than the datapoint type's is always
+  `ErrorCode::SizeMismatch`; a longer one was `InvalidParameter` and a shorter
+  one `DecodeFailed`.
+- `GroupObject::get<>()` and `set<>()` take the object's own datapoint type or
+  its main type in general, and refuse another sub-type.
+
 ### Removed
 
+- `KNX_DPT_TIME`, `KNX_DPT_STRING`, `KNX_DPT_COLOUR` and `KNX_DPT_ACCESS`: a
+  type that a product does not name costs nothing, so there was nothing to
+  switch off. `KNX_DPT_FLOAT` stays.
 - `DeviceObject::setDescription()` and `getDescription()`: no property read it.
 - The old ESP32 TPUART backend. The new TP-UART2 backend has no ESP-IDF UART
   HAL.

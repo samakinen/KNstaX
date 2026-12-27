@@ -386,7 +386,7 @@ util::Result<void> GroupRuntime::transmitOnSendingAddress(GroupObjectIndex objec
 
     const auto* object = groupObject(objectIndex);
     if (object != nullptr && !object->takesOctets(data.size())) {
-        return util::ErrorCode::InvalidParameter;
+        return util::ErrorCode::SizeMismatch;
     }
     const auto options = object != nullptr ? object->sendOptions() : GroupSendOptions{};
     const auto sent = (kind == MessageKind::GroupValueResponse)

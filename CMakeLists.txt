@@ -588,7 +588,8 @@ else()
         # Tests without a label run only in the full suite.
 
         knx_add_test(test_types SOURCES test/unit/test_types.cpp LABELS unit)
-        knx_add_test(test_dpt NEEDS DPT_CATALOGUE DPT_FLOAT DPT_TIME DPT_STRING DPT_COLOUR DPT_ACCESS SOURCES test/unit/test_dpt.cpp LABELS unit)
+        knx_add_test(test_dpt NEEDS DPT_CATALOGUE DPT_FLOAT SOURCES test/unit/test_dpt.cpp LABELS unit)
+        knx_add_test(test_dpt_fields NEEDS DPT_FLOAT SOURCES test/unit/test_dpt_fields.cpp LABELS unit)
         knx_add_test(test_telegram_rate_limiter SOURCES test/unit/test_telegram_rate_limiter.cpp)
         knx_add_test(test_group_object_transmit_policy NEEDS DPT_FLOAT SOURCES test/unit/test_group_object_transmit_policy.cpp)
         knx_add_test(test_group_object_flags SOURCES test/unit/test_group_object_flags.cpp LABELS unit)
@@ -1033,12 +1034,12 @@ else()
         knx_add_test(test_filter_table_load_control NEEDS COUPLER SOURCES test/unit/test_filter_table_load_control.cpp LABELS unit)
 
         # Datapoint types
-        knx_add_test(test_dpt2_3_4 NEEDS DPT_STRING SOURCES test/unit/test_dpt2_3_4.cpp)
+        knx_add_test(test_dpt2_3_4 SOURCES test/unit/test_dpt2_3_4.cpp)
         knx_add_test(test_dpt6_7_8 SOURCES test/unit/test_dpt6_7_8.cpp)
-        knx_add_test(test_dpt10_11_19 NEEDS DPT_TIME SOURCES test/unit/test_dpt10_11_19.cpp)
+        knx_add_test(test_dpt10_11_19 SOURCES test/unit/test_dpt10_11_19.cpp)
         knx_add_test(test_dpt12_13_14 NEEDS DPT_FLOAT SOURCES test/unit/test_dpt12_13_14.cpp)
-        knx_add_test(test_dpt16_17 NEEDS DPT_STRING SOURCES test/unit/test_dpt16_17.cpp)
-        knx_add_test(test_dpt_extended NEEDS DPT_ACCESS DPT_COLOUR SOURCES test/unit/test_dpt_extended.cpp)
+        knx_add_test(test_dpt16_17 SOURCES test/unit/test_dpt16_17.cpp)
+        knx_add_test(test_dpt_extended SOURCES test/unit/test_dpt_extended.cpp)
 
         knx_add_test(test_error_injection NEEDS DPT_FLOAT SOURCES test/unit/test_error_injection.cpp)
         knx_add_test(test_protocol_conformance SOURCES test/integration/test_protocol_conformance.cpp)
@@ -1048,7 +1049,7 @@ else()
         knx_add_test(test_netip_socket_wait SOURCES test/unit/test_netip_socket_wait.cpp LABELS unit TIMEOUT 20)
         # BAU on-wire golden tests
         knx_add_test(test_bau_onwire NEEDS SECURITY SOURCES test/integration/test_bau_onwire.cpp LABELS integration)
-        knx_add_test(test_dpt_onwire NEEDS DPT_CATALOGUE DPT_FLOAT DPT_TIME DPT_STRING DPT_COLOUR DPT_ACCESS
+        knx_add_test(test_dpt_onwire NEEDS DPT_CATALOGUE DPT_FLOAT
             SOURCES test/integration/test_dpt_onwire.cpp LABELS integration)
         # Configuration set before BusAccessUnit::init(): factory default vs restored state
         knx_add_test(test_bau_preinit_configuration NEEDS SECURITY SOURCES test/integration/test_bau_preinit_configuration.cpp

@@ -184,17 +184,9 @@ void test_descriptor_reflects_flags_and_width(void) {
 // --- Footprint -------------------------------------------------------------
 
 void test_group_object_footprint_stays_bounded(void) {
-    // A device with dozens of communication objects pays sizeof(GroupObject)
-    // for each one, and the object holds two payload buffers. Sizing those for
-    // a 254-octet extended APDU cost ~500 bytes per object of RAM that a 1- or
-    // 2-byte datapoint never uses. This guard exists so that regression cannot
-    // creep back in unnoticed.
-    TEST_ASSERT_TRUE(sizeof(GroupObject) <= 320);
-
-    // And the bound must still cover every datapoint the stack claims to
-    // support — the two constraints pull in opposite directions, so both are
-    // asserted together.
-    TEST_ASSERT_TRUE(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES >= maxCatalogPayloadOctets());
+    // A device pays this for each of its objects, in RAM. The value itself is
+    // in the store, at the width of the datapoint type.
+    TEST_ASSERT_TRUE(sizeof(GroupObject) <= 4u * sizeof(void*));
 }
 
 void test_oversized_payload_is_rejected_not_truncated(void) {
@@ -208,7 +200,7 @@ void test_oversized_payload_is_rejected_not_truncated(void) {
     std::array<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES + 1> tooBig{};
     const auto res = go.receiveValue(tooBig, GroupObject::ValueSource::Write);
     TEST_ASSERT_TRUE(res.isError());
-    TEST_ASSERT_EQUAL(static_cast<int>(util::ErrorCode::BufferTooSmall),
+    TEST_ASSERT_EQUAL(static_cast<int>(util::ErrorCode::SizeMismatch),
                       static_cast<int>(res.error()));
     TEST_ASSERT_FALSE(go.isValid());
 }

@@ -654,31 +654,6 @@ menu "KNX Stack Configuration"
                 when this is off. Off also keeps floating point arithmetic out
                 of the image where the group object code allows it.
 
-        config KNX_DPT_TIME
-            bool "Time and date datapoint types (DPT 10, 11, 19)"
-            default y
-            help
-                DPT 10 (time of day), DPT 11 (date) and DPT 19 (date and time).
-
-        config KNX_DPT_STRING
-            bool "String datapoint types (DPT 4, 16)"
-            default y
-            help
-                DPT 4 (character) and DPT 16 (14-octet string).
-
-        config KNX_DPT_COLOUR
-            bool "Colour datapoint types (DPT 232, 242 to 244, 249 to 254)"
-            default y
-            help
-                RGB, xyY, RGBW and tunable white, their transitions and
-                relative control, and the converter status (DPT 244).
-
-        config KNX_DPT_ACCESS
-            bool "Access identification datapoint type (DPT 15)"
-            default y
-            help
-                DPT 15, the access identification code.
-
         config KNX_ENABLE_DPT_CATALOGUE
             bool "Datapoint type catalogue (names and lookup table)"
             default y

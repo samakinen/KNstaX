@@ -9,6 +9,7 @@
 #include "knx/application/dpt.hpp"
 #include "knx/constants.hpp"
 #include "knx/util/bit_ops.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -71,6 +72,56 @@ constexpr unsigned flag(bool set, unsigned bit) { return set ? 1u << bit : 0u; }
 constexpr bool bitOf(uint8_t value, unsigned bit) { return ((value >> bit) & 1u) != 0u; }
 
 } // namespace
+
+namespace dpt_detail {
+
+void putBits(uint8_t* data, unsigned position, unsigned width, uint32_t value)
+{
+    // Octet by octet, least significant bits first.
+    for (unsigned end = position + width; end > position;) {
+        const unsigned shift = 7u - (end - 1u) % 8u;
+        const unsigned count = std::min(8u - shift, end - position);
+        const unsigned mask = ((1u << count) - 1u) << shift;
+        uint8_t& target = data[(end - 1u) / 8u];
+        target = static_cast<uint8_t>((target & ~mask) | ((value << shift) & mask));
+        value >>= count;
+        end -= count;
+    }
+}
+
+uint32_t getBits(const uint8_t* data, unsigned position, unsigned width)
+{
+    uint32_t value = 0;
+    for (const unsigned end = position + width; position < end;) {
+        const unsigned count = std::min(8u - position % 8u, end - position);
+        const unsigned shift = 8u - position % 8u - count;
+        value = (value << count) | ((data[position / 8u] >> shift) & ((1u << count) - 1u));
+        position += count;
+    }
+    return value;
+}
+
+#if KNX_FEATURE_DPT_FLOAT
+bool float16Bits(float value, uint32_t& bits)
+{
+    std::array<uint8_t, 2> octets{};
+    if (Dpt9::encode(value, octets).isError()) {
+        return false;
+    }
+    bits = bits::makeWord(octets[0], octets[1]);
+    return true;
+}
+
+float float16Value(uint32_t bits)
+{
+    float value = 0.0f;
+    const std::array<uint8_t, 2> octets{octet(bits >> 8), octet(bits)};
+    (void)Dpt9::decode(octets, value);  // every 16-bit pattern is a value
+    return value;
+}
+#endif  // KNX_FEATURE_DPT_FLOAT
+
+} // namespace dpt_detail
 
 #if KNX_FEATURE_DPT_CATALOGUE
 namespace {
@@ -228,7 +279,6 @@ util::Result<void> Dpt3::decode(std::span<const uint8_t> data, Value& value) {
     return util::Result<void>::ok();
 }
 
-#if KNX_FEATURE_DPT_STRING
 // DPT 4 - Character (ASCII 8-bit)
 util::Result<size_t> Dpt4::encode(char value, std::span<uint8_t> data) {
     return writeArray(std::array<uint8_t, 1>{static_cast<uint8_t>(value)}, data);
@@ -242,7 +292,6 @@ util::Result<void> Dpt4::decode(std::span<const uint8_t> data, char& value) {
     return util::Result<void>::ok();
 }
 
-#endif  // KNX_FEATURE_DPT_STRING
 // DPT 6 - 8-bit signed (-128 to 127)
 util::Result<size_t> Dpt6::encode(int8_t value, std::span<uint8_t> data) {
     return writeArray(std::array<uint8_t, 1>{static_cast<uint8_t>(value)}, data);
@@ -283,7 +332,6 @@ util::Result<void> Dpt8::decode(std::span<const uint8_t> data, int16_t& value) {
     return util::Result<void>::ok();
 }
 
-#if KNX_FEATURE_DPT_TIME
 // DPT 10 - Time of Day
 util::Result<size_t> Dpt10::encode(const Value& time, std::span<uint8_t> data) {
     return encode(time.dayOfWeek, time.hour, time.minute, time.second, data);
@@ -487,7 +535,6 @@ util::Result<void> Dpt19::decode(std::span<const uint8_t> data, Value& datetime)
     return util::Result<void>::ok();
 }
 
-#endif  // KNX_FEATURE_DPT_TIME
 // DPT 12 - 32-bit Unsigned (big-endian)
 util::Result<size_t> Dpt12::encode(uint32_t value, std::span<uint8_t> data) {
     return writeDword(value, data);
@@ -534,7 +581,6 @@ util::Result<void> Dpt14::decode(std::span<const uint8_t> data, float& value) {
 }
 
 #endif  // KNX_FEATURE_DPT_FLOAT
-#if KNX_FEATURE_DPT_STRING
 // DPT 16 - String, 14 octets (03_07_02 §3.17): "The length is fixed to 14
 // octets ... If the string to be transmitted is smaller then 14 octets, unused
 // trailing octets in the character string shall be set to NULL (00h)."
@@ -578,7 +624,6 @@ util::Result<void> Dpt16::decode(std::span<const uint8_t> data, std::string& val
     return util::Result<void>::ok();
 }
 
-#endif  // KNX_FEATURE_DPT_STRING
 // DPT 17.001 - Scene Number, r2U6 (03_07_02 §3.18)
 util::Result<size_t> Dpt17::encode(uint8_t sceneNumber, std::span<uint8_t> data) {
     if (sceneNumber > 63) {
@@ -600,7 +645,6 @@ util::Result<void> Dpt17::decode(std::span<const uint8_t> data, Value& scene) {
     return util::Result<void>::ok();
 }
 
-#if KNX_FEATURE_DPT_ACCESS
 // DPT 15.000 - DPT_Access_Data, U4U4U4U4U4U4B4N4 (03_07_02 §3.16)
 // [D6 D5] [D4 D3] [D2 D1] [E P D C | Index]
 namespace {
@@ -662,7 +706,6 @@ util::Result<void> Dpt15::decode(std::span<const uint8_t> data, Value& access) {
     return util::Result<void>::ok();
 }
 
-#endif  // KNX_FEATURE_DPT_ACCESS
 // DPT 18 - Scene Control (1 byte)
 util::Result<size_t> Dpt18::encode(const Value& scene, std::span<uint8_t> data) {
     return encode(scene.sceneNumber, scene.learn, data);
@@ -716,7 +759,6 @@ util::Result<void> Dpt20::decode(std::span<const uint8_t> data, Mode& mode) {
     return util::Result<void>::ok();
 }
 
-#if KNX_FEATURE_DPT_COLOUR
 // DPT 232 - RGB Color (3 bytes)
 util::Result<size_t> Dpt232::encode(const Value& color, std::span<uint8_t> data) {
     return encode(color.red, color.green, color.blue, data);
@@ -857,7 +899,6 @@ util::Result<void> Dpt244::decode(std::span<const uint8_t> data, Value& status) 
     status = decoded;
     return util::Result<void>::ok();
 }
-#endif  // KNX_FEATURE_DPT_COLOUR
 
 // ─── Enumerations and sets of bits ───────────────────────────────────────────
 
@@ -1151,7 +1192,6 @@ util::Result<void> Dpt255::decode(std::span<const uint8_t> data, Value& value)
 }
 #endif  // KNX_FEATURE_DPT_FLOAT
 
-#if KNX_FEATURE_DPT_COLOUR
 // DPT 249.600, U16U16U8r5B3
 util::Result<size_t> Dpt249::encode(const Value& value, std::span<uint8_t> data)
 {
@@ -1319,7 +1359,6 @@ util::Result<void> Dpt254::decode(std::span<const uint8_t> data, Value& value)
     getSteps(data, {&value.red, &value.green, &value.blue});
     return util::Result<void>::ok();
 }
-#endif  // KNX_FEATURE_DPT_COLOUR
 
 } // namespace application
 } // namespace knx

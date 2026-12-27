@@ -381,8 +381,7 @@ util::Result<void> GroupObject::storeValue(std::span<const uint8_t> data)
     if (!takesOctets(data.size())) {
         KNX_LOGD(TAG, "Group object 0x%04X refuses a value of %u octets", _address.raw,
                  static_cast<unsigned>(data.size()));
-        return data.size() > groupObjectValueBytes(dpt().format) ? util::ErrorCode::BufferTooSmall
-                                                                 : util::ErrorCode::InvalidParameter;
+        return util::ErrorCode::SizeMismatch;
     }
     const DptFormat format = dpt().format;
     uint8_t* const value = _store->_pool.data() + _valueOffset;
