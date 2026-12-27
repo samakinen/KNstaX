@@ -12,7 +12,7 @@
 
 using namespace knx;
 using namespace knx::physical;
-using Clock = std::chrono::high_resolution_clock;
+using Clock = std::chrono::steady_clock;
 
 namespace {
 
