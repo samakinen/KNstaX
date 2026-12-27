@@ -10,10 +10,16 @@
  * first: DPT 249 is U16U16U8r5B3. A type is declared the same way, and the
  * declaration is its codec:
  *
- *     struct Blind { Scaling height{}; bool valid{false}; };
- *     using BlindCodec = DptFields<Blind, Field<&Blind::height, 8>,
- *                                  Reserved<7>, Field<&Blind::valid, 1>>;
- *     using MyBlind = DptType<BlindCodec, 60001, 1>;
+ *     struct Blind {
+ *         value::Scaling height{};
+ *         bool valid{false};
+ *         using Layout = DptFields<Blind, Field<&Blind::height, 8>, Reserved<7>, Flag<&Blind::valid>>;
+ *     };
+ *     using MyBlind = DptType<Blind::Layout, 60001, 1>;
+ *
+ * A struct whose fields depend on each other also has `bool normalise()`: it
+ * clears what the other fields declare void, and returns false for a value that
+ * is not allowed. It runs on what is sent (a copy) and on what is received.
  *
  * dptNotation() gives the formula back, which is how test_dpt_layout compares
  * every type with the standard's.
@@ -30,7 +36,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -129,19 +137,6 @@ inline constexpr bool isDptScaled = false;
 template <typename Raw, uint32_t Num, uint32_t Den>
 inline constexpr bool isDptScaled<DptScaled<Raw, Num, Den>> = true;
 
-/// DPT 5.001: 0…255 is 0…100 %.
-using Scaling = DptScaled<uint8_t, 100, 255>;
-/// DPT 5.003: 0…255 is 0…360°.
-using Angle = DptScaled<uint8_t, 360, 255>;
-/// DPT 8.010: 0.01 %.
-using PercentHundredths = DptScaled<int16_t, 1, 100>;
-/// DPT 7.003 and 7.004: a time in ms, in steps of 10 or 100 ms.
-using Time10Ms = DptScaled<uint16_t, 10>;
-using Time100Ms = DptScaled<uint16_t, 100>;
-/// DPT 8.003 and 8.004: a time difference in ms, in steps of 10 or 100 ms.
-using DeltaTime10Ms = DptScaled<int16_t, 10>;
-using DeltaTime100Ms = DptScaled<int16_t, 100>;
-
 // ─── Bits ────────────────────────────────────────────────────────────────────
 
 namespace dpt_detail {
@@ -151,7 +146,50 @@ namespace dpt_detail {
 void putBits(uint8_t* data, unsigned position, unsigned width, uint32_t value);
 uint32_t getBits(const uint8_t* data, unsigned position, unsigned width);
 
-/// The 16 bits of a DPT 9 value; false if it has none.
+/// @p text, and NULs up to @p octets.
+void putText(uint8_t* data, unsigned octets, std::string_view text);
+/// The length of the text in @p octets octets, up to the first NUL.
+unsigned textLength(const uint8_t* data, unsigned octets);
+/// The most of @p text that fits in @p octets without cutting a UTF-8 character.
+size_t utf8Length(std::string_view text, size_t octets);
+
+/// 03/07/02 §3.10, M E E E E M…M: 0.01 · mantissa · 2^exponent, the mantissa in
+/// two's complement with its sign first. 7FFFh is "invalid data", here NaN.
+inline constexpr uint32_t kFloat16Invalid = 0x7FFFu;
+
+/// The 16 bits of a DPT 9 value; nothing if it has none. For constants: at run
+/// time call float16Bits(), which is in the library once.
+constexpr std::optional<uint32_t> float16Encoded(float value)
+{
+    if (value != value) {
+        return kFloat16Invalid;
+    }
+    // Each exponent's mantissa is rounded once, from the value itself: rounding
+    // the previous exponent's already-rounded mantissa again (halving it) can
+    // land one step off the nearest code.
+    double steps = static_cast<double>(value) * 100.0;
+    for (uint32_t exponent = 0; exponent <= 15u; ++exponent, steps /= 2.0) {
+        if (!(steps > -2048.5 && steps < 2047.5)) {
+            continue;
+        }
+        const auto mantissa = static_cast<int32_t>(steps < 0.0 ? steps - 0.5 : steps + 0.5);
+        const uint32_t bits =
+            (mantissa < 0 ? 0x8000u : 0u) | (exponent << 11) | (static_cast<uint32_t>(mantissa) & 0x07FFu);
+        // The only finite value that rounds onto 7FFFh lies above the range.
+        return bits != kFloat16Invalid ? std::optional<uint32_t>(bits) : std::nullopt;
+    }
+    return std::nullopt;
+}
+constexpr float float16Decoded(uint32_t bits)
+{
+    if (bits == kFloat16Invalid) {
+        return std::numeric_limits<float>::quiet_NaN();
+    }
+    const auto mantissa = static_cast<int32_t>(bits & 0x07FFu) - ((bits & 0x8000u) != 0u ? 2048 : 0);
+    // Divided by 100, not multiplied by 0.01f: the division is correctly
+    // rounded, so 0.3 reads back as the 0.3f of the source.
+    return static_cast<float>(mantissa * (int32_t{1} << ((bits >> 11) & 0x0Fu))) / 100.0f;
+}
 bool float16Bits(float value, uint32_t& bits);
 float float16Value(uint32_t bits);
 
@@ -181,7 +219,8 @@ constexpr char notationLetter()
     }
 }
 
-/// A formula under construction; neighbouring reserved bits and flags add up.
+/// A formula under construction; neighbouring reserved bits, flags and
+/// characters add up.
 struct Notation {
     std::array<char, 160> text{};
     size_t length{0};
@@ -190,7 +229,7 @@ struct Notation {
 
     constexpr void add(char kind, unsigned width)
     {
-        if (kind == letter && (kind == 'r' || kind == 'B')) {
+        if (kind == letter && (kind == 'r' || kind == 'B' || kind == 'A')) {
             bits += width;
             return;
         }
@@ -236,7 +275,7 @@ struct Field {
     static constexpr unsigned kBits = Bits;
     static constexpr bool kFloat = std::is_floating_point_v<type>;
 
-    static_assert(Bits >= 1u && Bits <= 32u);
+    static_assert((Bits >= 1u && Bits <= 32u) || Bits == 64u);
     static_assert(!std::is_same_v<type, bool> || Bits == 1u, "a flag is one bit");
     static_assert(!kFloat || Bits == 16u || Bits == 32u, "a float is 16 or 32 bits");
     static_assert(kFloat || Bits <= sizeof(type) * 8u, "the member is too narrow for the field");
@@ -261,17 +300,24 @@ struct Field {
             if (!inRange(number)) {
                 return false;
             }
+            if constexpr (Bits == 64u) {
+                dpt_detail::putBits(data, position, 32u, static_cast<uint32_t>(static_cast<uint64_t>(number) >> 32));
+                dpt_detail::putBits(data, position + 32u, 32u, static_cast<uint32_t>(number));
+                return true;
+            }
             bits = static_cast<uint32_t>(number);
         }
-        dpt_detail::putBits(data, position, Bits, bits);
+        dpt_detail::putBits(data, position, Bits < 32u ? Bits : 32u, bits);
         return true;
     }
 
     template <typename V>
     static bool get(const uint8_t* data, unsigned position, V& value)
     {
-        const uint32_t bits = dpt_detail::getBits(data, position, Bits);
-        if constexpr (kFloat) {
+        const uint32_t bits = dpt_detail::getBits(data, position, Bits < 32u ? Bits : 32u);
+        if constexpr (Bits == 64u) {
+            value.*Member = static_cast<type>((uint64_t{bits} << 32) | dpt_detail::getBits(data, position + 32u, 32u));
+        } else if constexpr (kFloat) {
             if constexpr (Bits == 16u) {
                 value.*Member = dpt_detail::float16Value(bits);
             } else {
@@ -320,11 +366,123 @@ private:
 
     static constexpr bool inRange(int64_t number)
     {
-        constexpr bool isSigned = std::is_signed_v<number_type> && !std::is_same_v<type, char>;
-        constexpr int64_t lowest = isSigned ? -(int64_t{1} << (Bits - 1u)) : 0;
-        constexpr int64_t highest = (int64_t{1} << (isSigned ? Bits - 1u : Bits)) - 1;
-        return number >= (Min > lowest ? Min : lowest) && number <= (Max < highest ? Max : highest);
+        if constexpr (Bits == 64u) {
+            static_assert(std::is_signed_v<number_type>, "no type has an unsigned number of 64 bits");
+            return number >= Min && number <= Max;
+        } else {
+            constexpr bool isSigned = std::is_signed_v<number_type> && !std::is_same_v<type, char>;
+            constexpr int64_t lowest = isSigned ? -(int64_t{1} << (Bits - 1u)) : 0;
+            constexpr int64_t highest = (int64_t{1} << (isSigned ? Bits - 1u : Bits)) - 1;
+            return number >= (Min > lowest ? Min : lowest) && number <= (Max < highest ? Max : highest);
+        }
     }
+};
+
+/// One flag.
+template <auto Member>
+using Flag = Field<Member, 1u>;
+
+/// @p Inner under another letter of the standard's notation.
+template <char Letter, typename Inner>
+struct FieldAs : Inner {
+    static constexpr void notation(dpt_detail::Notation& out) { out.add(Letter, Inner::kBits); }
+};
+/// @p Bits flags kept as a number, bit 0 the least significant.
+template <auto Member, unsigned Bits>
+using Mask = FieldAs<'B', Field<Member, Bits>>;
+/// An enumeration kept as a number, as another document or field gives its values.
+template <auto Member, unsigned Bits, int64_t Max = std::numeric_limits<int64_t>::max()>
+using Code = FieldAs<'N', Field<Member, Bits, 0, Max>>;
+
+/// A number of which the bus carries the distance from @p Base.
+template <auto Member, unsigned Bits, uint32_t Base>
+struct OffsetField {
+    using type = typename dpt_detail::MemberOf<Member>::type;
+    static constexpr unsigned kBits = Bits;
+    template <typename V>
+    static bool put(const V& value, uint8_t* data, unsigned position)
+    {
+        const uint32_t number = value.*Member;
+        if (number < Base || ((number - Base) >> Bits) != 0u) {
+            return false;
+        }
+        dpt_detail::putBits(data, position, Bits, number - Base);
+        return true;
+    }
+    template <typename V>
+    static bool get(const uint8_t* data, unsigned position, V& value)
+    {
+        value.*Member = static_cast<type>(Base + dpt_detail::getBits(data, position, Bits));
+        return true;
+    }
+    static constexpr void notation(dpt_detail::Notation& out) { out.add('U', Bits); }
+};
+
+/// A number as @p Digits decimal digits of four bits.
+template <auto Member, unsigned Digits>
+struct DigitsField {
+    static constexpr unsigned kBits = Digits * 4u;
+    template <typename V>
+    static bool put(const V& value, uint8_t* data, unsigned position)
+    {
+        uint32_t number = value.*Member;
+        for (unsigned end = position + kBits; end > position; end -= 4u) {
+            dpt_detail::putBits(data, end - 4u, 4u, number % 10u);
+            number /= 10u;
+        }
+        return number == 0u;
+    }
+    template <typename V>
+    static bool get(const uint8_t* data, unsigned position, V& value)
+    {
+        uint32_t number = 0;
+        for (const unsigned end = position + kBits; position < end; position += 4u) {
+            const uint32_t digit = dpt_detail::getBits(data, position, 4u);
+            if (digit > 9u) {
+                return false;
+            }
+            number = number * 10u + digit;
+        }
+        value.*Member = number;
+        return true;
+    }
+    static constexpr void notation(dpt_detail::Notation& out)
+    {
+        for (unsigned i = 0; i < Digits; ++i) {
+            out.add('U', 4u);
+        }
+    }
+};
+
+/// A value::Text in @p Octets octets, NULs after its end. @p Ascii: characters
+/// above 7Fh are not sent; received ones are passed on.
+template <auto Member, unsigned Octets, bool Ascii = false>
+struct TextField {
+    using type = typename dpt_detail::MemberOf<Member>::type;
+    static constexpr unsigned kBits = Octets * 8u;
+    static_assert(type::kCapacity <= Octets);
+    template <typename V>
+    static bool put(const V& value, uint8_t* data, unsigned position)
+    {
+        const std::string_view text = value.*Member;
+        if constexpr (Ascii) {
+            for (const char c : text) {
+                if ((static_cast<uint8_t>(c) & 0x80u) != 0u) {
+                    return false;
+                }
+            }
+        }
+        dpt_detail::putText(data + position / 8u, Octets, text);
+        return true;
+    }
+    template <typename V>
+    static bool get(const uint8_t* data, unsigned position, V& value)
+    {
+        const uint8_t* const text = data + position / 8u;
+        value.*Member = type(std::string_view(reinterpret_cast<const char*>(text), dpt_detail::textLength(text, Octets)));
+        return true;
+    }
+    static constexpr void notation(dpt_detail::Notation& out) { out.add('A', kBits); }
 };
 
 /// A flag that is 0 on the bus when the member is true ("0 = valid").
@@ -469,23 +627,43 @@ struct DptFields : dpt_detail::FamilyOf<Fields...> {
 
     static bool put(const Value& value, uint8_t* data, unsigned position)
     {
+        if constexpr (kNormalised) {
+            Value normalised = value;
+            return normalised.normalise() && putFields(normalised, data, position);
+        } else {
+            return putFields(value, data, position);
+        }
+    }
+
+    static bool get(const uint8_t* data, unsigned position, Value& value)
+    {
+        const bool ok = ([&] {
+            const bool fieldOk = Fields::get(data, position, value);
+            position += Fields::kBits;
+            return fieldOk;
+        }() && ...);
+        if constexpr (kNormalised) {
+            return ok && value.normalise();
+        } else {
+            return ok;
+        }
+    }
+
+    static constexpr void notation(dpt_detail::Notation& out) { (Fields::notation(out), ...); }
+
+private:
+    static constexpr bool kNormalised = requires(Value& value) {
+        { value.normalise() } -> std::same_as<bool>;
+    };
+
+    static bool putFields(const Value& value, uint8_t* data, unsigned position)
+    {
         return ([&] {
             const bool ok = Fields::put(value, data, position);
             position += Fields::kBits;
             return ok;
         }() && ...);
     }
-
-    static bool get(const uint8_t* data, unsigned position, Value& value)
-    {
-        return ([&] {
-            const bool ok = Fields::get(data, position, value);
-            position += Fields::kBits;
-            return ok;
-        }() && ...);
-    }
-
-    static constexpr void notation(dpt_detail::Notation& out) { (Fields::notation(out), ...); }
 };
 
 /// The layout of a DptFields codec as 03/07/02 writes it, e.g. "U16U16U8r5B3".
@@ -507,6 +685,7 @@ private:
     using Fields = DptFields<Holder, Field<&Holder::value, Bits, Min, Max>>;
 
 public:
+    static constexpr bool kFloat = std::is_floating_point_v<T>;
     using Value = T;
     static constexpr unsigned kBits = Bits;
     static constexpr DptFormat kFormat{static_cast<uint16_t>(Bits), Numeric};
@@ -524,13 +703,31 @@ public:
         }
         return result;
     }
+    static bool put(const Value& value, uint8_t* data, unsigned position)
+    {
+        return Fields::put(Holder{value}, data, position);
+    }
+    static bool get(const uint8_t* data, unsigned position, Value& value)
+    {
+        Holder holder;
+        const bool ok = Fields::get(data, position, holder);
+        value = holder.value;
+        return ok;
+    }
     static constexpr void notation(dpt_detail::Notation& out) { Fields::notation(out); }
 };
 
-/// An enumeration. Values above @p Max are reserved by the type and refused.
-template <typename E, unsigned Bits = 8, int64_t Max = std::numeric_limits<int64_t>::max()>
-    requires std::is_enum_v<E>
-struct DptEnum : DptSingle<E, Bits, DptNumeric::None, 0, Max> {};
+/// The enumeration of @p Last, its highest value. Higher ones are reserved by
+/// the type and refused.
+template <auto Last, unsigned Bits = 8>
+    requires std::is_enum_v<decltype(Last)>
+struct DptEnum : DptSingle<decltype(Last), Bits, DptNumeric::None, 0, static_cast<int64_t>(Last)> {};
+
+/// @p Bits flags kept as a number, bit 0 the least significant.
+template <typename T, unsigned Bits = sizeof(T) * 8u>
+struct DptMask : DptSingle<T, Bits> {
+    static constexpr void notation(dpt_detail::Notation& out) { out.add('B', Bits); }
+};
 
 /// A DptScaled number.
 template <typename T>

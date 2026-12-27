@@ -117,17 +117,17 @@ enum class ThermostatPort : uint16_t {
 using SetpointPort = StateInOutPort<ThermostatPort::Setpoint,
                                     "setpoint_temperature",
                                     "Setpoint temperature",
-                                    dpt::Temperature,
+                                    dpt::ValueTemp,
                                     true>;
 using MeasuredTemperaturePort = StatePort<ThermostatPort::MeasuredTemperature,
                                           "measured_temperature",
                                           "Measured temperature",
-                                          dpt::Temperature,
+                                          dpt::ValueTemp,
                                           false>;
 using HvacModePort = StateInOutPort<ThermostatPort::HvacMode,
                                     "hvac_mode",
                                     "HVAC mode",
-                                    dpt::HvacMode,
+                                    dpt::HVACMode,
                                     true>;
 
 constexpr auto kThermostatDefinition =
@@ -235,7 +235,7 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
 {
     float setpoint = 20.0f;
     float measuredTemperature = 21.5f;
-    Dpt20Mode hvacMode = Dpt20Mode::Auto;
+    application::value::HVACMode hvacMode = application::value::HVACMode::Auto;
 
     auto bindings = EndpointBindings<decltype(kThermostatDefinition)>{}
                         .onStateWrite<ThermostatPort::Setpoint>([&](float value) {
@@ -244,7 +244,7 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
                         .provideState<ThermostatPort::MeasuredTemperature>([&]() {
                             return measuredTemperature;
                         })
-                        .onCommand<ThermostatPort::HvacMode>([&](Dpt20Mode value) {
+                        .onCommand<ThermostatPort::HvacMode>([&](application::value::HVACMode value) {
                             hvacMode = value;
                         });
 
@@ -271,7 +271,7 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
     inboundSetpoint.destination = GroupAddress(3, 0, 1);
     inboundSetpoint.destinationType = AddressType::Group;
     inboundSetpoint.ackRequested = false;
-    const auto setpointPayload = encodePayload<application::dpt::Temperature>(23.5f);
+    const auto setpointPayload = encodePayload<application::dpt::ValueTemp>(23.5f);
     inboundSetpoint.setTpdu(protocol::TPCI::UnnumberedData,
                             APCIService::GroupValueWrite,
                             std::span<const uint8_t>(setpointPayload));
@@ -284,13 +284,13 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
     inboundHvac.destination = GroupAddress(3, 0, 3);
     inboundHvac.destinationType = AddressType::Group;
     inboundHvac.ackRequested = false;
-    const auto hvacPayload = encodePayload<application::dpt::HvacMode>(Dpt20Mode::Comfort);
+    const auto hvacPayload = encodePayload<application::dpt::HVACMode>(application::value::HVACMode::Comfort);
     inboundHvac.setTpdu(protocol::TPCI::UnnumberedData,
                         APCIService::GroupValueWrite,
                         std::span<const uint8_t>(hvacPayload));
     const auto inboundHvacRaw = encodeTp1Frame(inboundHvac);
     physicalRaw->injectFrame(inboundHvacRaw);
-    TEST_ASSERT_TRUE(pumpRuntimeUntil(runtime, [&]() { return hvacMode == Dpt20Mode::Comfort; }));
+    TEST_ASSERT_TRUE(pumpRuntimeUntil(runtime, [&]() { return hvacMode == application::value::HVACMode::Comfort; }));
 
     datalink::LDataFrame inboundRead;
     inboundRead.source = IndividualAddress(1, 1, 8);
@@ -309,7 +309,7 @@ void test_product_runtime_thermostat_derives_read_response_and_state_updates_whe
                            static_cast<unsigned int>(response.apci().service()));
     TEST_ASSERT_FALSE(response.payload().empty());
 
-    const auto decodedTemperature = application::dpt::Temperature::decode(response.payload());
+    const auto decodedTemperature = application::dpt::ValueTemp::decode(response.payload());
     TEST_ASSERT_TRUE(decodedTemperature.isOk());
     TEST_ASSERT_TRUE(std::fabs(decodedTemperature.value() - measuredTemperature) < 0.2f);
 

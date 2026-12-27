@@ -55,17 +55,17 @@ enum class ExportThermostatPort : uint16_t {
 using ExportSetpointPort = StateInOutPort<ExportThermostatPort::Setpoint,
                                           "setpoint_temperature",
                                           "Setpoint temperature",
-                                          dpt::Temperature,
+                                          dpt::ValueTemp,
                                           true>;
 using ExportMeasuredTemperaturePort = StatePort<ExportThermostatPort::MeasuredTemperature,
                                                 "measured_temperature",
                                                 "Measured temperature",
-                                                dpt::Temperature,
+                                                dpt::ValueTemp,
                                                 false>;
 using ExportHvacModePort = StateInOutPort<ExportThermostatPort::HvacMode,
                                           "hvac_mode",
                                           "HVAC mode",
-                                          dpt::HvacMode,
+                                          dpt::HVACMode,
                                           true>;
 
 constexpr auto kExportThermostatDefinition =

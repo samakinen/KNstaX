@@ -229,7 +229,7 @@ void setUp(void) {
     TEST_ASSERT_TRUE(device->init(kDevice).isOk());
 
     device->deviceObject().setSerialNumber(kSerial);
-    TEST_ASSERT_TRUE(device->addGroupObject(kSecuredGroup, application::dpt::Bool::descriptor,
+    TEST_ASSERT_TRUE(device->addGroupObject(kSecuredGroup, application::dpt::Bit::descriptor,
                                             true, true, true, true).isValid());
 
     // The state ETS leaves behind after a secure download: Tool Key and group

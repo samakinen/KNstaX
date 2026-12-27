@@ -149,7 +149,7 @@ void setUp(void) {
     // Create group objects via BAU
     TEST_ASSERT_EQUAL_UINT16(0,
                              bauUnit->addGroupObject(GroupAddress(5, 3, 7),
-                                                     application::dpt::Bool::descriptor,
+                                                     application::dpt::Bit::descriptor,
                                                      true,
                                                      true,
                                                      false,
@@ -158,7 +158,7 @@ void setUp(void) {
 
     TEST_ASSERT_EQUAL_UINT16(1,
                              bauUnit->addGroupObject(GroupAddress(1, 2, 3),
-                                                     application::dpt::Bool::descriptor,
+                                                     application::dpt::Bit::descriptor,
                                                      true,
                                                      true,
                                                      false,
@@ -252,7 +252,7 @@ void test_e2e_group_write_ack(void) {
 
     // Group object updated
     TEST_ASSERT_TRUE(bauUnit->isGroupObjectValid(knx::GroupObjectIndex(0)));
-    auto objValue = bauUnit->groupObject(knx::GroupObjectIndex(0))->get<application::dpt::Bool>();
+    auto objValue = bauUnit->groupObject(knx::GroupObjectIndex(0))->get<application::dpt::Bit>();
     TEST_ASSERT_TRUE(objValue.isOk());
     TEST_ASSERT_TRUE(objValue.value());
 }
@@ -263,7 +263,7 @@ void test_e2e_group_read_ack(void) {
     GroupAddress ga(1, 2, 3);
 
     // Pre-set a value in the group object
-    TEST_ASSERT_TRUE(bauUnit->groupObject(knx::GroupObjectIndex(1))->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauUnit->groupObject(knx::GroupObjectIndex(1))->set<application::dpt::Bit>(true).isOk());
 
     datalink::LDataFrame tx;
     tx.source = IndividualAddress(1, 1, 77);
@@ -1307,7 +1307,7 @@ void test_e2e_bau_request_group_object_value(void) {
     drainSentFrames();
     GroupAddress ga(6, 1, 2);
     knx::GroupObjectIndex idx = bauUnit->addGroupObject(
-        ga, /*dpt=*/application::dpt::Bool::descriptor, /*readable=*/true, /*writable=*/false, /*transmit=*/false, /*receivable=*/true);
+        ga, /*dpt=*/application::dpt::Bit::descriptor, /*readable=*/true, /*writable=*/false, /*transmit=*/false, /*receivable=*/true);
     TEST_ASSERT_TRUE(idx.isValid());
 
     TEST_ASSERT_TRUE(bauUnit->requestGroupObjectValue(idx).isOk());
@@ -1323,7 +1323,7 @@ void test_e2e_bau_request_group_object_value_by_address(void) {
     drainSentFrames();
     GroupAddress ga(7, 2, 1);
     knx::GroupObjectIndex idx = bauUnit->addGroupObject(
-        ga, /*dpt=*/application::dpt::Bool::descriptor, /*readable=*/true, /*writable=*/false, /*transmit=*/false, /*receivable=*/true);
+        ga, /*dpt=*/application::dpt::Bit::descriptor, /*readable=*/true, /*writable=*/false, /*transmit=*/false, /*receivable=*/true);
     TEST_ASSERT_TRUE(idx.isValid());
 
     TEST_ASSERT_TRUE(bauUnit->requestGroupValue(ga).isOk());
@@ -1339,7 +1339,7 @@ void test_e2e_bau_begin_request_group_object_value_by_address(void) {
     drainSentFrames();
     GroupAddress ga(7, 4, 1);
     knx::GroupObjectIndex idx = bauUnit->addGroupObject(
-        ga, /*dpt=*/application::dpt::Bool::descriptor, /*readable=*/true, /*writable=*/false, /*transmit=*/false, /*receivable=*/true);
+        ga, /*dpt=*/application::dpt::Bit::descriptor, /*readable=*/true, /*writable=*/false, /*transmit=*/false, /*receivable=*/true);
     TEST_ASSERT_TRUE(idx.isValid());
 
     TEST_ASSERT_TRUE(bauUnit->beginRequestGroupValue(ga).isOk());
@@ -1379,7 +1379,7 @@ void test_e2e_bau_observes_auto_group_value_response_outcome(void) {
     physicalLayer->queueSendResult(knx::util::ErrorCode::Timeout);
     physicalLayer->queueSendResult(knx::util::ErrorCode::Success);
 
-    TEST_ASSERT_TRUE(bauUnit->groupObject(knx::GroupObjectIndex(1))->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauUnit->groupObject(knx::GroupObjectIndex(1))->set<application::dpt::Bit>(true).isOk());
 
     physicalLayer->injectFrame(raw);
 
@@ -1421,7 +1421,7 @@ void test_e2e_bau_deferred_auto_group_value_response_progression(void) {
     physicalLayer->queueSendResult(knx::util::ErrorCode::Timeout);
     physicalLayer->queueSendResult(knx::util::ErrorCode::Success);
 
-    TEST_ASSERT_TRUE(bauUnit->groupObject(knx::GroupObjectIndex(1))->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauUnit->groupObject(knx::GroupObjectIndex(1))->set<application::dpt::Bit>(true).isOk());
 
     physicalLayer->injectFrame(raw);
 
@@ -1460,7 +1460,7 @@ void test_e2e_bau_deferred_auto_group_value_response_progression(void) {
 }
 
 void test_e2e_bau_group_object_runtime_bridge_supports_scene_number(void) {
-    const application::Dpt17Value original{42u};
+    const application::value::SceneNumber original{42u};
 
     TEST_ASSERT_TRUE(bauUnit->groupObject(knx::GroupObjectIndex(2))->set<application::dpt::SceneNumber>(original).isOk());
 
@@ -1468,7 +1468,7 @@ void test_e2e_bau_group_object_runtime_bridge_supports_scene_number(void) {
     TEST_ASSERT_TRUE(valueResult.isOk());
 
     const auto& decoded = valueResult.value();
-    TEST_ASSERT_EQUAL_UINT8(original.sceneNumber, decoded.sceneNumber);
+    TEST_ASSERT_TRUE(decoded == original);
 }
 
 int run_all_knx_stack_e2e_tests(void) {

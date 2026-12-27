@@ -15,6 +15,7 @@
 #include <type_traits>
 
 using namespace knx::application;
+using namespace knx::application::value;
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -50,15 +51,15 @@ using EverythingFields =
 static_assert(!std::is_convertible_v<int, Scaling>);
 static_assert(!std::is_convertible_v<Scaling, int>);
 static_assert(!std::is_constructible_v<Scaling, uint8_t>);
-static_assert(!std::is_convertible_v<Time10Ms, Time100Ms>);
-static_assert(sizeof(Scaling) == 1u && sizeof(Time100Ms) == 2u);
+static_assert(!std::is_convertible_v<TimePeriod10Ms, TimePeriod100Ms>);
+static_assert(sizeof(Scaling) == 1u && sizeof(TimePeriod100Ms) == 2u);
 
 static_assert(Scaling::of(50).raw() == 128u);
 static_assert(Scaling::of(100).raw() == 255u);
 static_assert(Scaling::of(0.4f).raw() == 1u);
 static_assert(Angle::of(180).raw() == 128u);
-static_assert(PercentHundredths::of(-12.5f).raw() == -1250);
-static_assert(Time100Ms::of(1500).raw() == 15u);
+static_assert(PercentV16::of(-12.5f).raw() == -1250);
+static_assert(TimePeriod100Ms::of(1500).raw() == 15u);
 
 } // namespace
 
@@ -149,7 +150,7 @@ void test_fields_refuse_what_is_out_of_range(void)
 
 void test_single_values(void)
 {
-    using Three = DptEnum<Colour, 2, 2>;
+    using Three = DptEnum<Colour::Blue, 2>;
     std::array<uint8_t, 2> octets{};
     TEST_ASSERT_EQUAL_STRING("N2", dptNotation<Three>().data());
     TEST_ASSERT_TRUE(Three::encode(Colour::Blue, octets).isOk());

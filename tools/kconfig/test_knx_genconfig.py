@@ -231,7 +231,8 @@ def test_capacities_per_profile():
                     MAX_GROUP_OBJECT_PAYLOAD_BYTES=14, SEND_PIPELINE_DEPTH=4, PENDING_ACTION_CAPACITY=16,
                     CALLBACK_CAPTURE_BYTES=8, MEMORY_REGIONS=4, AUTHORIZED_PARTNERS=1, TRANSPORT_CONNECTIONS=1)
     assert _capacities('full') == full
-    assert _capacities('host-test') == full
+    # The tests cover the widest datapoint type.
+    assert _capacities('host-test') == dict(full, MAX_GROUP_OBJECT_PAYLOAD_BYTES=86)
     assert _capacities('tp1-small') == small
     # host-small has the coupler, whose Filter Table is a fifth memory region.
     assert _capacities('host-small') == dict(small, CALLBACK_CAPTURE_BYTES=0, MEMORY_REGIONS=5)

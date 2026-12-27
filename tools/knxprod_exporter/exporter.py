@@ -70,7 +70,7 @@ def export_product_json_to_kaenx(json_obj) -> str:
         ET.SubElement(co, 'DisplayName').text = c.get('displayName', '')
         ET.SubElement(co, 'DefaultAddressEncoded').text = str(c.get('defaultAddress', ''))
         if 'dpt_main' in c:
-            ET.SubElement(co, 'DPT').text = f"{c.get('dpt_main')}" + (f".{c.get('dpt_sub')}" if c.get('dpt_sub') not in (None, 0) else '')
+            ET.SubElement(co, 'DPT').text = f"{c.get('dpt_main')}" + (f".{c.get('dpt_sub')}" if c.get('dpt_sub') is not None else '')
         else:
             dpt = c.get('dpt')
             if isinstance(dpt, dict) and 'main' in dpt:
@@ -203,7 +203,7 @@ def _check_object_views(cos, views):
         if 'dpt_main' in view:
             if int(view['payloadBits']) != int(co['payloadBits']):
                 raise ValueError(
-                    f"object view of port {port} ({co.get('key')}) shows DPT {view['dpt_main']}.{view.get('dpt_sub', 0)}, "
+                    f"object view of port {port} ({co.get('key')}) shows {_dpt_id(view['dpt_main'], view.get('dpt_sub'))}, "
                     f"which is not the size of the port's DPT {co['dpt_main']}")
         by_port.setdefault(port, []).append(view)
     for port, port_views in by_port.items():
@@ -497,10 +497,10 @@ def _dpt_id(dpt_main: int, dpt_sub) -> str:
 
     A specific sub-type uses 'DPST-<main>-<sub>' (the 'DPST' prefix marks it as
     a sub-type; the sub number is NOT zero-padded, e.g. DPST-9-1 not DPST-9-001).
-    A sub of 0/None means "generic main type", referenced as bare 'DPT-<main>'.
+    No sub means "generic main type", referenced as bare 'DPT-<main>'.
     Emitting any other form (e.g. DPT-9-001, or DPST for a non-existent sub) makes
     importers fall back to the generic main type or reject the product outright."""
-    if not dpt_sub:  # 0 or None → generic main type
+    if dpt_sub is None:  # not 0: 14.000, 15.000 and 16.000 are types
         return f'DPT-{dpt_main}'
     return f'DPST-{dpt_main}-{dpt_sub}'
 
@@ -627,7 +627,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
     seen_dpts: dict[tuple, None] = {}
     dpt_bits: dict[int, int] = {}
     for item in [*cos, *(view for view in object_views if 'dpt_main' in view)]:
-        main, sub, bits = int(item['dpt_main']), int(item.get('dpt_sub', 0)), int(item['payloadBits'])
+        main, sub, bits = int(item['dpt_main']), item.get('dpt_sub'), int(item['payloadBits'])
         if dpt_bits.setdefault(main, bits) != bits:
             raise ValueError(f'DPT {main} is used with {dpt_bits[main]} and with {bits} bits')
         seen_dpts[(main, sub)] = None
@@ -652,7 +652,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
         dt.set('SizeInBit', str(dpt_bits[main]))
         # A sub of 0 means the main type is referenced generically (DPT-<main>);
         # it has no DatapointSubtype element of its own.
-        real_subs = sorted(s for s in by_main[main] if s)
+        real_subs = sorted(s for s in by_main[main] if s is not None)
         # DatapointSubtypes is optional, but must hold at least one
         # DatapointSubtype when present — omit it for generic-only mains.
         if not real_subs:
@@ -909,7 +909,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
         co.set('Priority', _com_object_priority(int(c.get('priority', 3))))
 
         # DatapointType reference → must match an Id defined in MasterData/DatapointTypes
-        co.set('DatapointType', _dpt_id(int(c['dpt_main']), int(c.get('dpt_sub', 0))))
+        co.set('DatapointType', _dpt_id(int(c['dpt_main']), c.get('dpt_sub')))
 
         # 'None' is the schema default, so leave the attribute off entirely
         # rather than writing it out on every object of a plain device.
@@ -939,7 +939,7 @@ def export_product_json_to_knxprod(json_obj, master_data: bool = True) -> str:
             cref.set('Priority', co.get('Priority'))
             cref.set('ObjectSize', co.get('ObjectSize'))
             if view is not None and 'dpt_main' in view:
-                cref.set('DatapointType', _dpt_id(int(view['dpt_main']), int(view.get('dpt_sub', 0))))
+                cref.set('DatapointType', _dpt_id(int(view['dpt_main']), view.get('dpt_sub')))
             elif co.get('DatapointType') is not None:
                 cref.set('DatapointType', co.get('DatapointType'))
             if co.get('SecurityRequired') is not None:

@@ -9,6 +9,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Added
 
+- **The complete datapoint type catalogue**: all 475 types of 03/07/02 and ETS.
+  New are, among others, the HVAC types 200 to 224, the metering and
+  date-stamped types 256 to 284, forecasts (273, 274), the HSV and HSVW colours,
+  and texts of variable length (24.001, 28.001, 267.001). A test compares each
+  layout and name with the standard's.
 - **Bare-metal Cortex-M** without an RTOS or a crypto library
   (`KNX_PLATFORM=baremetal`, `CooperativePlatform`), with a reference port for
   the GD32F103 in `ports/gd32f1`.
@@ -144,7 +149,18 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - Property reads are refused below the access level the profile requires.
 - ESP32 parts with one timer per group drive it at register level (with an
   ESP-IDF that names the count, such as 6.1; the driver is used otherwise).
-
+- **Datapoint types have the standard's names**, and there is one of each:
+  `dpt::Temperature` is `dpt::ValueTemp`, `dpt::Percent` is `dpt::Scaling`,
+  `dpt::Bool` is 1.002 and no longer DPT 1 in general (`dpt::Bit`). Their values
+  are in namespace `value`: `Dpt251Value` is `value::ColourRGBW`, `Dpt20Mode` is
+  `value::HVACMode`.
+- Percentages, angles and other numbers that are scaled on the bus are types of
+  their own (`value::Scaling::of(50)`), also inside colours and positions; modes
+  are enumerations and status octets are structs of flags.
+- Texts are `value::Text<N>`, stored in place, instead of `std::string`. One that
+  is too long is cut.
+- A `DptId` without a sub number has `kAnySub`, not 0: 14.000, 15.000 and 16.000
+  are types, and were exported to ETS as "any DPT 14".
 - A value of another size than the datapoint type's is always
   `ErrorCode::SizeMismatch`; a longer one was `InvalidParameter` and a shorter
   one `DecodeFailed`.
@@ -153,6 +169,8 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Removed
 
+- `percentToScaling()` and `scalingToPercent()`, the overloads of `encode()` and
+  `decode()` that took a value's parts, and `constants::dpt`.
 - `KNX_DPT_TIME`, `KNX_DPT_STRING`, `KNX_DPT_COLOUR` and `KNX_DPT_ACCESS`: a
   type that a product does not name costs nothing, so there was nothing to
   switch off. `KNX_DPT_FLOAT` stays.
@@ -168,8 +186,8 @@ change the API, and **Changed** and **Removed** say what to do about it.
 ### Fixed
 
 - `dpt::Percent` (DPT 5.001) was described as 0 to 100. It is the octet on the
-  bus, where 255 is 100 %; a product that published 100 showed 39 %. Use the
-  new `percentToScaling()` and `scalingToPercent()`.
+  bus, where 255 is 100 %; a product that published 100 showed 39 %. It is now
+  `dpt::Scaling` with a value in per cent.
 - **A small value of a one-octet type is sent in an octet of its own.** A value
   below 64 of DPT 5, 20, 21 and other 8-bit types went out in the short form
   that belongs to types of up to 6 bits, and receivers that check the length,

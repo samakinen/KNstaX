@@ -125,7 +125,7 @@ void test_value_field_type_tracks_dpt_width(void) {
 
     GroupObjectConfig dimming{};
     dimming.address = GroupAddress(1, 1, 2);
-    dimming.dpt = dpt::Dimming::descriptor;  // DPT 3 → 4 bit → code 3
+    dimming.dpt = dpt::ControlDimming::descriptor;  // DPT 3 → 4 bit → code 3
     dimming.flags = flags;
     TEST_ASSERT_EQUAL(3u, GroupObject(dimming).valueFieldType());
 
@@ -137,7 +137,7 @@ void test_value_field_type_tracks_dpt_width(void) {
 
     GroupObjectConfig counter{};
     counter.address = GroupAddress(1, 1, 4);
-    counter.dpt = dpt::Counter16::descriptor;  // DPT 7 → 2 octets → code 8
+    counter.dpt = dpt::Value2Ucount::descriptor;  // DPT 7 → 2 octets → code 8
     counter.flags = flags;
     TEST_ASSERT_EQUAL(8u, GroupObject(counter).valueFieldType());
 }
@@ -153,7 +153,7 @@ void test_descriptor_reflects_flags_and_width(void) {
 
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 3);
-    config.dpt = dpt::Counter16::descriptor;  // 2 octets → Value Field Type 8
+    config.dpt = dpt::Value2Ucount::descriptor;  // 2 octets → Value Field Type 8
     config.flags = flags;
     GroupObject go(config);
 

@@ -13,13 +13,16 @@
 namespace knx {
 namespace application {
 
-/// How the octets of a value read as a number, for the send-on-change threshold.
+/// How the octets of a value read as a number, for the send-on-change threshold,
+/// and whether they may be fewer than the width.
 enum class DptNumeric : uint8_t {
     None = 0,  ///< Not a number: any difference is a change.
     Unsigned,  ///< Big-endian, 1…64 bits.
     Signed,    ///< Big-endian two's complement, whole octets, up to 64 bits.
     Float16,   ///< DPT 9.
     Float32,   ///< IEEE 754 single precision.
+    VariableText,  ///< Not a number: text of any length up to the width, ended by a NUL.
+    DateTimeText,  ///< The same after the eight octets of a DPT 19 value.
 };
 
 /**
@@ -48,6 +51,13 @@ public:
     }
     /// Width in whole octets, a value of less than an octet taking one.
     constexpr uint8_t octets() const { return _octets; }
+    /// Fewest octets of a value: octets(), unless the type ends in a text of
+    /// variable length.
+    constexpr uint8_t minOctets() const
+    {
+        return numeric() == DptNumeric::VariableText ? 1u : numeric() == DptNumeric::DateTimeText ? 9u : _octets;
+    }
+    constexpr bool isVariable() const { return minOctets() != _octets; }
     constexpr DptNumeric numeric() const { return static_cast<DptNumeric>(_kind >> 4); }
 
     constexpr bool operator==(const DptFormat&) const = default;

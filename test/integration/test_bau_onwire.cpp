@@ -492,7 +492,7 @@ void test_bau_incoming_group_value_write_reaches_seventeen_objects_on_one_addres
     std::vector<uint16_t> expected;
     for (size_t i = 0; i < kObjects; ++i) {
         const knx::GroupObjectIndex idx = bauInstance->addGroupObject(GroupAddress(0, 1, 0),
-                                                                       application::dpt::Bool::descriptor,
+                                                                       application::dpt::Bit::descriptor,
                                                                        false, true, false, true);
         TEST_ASSERT_TRUE(idx.isValid());
         expected.push_back(idx.value());
@@ -526,7 +526,7 @@ void test_bau_send_for_unlinked_object_is_silent_no_op(void) {
     // does: the object exists but no address/association entry refers to it
     // until a download (or bindGroupObjectToAddress) links one.
     application::GroupObjectConfig config{};
-    config.dpt = application::dpt::Bool::descriptor;
+    config.dpt = application::dpt::Bit::descriptor;
     config.flags.communication = true;
     config.flags.read = true;
     config.flags.transmit = true;
@@ -536,7 +536,7 @@ void test_bau_send_for_unlinked_object_is_silent_no_op(void) {
     TEST_ASSERT_FALSE(bauInstance->isGroupObjectLinked(idx));
     TEST_ASSERT_EQUAL_UINT32(0u, bauInstance->groupObjectAssociationCount(idx));
 
-    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bit>(true).isOk());
 
     const std::vector<uint8_t> payload{0x01};
     TEST_ASSERT_TRUE(bauInstance->sendGroupValueForObject(idx, payload).isOk());
@@ -561,13 +561,13 @@ void test_bau_send_for_unlinked_object_is_silent_no_op(void) {
 void test_bau_object_with_two_addresses_sends_once_on_its_first_association(void) {
     const GroupAddress sending(0, 1, 0);
     const GroupAddress listening(0, 2, 0);
-    const knx::GroupObjectIndex sender = bauInstance->addGroupObject(sending, application::dpt::Bool::descriptor,
+    const knx::GroupObjectIndex sender = bauInstance->addGroupObject(sending, application::dpt::Bit::descriptor,
                                                                       true, true, true, true);
     TEST_ASSERT_TRUE(sender.isValid());
     TEST_ASSERT_TRUE(bauInstance->bindGroupObjectToAddress(sender, listening).isOk());
     TEST_ASSERT_EQUAL_UINT32(2u, bauInstance->groupObjectAssociationCount(sender));
     // A second local object on the sending address, writeable.
-    const knx::GroupObjectIndex peer = bauInstance->addGroupObject(sending, application::dpt::Bool::descriptor,
+    const knx::GroupObjectIndex peer = bauInstance->addGroupObject(sending, application::dpt::Bit::descriptor,
                                                                     false, true, false, true);
     TEST_ASSERT_TRUE(peer.isValid());
 
@@ -600,14 +600,14 @@ void test_bau_incoming_group_value_read_triggers_group_value_response_onwire(voi
 
     // Add a group object with a known value so BAU can respond.
     const knx::GroupObjectIndex idx = bauInstance->addGroupObject(dest,
-                                                                  application::dpt::Bool::descriptor,
+                                                                  application::dpt::Bit::descriptor,
                                                                   true,
                                                                   true,
                                                                   true,
                                                                   true);
     TEST_ASSERT_TRUE(idx.isValid());
 
-    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bit>(true).isOk());
 
     TEST_ASSERT_TRUE(bauInstance->isGroupObjectValid(idx));
 
@@ -654,14 +654,14 @@ void test_bau_auto_group_value_response_queues_retry_aware_outcome(void) {
     TEST_ASSERT_TRUE(dest.isValid());
 
     const knx::GroupObjectIndex idx = bauInstance->addGroupObject(dest,
-                                                                  application::dpt::Bool::descriptor,
+                                                                  application::dpt::Bit::descriptor,
                                                                   true,
                                                                   true,
                                                                   true,
                                                                   true);
     TEST_ASSERT_TRUE(idx.isValid());
 
-    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bit>(true).isOk());
 
     bauInstance->transmission().setDefaultOptions(
         knx::bau::BusAccessUnit::TransmissionOptions{2u, true, true, false});
@@ -702,14 +702,14 @@ void test_bau_deferred_auto_group_value_response_requires_explicit_progression(v
     TEST_ASSERT_TRUE(dest.isValid());
 
     const knx::GroupObjectIndex idx = bauInstance->addGroupObject(dest,
-                                                                  application::dpt::Bool::descriptor,
+                                                                  application::dpt::Bit::descriptor,
                                                                   true,
                                                                   true,
                                                                   true,
                                                                   true);
     TEST_ASSERT_TRUE(idx.isValid());
 
-    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bit>(true).isOk());
 
     bauInstance->transmission().setAutoResponseMode(knx::bau::BusAccessUnit::AutoResponseMode::Deferred);
 
@@ -758,13 +758,13 @@ void test_bau_deferred_auto_group_value_response_drops_newest_when_full(void) {
 
     for (const auto& entry : entries) {
         const auto idx = bauInstance->addGroupObject(entry.address,
-                                                     application::dpt::Bool::descriptor,
+                                                     application::dpt::Bit::descriptor,
                                                      true,
                                                      true,
                                                      true,
                                                      true);
         TEST_ASSERT_TRUE(idx.isValid());
-        TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bool>(entry.value).isOk());
+        TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bit>(entry.value).isOk());
 
         {
             std::lock_guard<std::mutex> lk(gCbMutex);
@@ -811,7 +811,7 @@ void test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses(vo
 
     const GroupAddress writeDest(0, 1, 20);
     const auto writeIdx = bauInstance->addGroupObject(writeDest,
-                                                      application::dpt::Bool::descriptor,
+                                                      application::dpt::Bit::descriptor,
                                                       false,
                                                       true,
                                                       false,
@@ -891,13 +891,13 @@ void test_bau_owner_work_hint_tracks_inbound_loop_work_and_deferred_responses(vo
 
     const GroupAddress readDest(0, 1, 21);
     const auto readIdx = bauInstance->addGroupObject(readDest,
-                                                     application::dpt::Bool::descriptor,
+                                                     application::dpt::Bit::descriptor,
                                                      true,
                                                      true,
                                                      true,
                                                      true);
     TEST_ASSERT_TRUE(readIdx.isValid());
-    TEST_ASSERT_TRUE(bauInstance->groupObject(readIdx)->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauInstance->groupObject(readIdx)->set<application::dpt::Bit>(true).isOk());
 
     const std::vector<uint8_t> incomingRead = withChecksum({
         0x88,
@@ -1382,7 +1382,7 @@ void test_bau_group_key_table_survives_restart(void) {
         TEST_ASSERT_TRUE(firstBau->init(IndividualAddress(1, 1, 3)).isOk());
 
         for (const auto& address : addresses) {
-            TEST_ASSERT_TRUE(firstBau->addGroupObject(address, application::dpt::Bool::descriptor,
+            TEST_ASSERT_TRUE(firstBau->addGroupObject(address, application::dpt::Bit::descriptor,
                                                       true, true, true, true).isValid());
         }
 
@@ -1502,7 +1502,7 @@ static std::vector<std::vector<uint8_t>> collectSentFrames(size_t limit) {
 void test_bau_go_diagnostics_send_group_value_read_puts_read_on_bus(void) {
     const GroupAddress dest(0, 1, 0);
     const knx::GroupObjectIndex idx = bauInstance->addGroupObject(dest,
-                                                                  application::dpt::Bool::descriptor,
+                                                                  application::dpt::Bit::descriptor,
                                                                   true, true, true, true);
     TEST_ASSERT_TRUE(idx.isValid());
 
@@ -1532,9 +1532,9 @@ void test_bau_go_diagnostics_send_group_value_read_puts_read_on_bus(void) {
 void test_bau_go_diagnostics_numbers_objects_from_one(void) {
     const GroupAddress dest(0, 1, 0);
     const knx::GroupObjectIndex idx =
-        bauInstance->addGroupObject(dest, application::dpt::Bool::descriptor, true, true, true, true);
+        bauInstance->addGroupObject(dest, application::dpt::Bit::descriptor, true, true, true, true);
     TEST_ASSERT_EQUAL_UINT16(0u, idx.value());
-    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bool>(true).isOk());
+    TEST_ASSERT_TRUE(bauInstance->groupObject(idx)->set<application::dpt::Bit>(true).isOk());
 
     const auto sendLocalValue = [](uint8_t number) {
         return withChecksum({0x30, 0x60, 0x11, 0x0B, 0x11, 0x0A, 0x0A, 0x01, 0xD4, 0x00, 0x09, 0x00, 0x10, 0x42,
@@ -1564,8 +1564,8 @@ void test_bau_group_value_form_follows_the_datapoint_type(void) {
     const auto add = [](uint8_t sub, const application::DptDescriptor& dpt) {
         return bauInstance->addGroupObject(GroupAddress(0, 1, sub), dpt, true, true, true, true);
     };
-    const auto bit = add(0, application::dpt::Bool::descriptor);
-    const auto octet = add(1, application::dpt::Level::descriptor);
+    const auto bit = add(0, application::dpt::Bit::descriptor);
+    const auto octet = add(1, application::dpt::Value1Ucount::descriptor);
 
     const std::vector<uint8_t> one{0x01};
     TEST_ASSERT_TRUE(bauInstance->sendGroupValueForObject(bit, one).isOk());
@@ -1593,7 +1593,7 @@ void test_bau_group_value_form_follows_the_datapoint_type(void) {
 
 // §4.8.1.3.3: in the diagnostics write the client chooses, with the Selector.
 void test_bau_go_diagnostics_write_selector_chooses_the_form(void) {
-    (void)bauInstance->addGroupObject(GroupAddress(0, 1, 0), application::dpt::Level::descriptor,
+    (void)bauInstance->addGroupObject(GroupAddress(0, 1, 0), application::dpt::Value1Ucount::descriptor,
                                       true, true, true, true);
     for (const uint8_t flags : {uint8_t{0x00}, uint8_t{0x80}}) {
         physicalLayer->injectFrame(withChecksum({0x30, 0x60, 0x11, 0x0B, 0x11, 0x0A, 0x0C, 0x01, 0xD4, 0x00, 0x09,
@@ -1616,7 +1616,7 @@ void test_bau_go_diagnostics_write_selector_chooses_the_form(void) {
 // secured would be worse than refusing.
 void test_bau_go_diagnostics_refuses_secure_read_without_group_key(void) {
     const GroupAddress dest(0, 1, 0);
-    TEST_ASSERT_TRUE(bauInstance->addGroupObject(dest, application::dpt::Bool::descriptor,
+    TEST_ASSERT_TRUE(bauInstance->addGroupObject(dest, application::dpt::Bit::descriptor,
                                                  true, true, true, true).isValid());
 
     physicalLayer->injectFrame(goDiagnosticsSendReadFrame(0x03));  // auth + conf
@@ -1639,7 +1639,7 @@ void test_bau_go_diagnostics_refuses_secure_read_without_group_key(void) {
 // secured send with E_DATA_VOID.
 void test_bau_downloaded_group_key_table_becomes_usable_key(void) {
     const GroupAddress dest(0, 1, 0);
-    TEST_ASSERT_TRUE(bauInstance->addGroupObject(dest, application::dpt::Bool::descriptor,
+    TEST_ASSERT_TRUE(bauInstance->addGroupObject(dest, application::dpt::Bit::descriptor,
                                                  true, true, true, true).isValid());
     // addGroupObject put the address at TSAP 1.
     TEST_ASSERT_EQUAL_UINT16(1u, bauInstance->addressTable().findIndex(dest).value());

@@ -432,7 +432,7 @@ definition declares.
 |---|---|---|
 | Boolean command (switch on/off) | `semantics::SwitchCommand<>` | `CommandPort<Id, Key, Name, application::dpt::Switch>` |
 | Boolean state (readable) | `semantics::SwitchState<>` | `StatePort<Id, Key, Name, application::dpt::Switch>` |
-| Percentage (DPT 5.001: 0–255 is 0–100 %, see `percentToScaling()`) | `semantics::PercentCommand<>` / `semantics::PercentState<>` | — |
+| Percentage (DPT 5.001, `value::Scaling::of(50)` is 50 %) | `semantics::PercentCommand<>` / `semantics::PercentState<>` | — |
 | Temperature (DPT 9.001) | `semantics::TemperatureState<>` / `semantics::TemperatureStateInOut<>` | — |
 | HVAC mode | `semantics::HvacModeStateInOut<>` | — |
 | RGB colour | `semantics::RgbColorCommand<>` / `semantics::RgbColorState<>` | — |
@@ -440,9 +440,30 @@ definition declares.
 
 A port names its datapoint type once, and the type of the value its handlers
 and `publish<Id>()` use follows from it: `bool` for `dpt::Switch`, `float` for
-`dpt::Temperature`, `Dpt251Value` for `dpt::ColourRGBW`. The names are in
-`include/knx/application/dpt_catalog.inc`, which has every sub-type of the
-standard whose layout the stack knows.
+`dpt::ValueTemp`, `value::ColourRGBW` for `dpt::ColourRGBW`.
+
+### Finding a datapoint type
+
+Every type of the standard is there under the standard's name, without `DPT_`
+and the underscores: what ETS and the standard call `DPT_HVACMode` (20.102) is
+`dpt::HVACMode`, and its value is `value::HVACMode`. A type that no port names
+is not in the firmware. The list with numbers and units is
+`include/knx/application/dpt_catalog.inc`; the values are in
+`include/knx/application/dpt_values.hpp`.
+
+```cpp
+publish<Port::Level>(value::Scaling::of(50));               // 50 %, 80h on the bus
+publish<Port::Mode>(value::HVACMode::Comfort);
+publish<Port::Name>("Kitchen");                             // dpt::String88591
+publish<Port::Clock>({value::DayOfWeek::Monday, 12, 30, 0});  // dpt::TimeOfDay
+
+.onCommand<Port::Level>([](value::Scaling level) { setDimmer(level.to()); })  // 0…100
+```
+
+A number whose step on the bus is not its unit is a type of its own, so that
+50 % cannot be sent as 50 steps of 1/255: `of()` takes units, `to()` gives them
+back, `raw()` and `fromRaw()` are the octets. When no sub-type fits, the main
+types in general are `dpt::Unsigned8`, `dpt::Float16` and so on.
 
 ### A datapoint type the catalogue does not have
 
@@ -455,27 +476,29 @@ A sub-type with the layout of a known main type is one line:
 using MyScale = application::DptType<application::Dpt5, 5, 60001>;
 ```
 
-A layout of its own takes a codec:
+A layout of its own is a list of fields (`dpt_fields.hpp`), most significant bit
+first:
 
 ```cpp
-struct PumpStatus { uint8_t mode; uint32_t litres; };
-
-struct PumpStatusCodec {
-    using Value = PumpStatus;
-    static constexpr application::DptFormat kFormat{40};   // bits on the bus
-    static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data);
-    static util::Result<void> decode(std::span<const uint8_t> data, Value& value);
+struct PumpStatus {
+    uint8_t mode{0};
+    bool running{false};
+    uint32_t litres{0};
+    // As the standard would write it: U4r3B1U32.
+    using Layout = DptFields<PumpStatus, Field<&PumpStatus::mode, 4>, Reserved<3>,
+                             Flag<&PumpStatus::running>, Field<&PumpStatus::litres, 32>>;
 };
-using PumpStatusDpt = application::DptType<PumpStatusCodec, 60001, 1>;
+using PumpStatusDpt = application::DptType<PumpStatus::Layout, 60001, 1>;
 
 using StatusPort = StatePort<Port::Status, "status", "Status", PumpStatusDpt>;
 ```
 
 - Main and sub numbers from 60 000 are the manufacturer's (03/07/02 §1.2).
-- `encode` returns the octets written, `BufferTooSmall` when they do not fit and
-  `InvalidParameter` for a value the type cannot carry: `publish()` hands that
-  error to its caller, and a state provider's value is then not sent. `decode`
-  returns `DecodeFailed` for octets that are no value; the handler is not called.
+- A field can have a range, `Field<&PumpStatus::mode, 4, 0, 5>`. `publish()`
+  returns `InvalidParameter` for a value outside it, a state provider's value is
+  then not sent, and for such a value from the bus the handler is not called.
+- Any type with `Value`, `kFormat`, `encode()` and `decode()` is a codec too, for
+  a layout that fields cannot describe; see `dpt.hpp`.
 - For a type that is a number, name how it reads, e.g.
   `kFormat{32, DptNumeric::Signed}`: the change threshold of a transmit policy
   then works on it. Otherwise any difference counts as a change.
@@ -628,11 +651,11 @@ a DPT 1 switch, two for a DPT 9 temperature). About 16 bytes per object in all.
 
 `CONFIG_KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES` (16 by default) bounds the largest
 value, and sizes the slot of an object whose datapoint type the stack does not
-know. 16 octets covers every datapoint type in the catalogue; the widest is
-DPT 16 at 14. A build-time assertion ties the bound to the catalogue, so adding
-a wider DPT fails the build rather than failing at runtime. Raise it only for a
-product that uses group objects as opaque transport for larger blobs.
-Oversized payloads are rejected with `BufferTooSmall`, never truncated.
+know. Date-stamped and metering types are wider than that, up to 86 octets for
+DPT 284; a port whose type does not fit does not compile, and says so. A text of
+variable length (DPT 24, 28 and 267) can be as long as this bound: a longer one
+from the bus is cut, as the standard asks. Any other value of the wrong size is
+refused.
 
 ## Heap policy: lock the heap after start-up
 

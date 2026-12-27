@@ -304,10 +304,10 @@ public:
     GroupAddress getAddress() const noexcept { return _address; }
 
     /**
-     * @brief The current value as @p DptT, e.g. `object.get<dpt::Temperature>()`.
+     * @brief The current value as @p DptT, e.g. `object.get<dpt::ValueTemp>()`.
      *
      * NotInitialized before the object has a value, InvalidParameter when the
-     * object is of another type. The general type of the main number (sub 0,
+     * object is of another type. The main type in general (no sub number,
      * e.g. dpt::Unsigned8) reads the octets of all its sub-types.
      *
      * @thread_safety Owner-context only; do not call concurrently with mutation.
@@ -347,7 +347,8 @@ public:
     }
 
     /// Whether a value of @p octets octets is one of the object's datapoint
-    /// type: exactly the type's width, or up to the maximum if it is unknown.
+    /// type: exactly the type's width, up to it for a text of variable length,
+    /// or up to the maximum if the type is unknown.
     bool takesOctets(size_t octets) const noexcept;
 
     /// Set the value as it goes on the bus. SizeMismatch when it is not the

@@ -17,11 +17,10 @@
     "SecureApplicationLayer",
     "handleGroupObjectDiagnostics",
     "PropertyExtServices",
-    "Dpt9::",
-    "Dpt14::",
-    "Dpt10::",
-    "Dpt16::",
-    "Dpt232::",
-    "dptValueAsScalar"
+    "DptSingle<float",
+    "float16",
+    "value::TimeOfDay",
+    "value::Text<",
+    "value::Colour"
   ]
 }

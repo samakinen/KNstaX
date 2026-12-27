@@ -86,9 +86,9 @@ struct BoilerCodec {
 using BoilerDpt = application::DptType<BoilerCodec, 60000, 1>;   // 60000.001
 ```
 
-The catalogue types are made the same way (`dpt::Temperature` is
+The catalogue types are made the same way (`dpt::ValueTemp` is
 `DptType<Dpt9, 9, 1>`), so a product's type has no lesser status. A standard
-sub-type the catalogue does not list is one line: `DptType<Dpt9, 9, 29>`.
+sub-type newer than the catalogue is one line: `DptType<Dpt9, 9, 32>`.
 Main or sub numbers from 60 000 are the manufacturer's (03/07/02 §1.2).
 
 A port names the type once; the value type follows from it:
@@ -127,15 +127,25 @@ floating point enabled the threshold is a `double`, so the comparison itself is
 exact to 2^53. A DPT 9 value that becomes "invalid data", or valid again, always
 counts as a change; before, such a publish was suppressed.
 
-### 3.4 Types added to the catalogue
+### 3.4 The catalogue is complete
 
-Every sub-type in the standard's index (03/07/02 §2) whose main type has a
-codec, over 300 in all, and codecs for DPT 23, 25, 26, 27, 29 (64-bit energy), 30, 206, 217, 219, 221, 222, 225, 235,
-238, 249, 250, 251 (RGBW), 252, 253, 254 and 255. A codec that no port uses is
-not linked, so they cost a product nothing. DPT 24 and 28 (strings of any
-length) are left to the product, which has to choose the length. The types with a mode
-or status octet of their own (DPT 200 to 216 and similar, for HVAC systems) can
-be added in the same way when a product needs one.
+Every type of the standard (03/07/02 v02.02.01), and the later ones that ETS
+has: 475. A codec that no port uses is not linked, so they cost a product
+nothing.
+
+- **One set of names, the standard's.** `DPT_Value_Temp` is `dpt::ValueTemp`;
+  `test_dpt_layout` derives each name from the standard's and compares. The
+  value has the same name in namespace `value`: `value::HVACMode`,
+  `value::DateTime`.
+- **A type is declared as the standard writes it**, field by field, and the
+  declaration is the codec (`dpt_fields.hpp`). The same test turns every
+  declaration back into the standard's formula, such as `U16U16U8r6B2`.
+- **A number that is scaled on the bus is not a plain integer.**
+  `value::Scaling::of(50)` is 50 % and `fromRaw(50)` is 50 steps of 1/255;
+  neither happens by mistake, on its own or inside a colour.
+- **No type needs the heap.** A text is a `value::Text<14>`, stored in place.
+- DPT 200 to 205 have a status or command octet (Z8) that a receiver of a group
+  telegram cannot tell apart, so they are for interface object properties.
 
 ## 4. Interface objects
 

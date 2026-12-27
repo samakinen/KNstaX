@@ -56,17 +56,17 @@ enum class ThermostatPort : uint16_t {
 using SetpointPort = StateInOutPort<ThermostatPort::Setpoint,
                                     "setpoint_temperature",
                                     "Setpoint temperature",
-                                    dpt::Temperature,
+                                    dpt::ValueTemp,
                                     true>;
 using MeasuredTemperaturePort = StatePort<ThermostatPort::MeasuredTemperature,
                                           "measured_temperature",
                                           "Measured temperature",
-                                          dpt::Temperature,
+                                          dpt::ValueTemp,
                                           false>;
 using HvacModePort = StateInOutPort<ThermostatPort::HvacMode,
                                     "hvac_mode",
                                     "HVAC mode",
-                                    dpt::HvacMode,
+                                    dpt::HVACMode,
                                     true>;
 using HeatingOutputPort = StatePort<ThermostatPort::HeatingOutput,
                                     "heating_output",
@@ -99,7 +99,7 @@ constexpr auto kThermostatDefinition =
 static_assert(std::same_as<port_value_t<decltype(kSwitchDefinition), SwitchPort::RelayCommand>, bool>);
 static_assert(std::same_as<port_value_t<decltype(kSwitchDefinition), SwitchPort::RelayState>, bool>);
 static_assert(std::same_as<port_value_t<decltype(kThermostatDefinition), ThermostatPort::Setpoint>, float>);
-static_assert(std::same_as<port_value_t<decltype(kThermostatDefinition), ThermostatPort::HvacMode>, Dpt20Mode>);
+static_assert(std::same_as<port_value_t<decltype(kThermostatDefinition), ThermostatPort::HvacMode>, application::value::HVACMode>);
 static_assert(port_index_v<decltype(kThermostatDefinition), ThermostatPort::HeatingOutput> == 3u);
 
 void setUp(void) {}
@@ -170,7 +170,7 @@ void test_product_bindings_accept_thermostat_value_types_without_object_indices(
 
     float setpoint = 0.0f;
     float measuredTemperature = 21.5f;
-    Dpt20Mode mode = Dpt20Mode::Auto;
+    application::value::HVACMode mode = application::value::HVACMode::Auto;
 
     bindings.onStateWrite<ThermostatPort::Setpoint>([&](float value) {
                 setpoint = value;
@@ -178,7 +178,7 @@ void test_product_bindings_accept_thermostat_value_types_without_object_indices(
         .provideState<ThermostatPort::MeasuredTemperature>([&]() {
             return measuredTemperature;
         })
-        .onCommand<ThermostatPort::HvacMode>([&](Dpt20Mode newMode) {
+        .onCommand<ThermostatPort::HvacMode>([&](application::value::HVACMode newMode) {
             mode = newMode;
         });
 
@@ -189,8 +189,8 @@ void test_product_bindings_accept_thermostat_value_types_without_object_indices(
     TEST_ASSERT_TRUE(bindings.dispatchStateWrite<ThermostatPort::Setpoint>(23.5f));
     TEST_ASSERT_TRUE(std::fabs(setpoint - 23.5f) < 0.001f);
 
-    TEST_ASSERT_TRUE(bindings.dispatchCommand<ThermostatPort::HvacMode>(Dpt20Mode::Comfort));
-    TEST_ASSERT_EQUAL(static_cast<int>(Dpt20Mode::Comfort), static_cast<int>(mode));
+    TEST_ASSERT_TRUE(bindings.dispatchCommand<ThermostatPort::HvacMode>(application::value::HVACMode::Comfort));
+    TEST_ASSERT_EQUAL(static_cast<int>(application::value::HVACMode::Comfort), static_cast<int>(mode));
 
     const auto measured = bindings.readState<ThermostatPort::MeasuredTemperature>();
     TEST_ASSERT_TRUE(measured.has_value());

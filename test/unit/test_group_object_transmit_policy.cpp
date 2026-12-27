@@ -49,7 +49,7 @@ GroupObjectConfig makeConfig(DptDescriptor dpt, const GroupObjectTransmitPolicy&
 
 // Simulate a publish: store the value, decide, and (on Send) mark transmitted.
 PublishDecision publish(GroupObject& go, float value, uint32_t nowMs) {
-    (void)go.set<dpt::Temperature>(value);
+    (void)go.set<dpt::ValueTemp>(value);
     const auto decision = go.decidePublish(nowMs);
     if (decision == PublishDecision::Send) {
         go.noteTransmitted(nowMs);
@@ -58,7 +58,7 @@ PublishDecision publish(GroupObject& go, float value, uint32_t nowMs) {
 }
 
 PublishDecision publish(GroupObject& go, bool value, uint32_t nowMs) {
-    (void)go.set<dpt::Bool>(value);
+    (void)go.set<dpt::Bit>(value);
     const auto decision = go.decidePublish(nowMs);
     if (decision == PublishDecision::Send) {
         go.noteTransmitted(nowMs);
@@ -73,7 +73,7 @@ void tearDown() {}
 
 // Default policy is inert: every publish is sent, matching legacy behaviour.
 void test_default_policy_always_sends() {
-    GroupObject go(makeConfig(dpt::Temperature::descriptor, {}));
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, {}));
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 0));
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 10));   // unchanged still sends
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 21.0f, 20));
@@ -84,7 +84,7 @@ void test_on_change_threshold() {
     GroupObjectTransmitPolicy policy{};
     policy.onChangeEnabled = true;
     policy.changeThreshold = 0.5;  // 0.5 °C
-    GroupObject go(makeConfig(dpt::Temperature::descriptor, policy));
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, policy));
 
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 0));       // first always sends
     TEST_ASSERT_EQUAL(PublishDecision::Suppress, publish(go, 20.1f, 10));  // +0.1 < 0.5 → drop
@@ -98,7 +98,7 @@ void test_on_change_threshold() {
 void test_on_change_bool_any_change() {
     GroupObjectTransmitPolicy policy{};
     policy.onChangeEnabled = true;  // threshold 0 → any change
-    GroupObject go(makeConfig(dpt::Bool::descriptor, policy));
+    GroupObject go(makeConfig(dpt::Bit::descriptor, policy));
 
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, false, 0));
     TEST_ASSERT_EQUAL(PublishDecision::Suppress, publish(go, false, 10)); // unchanged
@@ -110,7 +110,7 @@ void test_on_change_bool_any_change() {
 void test_cyclic_heartbeat() {
     GroupObjectTransmitPolicy policy{};
     policy.cyclicIntervalMs = 1000;
-    GroupObject go(makeConfig(dpt::Temperature::descriptor, policy));
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, policy));
 
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 0));
     TEST_ASSERT_FALSE(go.dueForCyclic(999));    // not yet
@@ -127,12 +127,12 @@ void test_cyclic_heartbeat() {
 void test_min_interval_defers() {
     GroupObjectTransmitPolicy policy{};
     policy.minIntervalMs = 500;
-    GroupObject go(makeConfig(dpt::Temperature::descriptor, policy));
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, policy));
 
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 0));
 
     // 100 ms later — too soon.
-    (void)go.set<dpt::Temperature>(20.5f);
+    (void)go.set<dpt::ValueTemp>(20.5f);
     TEST_ASSERT_EQUAL(PublishDecision::Defer, go.decidePublish(100));
     go.setPendingSend(true);
 
@@ -152,7 +152,7 @@ void test_change_plus_cyclic() {
     policy.onChangeEnabled = true;
     policy.changeThreshold = 0.5;
     policy.cyclicIntervalMs = 1000;
-    GroupObject go(makeConfig(dpt::Temperature::descriptor, policy));
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, policy));
 
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 0));
     TEST_ASSERT_EQUAL(PublishDecision::Suppress, publish(go, 20.1f, 100)); // no change → drop
@@ -163,7 +163,7 @@ void test_change_plus_cyclic() {
 // later policy be set without allocating: what a product that locks the heap
 // after start needs.
 void test_reserved_policy_stays_inert_and_setting_it_does_not_allocate() {
-    GroupObject go(makeConfig(dpt::Temperature::descriptor, {}));
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, {}));
     TEST_ASSERT_TRUE(go.reserveTransmitPolicy().isOk());
     TEST_ASSERT_TRUE(go.reserveTransmitPolicy().isOk());  // again: same slot
     TEST_ASSERT_EQUAL(PublishDecision::Send, publish(go, 20.0f, 0));
@@ -184,7 +184,7 @@ void test_reserved_policy_stays_inert_and_setting_it_does_not_allocate() {
 void test_reserve_keeps_the_policy_in_force() {
     GroupObjectTransmitPolicy policy{};
     policy.cyclicIntervalMs = 500u;
-    GroupObject go(makeConfig(dpt::Temperature::descriptor, policy));
+    GroupObject go(makeConfig(dpt::ValueTemp::descriptor, policy));
     TEST_ASSERT_TRUE(go.reserveTransmitPolicy().isOk());
     TEST_ASSERT_EQUAL_UINT32(500u, go.transmitPolicy().cyclicIntervalMs);
 }
@@ -209,26 +209,26 @@ bool isSent(const typename DptT::value_type& from, const typename DptT::value_ty
 
 // The threshold compares numbers in the datapoint's own unit, whatever its width and sign.
 void test_change_threshold_follows_the_datapoint_format(void) {
-    TEST_ASSERT_FALSE(isSent<dpt::Percent>(200, 191, 10));
-    TEST_ASSERT_TRUE(isSent<dpt::Percent>(200, 190, 10));
-    TEST_ASSERT_FALSE(isSent<dpt::CounterPulsesSigned>(-4, 5, 10));
-    TEST_ASSERT_TRUE(isSent<dpt::CounterPulsesSigned>(-5, 5, 10));
-    TEST_ASSERT_TRUE(isSent<dpt::CounterPulsesSigned>(-128, 127, 255));
-    TEST_ASSERT_FALSE(isSent<dpt::Counter16>(256, 255, 2));
-    TEST_ASSERT_FALSE(isSent<dpt::Energy>(-1, 98, 100));
-    TEST_ASSERT_TRUE(isSent<dpt::Energy>(-1, 99, 100));
+    TEST_ASSERT_FALSE(isSent<dpt::Value1Ucount>(200, 191, 10));
+    TEST_ASSERT_TRUE(isSent<dpt::Scaling>(value::Scaling::fromRaw(200), value::Scaling::fromRaw(190), 10));
+    TEST_ASSERT_FALSE(isSent<dpt::Value1Count>(-4, 5, 10));
+    TEST_ASSERT_TRUE(isSent<dpt::Value1Count>(-5, 5, 10));
+    TEST_ASSERT_TRUE(isSent<dpt::Value1Count>(-128, 127, 255));
+    TEST_ASSERT_FALSE(isSent<dpt::Value2Ucount>(256, 255, 2));
+    TEST_ASSERT_FALSE(isSent<dpt::ActiveEnergy>(-1, 98, 100));
+    TEST_ASSERT_TRUE(isSent<dpt::ActiveEnergy>(-1, 99, 100));
     TEST_ASSERT_FALSE(isSent<dpt::ActiveEnergyV64>(-0x100000000, -0x100000000 + 9, 10));
     TEST_ASSERT_TRUE(isSent<dpt::ActiveEnergyV64>(INT64_MIN, INT64_MAX, 10));
-    TEST_ASSERT_TRUE(isSent<dpt::Float4Byte>(1.0f, 3.0f, 2));
-    TEST_ASSERT_FALSE(isSent<dpt::Float4Byte>(1.0f, 2.9f, 2));
+    TEST_ASSERT_TRUE(isSent<dpt::Float32>(1.0f, 3.0f, 2));
+    TEST_ASSERT_FALSE(isSent<dpt::Float32>(1.0f, 2.9f, 2));
 
     // Not a number, or no longer one: any difference is a change.
-    TEST_ASSERT_TRUE(isSent<dpt::StatusGen>(0x01, 0x02, 10));
+    TEST_ASSERT_TRUE(isSent<dpt::StatusGen>({.fault = true}, {.inAlarm = true}, 10));
     TEST_ASSERT_TRUE(isSent<dpt::SceneNumber>({1}, {2}, 10));
-    TEST_ASSERT_TRUE(isSent<dpt::Temperature>(20.0f, NAN, 5));
-    TEST_ASSERT_TRUE(isSent<dpt::Temperature>(NAN, 20.0f, 5));
-    TEST_ASSERT_FALSE(isSent<dpt::Percent>(7, 7, 0));
-    TEST_ASSERT_TRUE(isSent<dpt::Percent>(7, 8, 0));
+    TEST_ASSERT_TRUE(isSent<dpt::ValueTemp>(20.0f, NAN, 5));
+    TEST_ASSERT_TRUE(isSent<dpt::ValueTemp>(NAN, 20.0f, 5));
+    TEST_ASSERT_FALSE(isSent<dpt::Value1Ucount>(7, 7, 0));
+    TEST_ASSERT_TRUE(isSent<dpt::Value1Ucount>(7, 8, 0));
 }
 
 int main() {

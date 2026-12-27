@@ -209,15 +209,12 @@ void test_dpt_decode_insufficient_data(void) {
 }
 
 void test_dpt_decode_excessive_data(void) {
-    // Test DPT decoders with more data than expected
-    // Should use only required bytes and ignore rest
+    // A value of another size is not a value of the type
     
     bool bool_val;
     std::vector<uint8_t> excessive = {0x01, 0xFF, 0xFF, 0xFF};
     
-    // DPT1 only needs 1 byte, should ignore extras
-    TEST_ASSERT_TRUE(Dpt1::decode(excessive, bool_val).isOk());
-    TEST_ASSERT_TRUE(bool_val);
+    TEST_ASSERT_TRUE(Dpt1::decode(excessive, bool_val).isError());
 }
 
 void test_dpt9_encode_out_of_range(void) {
@@ -242,7 +239,7 @@ void test_dpt9_decode_invalid_encoding(void) {
     const std::vector<uint8_t> minimum = {0xF8, 0x00};
     TEST_ASSERT_TRUE(Dpt9::decode(minimum, value).isOk());
     TEST_ASSERT_TRUE(std::isfinite(value));
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, knx::constants::dpt::DPT9_MIN_VALUE, value);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -671088.64f, value);
 
     // 0xFFFF is also valid and decodes to mantissa=-1 with exponent=15.
     const std::vector<uint8_t> nearZero = {0xFF, 0xFF};

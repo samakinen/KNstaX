@@ -84,7 +84,7 @@ void test_GroupObjectTable_AddObject() {
     
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 3);
-    config.dpt = application::dpt::Bool::descriptor;
+    config.dpt = application::dpt::Bit::descriptor;
     config.flags.read = true;
     config.flags.write = true;
     config.flags.transmit = false;
@@ -113,7 +113,7 @@ void test_GroupObjectTable_AddMultipleObjects() {
     for (uint16_t i = 0; i < 10; ++i) {
         GroupObjectConfig config{};
         config.address = GroupAddress(1, 2, i);
-        config.dpt = application::dpt::Bool::descriptor;
+        config.dpt = application::dpt::Bit::descriptor;
         
         auto obj = std::make_unique<GroupObject>(config);
         GroupObjectIndex index = table.addGroupObject(std::move(obj));
@@ -129,7 +129,7 @@ void test_GroupObjectTable_GetObject() {
     
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 3);
-    config.dpt = application::dpt::Bool::descriptor;
+    config.dpt = application::dpt::Bit::descriptor;
     
     auto obj = std::make_unique<GroupObject>(config);
     GroupObjectIndex index = table.addGroupObject(std::move(obj));
@@ -314,7 +314,7 @@ void test_GroupObjectTable_PropertyAccess_TableData() {
     // Two DPT 1 objects with distinguishable flag sets.
     GroupObjectConfig first{};
     first.address = GroupAddress(1, 2, 0);
-    first.dpt = application::dpt::Bool::descriptor;
+    first.dpt = application::dpt::Bit::descriptor;
     first.flags.communication = true;
     first.flags.write = true;
     first.flags.priority = Priority::Low;
@@ -322,7 +322,7 @@ void test_GroupObjectTable_PropertyAccess_TableData() {
 
     GroupObjectConfig second{};
     second.address = GroupAddress(1, 2, 1);
-    second.dpt = application::dpt::Bool::descriptor;
+    second.dpt = application::dpt::Bit::descriptor;
     second.flags.communication = true;
     second.flags.read = true;
     second.flags.transmit = true;
@@ -455,7 +455,7 @@ void test_GroupObjectTable_PropertyAccess_TableDataWriteAppliesFlags() {
 
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 0);
-    config.dpt = application::dpt::Bool::descriptor;
+    config.dpt = application::dpt::Bit::descriptor;
     config.flags.communication = true;
     config.flags.write = true;
     table.addGroupObject(std::make_unique<GroupObject>(config));
@@ -514,7 +514,7 @@ void test_GroupObjectTable_PropertyAccess_MisalignedWriteRejected() {
 
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 0);
-    config.dpt = application::dpt::Bool::descriptor;
+    config.dpt = application::dpt::Bit::descriptor;
     table.addGroupObject(std::make_unique<GroupObject>(config));
 
     // Three octets are one and a half descriptors. Applying half a
@@ -625,10 +625,10 @@ void test_GroupObjectTable_IsValid() {
     // Add object and set value to make it valid
     GroupObjectConfig config{};
     config.address = GroupAddress(1, 2, 3);
-    config.dpt = application::dpt::Bool::descriptor;
+    config.dpt = application::dpt::Bit::descriptor;
     config.flags.write = true;
     auto obj = std::make_unique<GroupObject>(config);
-    (void)obj->set<dpt::Bool>(true); // Make object valid
+    (void)obj->set<dpt::Bit>(true); // Make object valid
     table.addGroupObject(std::move(obj));
     
     TEST_ASSERT_TRUE(table.isValid());
@@ -641,10 +641,10 @@ void test_GroupObjectTable_GetStatistics() {
     for (uint16_t i = 0; i < 3; ++i) {
         GroupObjectConfig config{};
         config.address = GroupAddress(1, 2, i);
-        config.dpt = application::dpt::Bool::descriptor;
+        config.dpt = application::dpt::Bit::descriptor;
         config.flags.write = true;
         auto obj = std::make_unique<GroupObject>(config);
-        (void)obj->set<dpt::Bool>(true); // Make valid and active
+        (void)obj->set<dpt::Bit>(true); // Make valid and active
         table.addGroupObject(std::move(obj));
     }
     
@@ -707,12 +707,12 @@ void test_GroupObjectTable_GetStatisticsWithActiveObjects() {
     for (uint16_t i = 0; i < 3; ++i) {
         GroupObjectConfig config{};
         config.address = GroupAddress(1, 2, i);
-        config.dpt = application::dpt::Bool::descriptor;
+        config.dpt = application::dpt::Bit::descriptor;
         config.flags.write = true; // Make writable so setValue works
         auto obj = std::make_unique<GroupObject>(config);
         
         if (i < 2) {
-            (void)obj->set<dpt::Bool>(true); // Set value for first 2 objects
+            (void)obj->set<dpt::Bit>(true); // Set value for first 2 objects
         }
         
         table.addGroupObject(std::move(obj));
@@ -735,7 +735,7 @@ void test_GroupObjectTable_FullWorkflow() {
     for (uint16_t i = 0; i < 5; ++i) {
         GroupObjectConfig config{};
         config.address = GroupAddress(1, 2, i);
-        config.dpt = application::dpt::Bool::descriptor;
+        config.dpt = application::dpt::Bit::descriptor;
         auto obj = std::make_unique<GroupObject>(config);
         GroupObjectIndex idx = table.addGroupObject(std::move(obj));
         indices.push_back(idx);
@@ -772,7 +772,7 @@ void test_GroupObjectTable_StaticDatapointTypes() {
         uint16_t id;
         DptDescriptor dpt;
     };
-    static const Port kPorts[] = {{1, dpt::Switch::descriptor}, {2, dpt::Percent::descriptor}, {3, dpt::Switch::descriptor}};
+    static const Port kPorts[] = {{1, dpt::Switch::descriptor}, {2, dpt::Scaling::descriptor}, {3, dpt::Switch::descriptor}};
 
     GroupObjectTableObject table;
     table.store().setStaticDpts(&kPorts[0].dpt, sizeof(Port), 3);
@@ -782,39 +782,39 @@ void test_GroupObjectTable_StaticDatapointTypes() {
     config.address = GroupAddress(1, 1, 1);
     config.dpt = dpt::Switch::descriptor;
     TEST_ASSERT_EQUAL_UINT16(0u, table.addGroupObject(config).value());
-    config.dpt = dpt::Percent::descriptor;
+    config.dpt = dpt::Scaling::descriptor;
     TEST_ASSERT_EQUAL_UINT16(1u, table.addGroupObject(config).value());
-    config.dpt = dpt::Percent::descriptor;  // not the table's type for slot 2
+    config.dpt = dpt::Scaling::descriptor;  // not the table's type for slot 2
     TEST_ASSERT_EQUAL_UINT16(2u, table.addGroupObject(config).value());
     config.dpt = dpt::Switch::descriptor;  // past the table
     TEST_ASSERT_EQUAL_UINT16(3u, table.addGroupObject(config).value());
 
-    const DptDescriptor expected[] = {dpt::Switch::descriptor, dpt::Percent::descriptor, dpt::Percent::descriptor, dpt::Switch::descriptor};
+    const DptDescriptor expected[] = {dpt::Switch::descriptor, dpt::Scaling::descriptor, dpt::Scaling::descriptor, dpt::Switch::descriptor};
     for (uint16_t i = 0; i < 4; ++i) {
         TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(i))->dpt() == expected[i]);
     }
-    TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(1))->set<dpt::Percent>(128).isOk());
+    TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(1))->set<dpt::Scaling>(value::Scaling::fromRaw(128)).isOk());
     TEST_ASSERT_EQUAL_UINT32(1u, static_cast<uint32_t>(table.getGroupObject(GroupObjectIndex(1))->getRawValue().size()));
 
     TEST_ASSERT_TRUE(table.removeObject(GroupObjectIndex(0)).isOk());
-    const DptDescriptor afterErase[] = {dpt::Percent::descriptor, dpt::Percent::descriptor, dpt::Switch::descriptor};
+    const DptDescriptor afterErase[] = {dpt::Scaling::descriptor, dpt::Scaling::descriptor, dpt::Switch::descriptor};
     for (uint16_t i = 0; i < 3; ++i) {
         TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(i))->dpt() == afterErase[i]);
     }
-    TEST_ASSERT_EQUAL_UINT8(128u, table.getGroupObject(GroupObjectIndex(0))->get<dpt::Percent>().value());
+    TEST_ASSERT_EQUAL_UINT8(128u, table.getGroupObject(GroupObjectIndex(0))->get<dpt::Scaling>().value().raw());
 
     // An object on its own keeps its type in its private store.
-    config.dpt = dpt::Percent::descriptor;
+    config.dpt = dpt::Scaling::descriptor;
     GroupObject solo(config);
-    TEST_ASSERT_TRUE(solo.dpt() == dpt::Percent::descriptor);
+    TEST_ASSERT_TRUE(solo.dpt() == dpt::Scaling::descriptor);
 
     // The typed accessors want the object's main type and a value to read.
-    TEST_ASSERT_TRUE(solo.get<dpt::Percent>().error() == util::ErrorCode::NotInitialized);
+    TEST_ASSERT_TRUE(solo.get<dpt::Scaling>().error() == util::ErrorCode::NotInitialized);
     TEST_ASSERT_TRUE(solo.set<dpt::Switch>(true).error() == util::ErrorCode::InvalidParameter);
-    TEST_ASSERT_TRUE(solo.set<dpt::AngleUnsigned>(7).error() == util::ErrorCode::InvalidParameter);
+    TEST_ASSERT_TRUE(solo.set<dpt::Angle>(value::Angle::fromRaw(7)).error() == util::ErrorCode::InvalidParameter);
     TEST_ASSERT_TRUE(solo.set<dpt::Unsigned8>(7).isOk());  // the main type in general
     TEST_ASSERT_TRUE(solo.get<dpt::Switch>().error() == util::ErrorCode::InvalidParameter);
-    TEST_ASSERT_EQUAL_UINT8(7u, solo.get<dpt::Percent>().value());
+    TEST_ASSERT_EQUAL_UINT8(7u, solo.get<dpt::Scaling>().value().raw());
     const uint8_t tooLong[2] = {1, 2};
     TEST_ASSERT_TRUE(solo.setRawValue(tooLong).error() == util::ErrorCode::SizeMismatch);
 }
@@ -836,7 +836,7 @@ void test_GroupObjectTable_LentMemory() {
         table.store().useStorage(storage.objects(), storage.values());
         table.useLoadSegment(segment);
 
-        config.dpt = dpt::Percent::descriptor;
+        config.dpt = dpt::Scaling::descriptor;
         TEST_ASSERT_EQUAL_UINT16(0u, table.addGroupObject(config).value());
         config.dpt = dpt::Brightness::descriptor;
         TEST_ASSERT_EQUAL_UINT16(1u, table.addGroupObject(config).value());
@@ -848,7 +848,7 @@ void test_GroupObjectTable_LentMemory() {
 
         // A policy's copy of the last value sent is not among the values.
         TEST_ASSERT_TRUE(percent->reserveTransmitPolicy().isOk());
-        TEST_ASSERT_TRUE(percent->set<dpt::Percent>(128).isOk());
+        TEST_ASSERT_TRUE(percent->set<dpt::Scaling>(value::Scaling::fromRaw(128)).isOk());
         percent->noteTransmitted(1u);
         TEST_ASSERT_TRUE(brightness->set<dpt::Brightness>(300).isOk());
         TEST_ASSERT_TRUE(within(percent->getRawValue().data(), storage.values()));
@@ -864,7 +864,7 @@ void test_GroupObjectTable_LentMemory() {
         config.dpt = dpt::Switch::descriptor;
         TEST_ASSERT_EQUAL_UINT16(2u, table.addGroupObject(config).value());
         TEST_ASSERT_FALSE(within(table.getGroupObject(GroupObjectIndex(0)), storage.objects()));
-        TEST_ASSERT_EQUAL_UINT8(128u, table.getGroupObject(GroupObjectIndex(0))->get<dpt::Percent>().value());
+        TEST_ASSERT_EQUAL_UINT8(128u, table.getGroupObject(GroupObjectIndex(0))->get<dpt::Scaling>().value().raw());
         TEST_ASSERT_TRUE(table.getGroupObject(GroupObjectIndex(1))->isValid());
     }
 
@@ -884,7 +884,7 @@ void test_GroupObjectTable_LentMemory() {
 void test_GroupObjectTable_LoadSegmentSetsFlagsAndPriority() {
     const auto makeConfig = [] {
         application::GroupObjectConfig config{};
-        config.dpt = application::dpt::Bool::descriptor;
+        config.dpt = application::dpt::Bit::descriptor;
         config.flags.communication = true;
         config.flags.transmit = true;
         return config;

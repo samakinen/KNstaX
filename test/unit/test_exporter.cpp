@@ -70,7 +70,7 @@ constexpr StaticExportDescriptor<2> kTestDescriptor{
                 .key = "dimmer.output",
                 .displayName = "Dimmer Output",
                 .defaultAddress = GroupAddress{1, 0, 2},
-                .dpt = application::dpt::Percent::id,
+                .dpt = application::dpt::Scaling::id,
                 .payloadBits = 8,
                 .readable = true,
                 .writable = true,
@@ -110,7 +110,7 @@ std::string formattedDpt(const application::DptId& dpt)
 {
     std::ostringstream stream;
     stream << dpt.main;
-    if (dpt.sub != 0u) {
+    if (!dpt.isGeneral()) {
         stream << "." << dpt.sub;
     }
     return stream.str();

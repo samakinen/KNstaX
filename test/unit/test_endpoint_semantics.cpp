@@ -126,8 +126,8 @@ void test_shutter_helpers_use_standard_dpts(void) {
     // DPT 1.001 would work on the wire but show up as a switch in ETS.
     TEST_ASSERT_TRUE(dptFor(Port::ShutterMove) == dpt::UpDown::descriptor);
     TEST_ASSERT_TRUE(dptFor(Port::ShutterStop) == dpt::Step::descriptor);
-    TEST_ASSERT_TRUE(dptFor(Port::ShutterPosition) == dpt::Percent::descriptor);
-    TEST_ASSERT_TRUE(dptFor(Port::SlatAngle) == dpt::Percent::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::ShutterPosition) == dpt::Scaling::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::SlatAngle) == dpt::Scaling::descriptor);
 }
 
 void test_scene_helper_uses_scene_control(void) {
@@ -137,7 +137,7 @@ void test_scene_helper_uses_scene_control(void) {
 
 void test_hvac_helpers_use_standard_dpts(void) {
     // Setpoint shift is DPT 6.010 counter pulses, not a Kelvin float.
-    TEST_ASSERT_TRUE(dptFor(Port::SetpointShift) == dpt::CounterPulsesSigned::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::SetpointShift) == dpt::Value1Count::descriptor);
     TEST_ASSERT_TRUE(dptFor(Port::HeatCool) == dpt::HeatCool::descriptor);
 }
 
@@ -150,16 +150,16 @@ void test_binary_input_helpers_use_distinct_subtypes(void) {
 }
 
 void test_metering_and_environment_helpers(void) {
-    TEST_ASSERT_TRUE(dptFor(Port::Energy) == dpt::Energy::descriptor);
-    TEST_ASSERT_TRUE(dptFor(Port::Counter) == dpt::Counter16::descriptor);
-    TEST_ASSERT_TRUE(dptFor(Port::Pressure) == dpt::Pressure::descriptor);
-    TEST_ASSERT_TRUE(dptFor(Port::WindSpeed) == dpt::WindSpeed::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Energy) == dpt::ActiveEnergy::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Counter) == dpt::Value2Ucount::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Pressure) == dpt::ValuePres::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::WindSpeed) == dpt::ValueWsp::descriptor);
 }
 
 void test_lighting_and_text_helpers(void) {
-    TEST_ASSERT_TRUE(dptFor(Port::ColorTemperature) == dpt::ColorTemperature::descriptor);
-    TEST_ASSERT_TRUE(dptFor(Port::RgbColor) == dpt::RgbColor::descriptor);
-    TEST_ASSERT_TRUE(dptFor(Port::Text) == dpt::Label::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::ColorTemperature) == dpt::AbsoluteColourTemperature::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::RgbColor) == dpt::ColourRGB::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::Text) == dpt::String88591::descriptor);
 }
 
 void test_new_catalog_dpts_have_known_widths(void) {
@@ -167,25 +167,25 @@ void test_new_catalog_dpts_have_known_widths(void) {
     // a DPT added to the catalog without a known width would serialise a
     // descriptor ETS cannot parse.
     TEST_ASSERT_EQUAL(1u, dpt::Trigger::format.bits());
-    TEST_ASSERT_EQUAL(8u, dpt::CounterPulsesSigned::format.bits());
-    TEST_ASSERT_EQUAL(16u, dpt::WindSpeed::format.bits());
-    TEST_ASSERT_EQUAL(16u, dpt::ColorTemperature::format.bits());
-    TEST_ASSERT_EQUAL(24u, dpt::RgbColor::format.bits());
+    TEST_ASSERT_EQUAL(8u, dpt::Value1Count::format.bits());
+    TEST_ASSERT_EQUAL(16u, dpt::ValueWsp::format.bits());
+    TEST_ASSERT_EQUAL(16u, dpt::AbsoluteColourTemperature::format.bits());
+    TEST_ASSERT_EQUAL(24u, dpt::ColourRGB::format.bits());
 }
 
 void test_new_catalog_dpts_round_trip(void) {
     uint8_t buffer[8]{};
 
-    const auto encodedShift = dpt::CounterPulsesSigned::encode(-7, buffer);
+    const auto encodedShift = dpt::Value1Count::encode(-7, buffer);
     TEST_ASSERT_TRUE(encodedShift.isOk());
     const auto decodedShift =
-        dpt::CounterPulsesSigned::decode(std::span<const uint8_t>(buffer, encodedShift.value()));
+        dpt::Value1Count::decode(std::span<const uint8_t>(buffer, encodedShift.value()));
     TEST_ASSERT_TRUE(decodedShift.isOk());
     TEST_ASSERT_EQUAL(-7, decodedShift.value());
 
-    const auto encodedWind = dpt::WindSpeed::encode(12.5f, buffer);
+    const auto encodedWind = dpt::ValueWsp::encode(12.5f, buffer);
     TEST_ASSERT_TRUE(encodedWind.isOk());
-    const auto decodedWind = dpt::WindSpeed::decode(std::span<const uint8_t>(buffer, encodedWind.value()));
+    const auto decodedWind = dpt::ValueWsp::decode(std::span<const uint8_t>(buffer, encodedWind.value()));
     TEST_ASSERT_TRUE(decodedWind.isOk());
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 12.5f, decodedWind.value());
 }
@@ -198,7 +198,7 @@ void test_read_on_init_modifier_reaches_the_runtime_descriptor(void) {
     // not a realistic authoring path.
     TEST_ASSERT_TRUE(descriptorFor(Port::ReadOnInitSetpoint).readOnInit);
     // The DPT and direction of the wrapped port must survive the transform.
-    TEST_ASSERT_TRUE(dptFor(Port::ReadOnInitSetpoint) == dpt::Temperature::descriptor);
+    TEST_ASSERT_TRUE(dptFor(Port::ReadOnInitSetpoint) == dpt::ValueTemp::descriptor);
 
     // Ports that did not ask for it stay off — the spec warns against enabling
     // read-on-init by default.

@@ -726,14 +726,6 @@ bool GroupRuntime::enqueueInboundGroupEvent(MessageKind kind,
                                             const GroupAddress& destination,
                                             std::span<const uint8_t> data)
 {
-    if (data.size() > config::MAX_GROUP_OBJECT_PAYLOAD_BYTES) {
-        // Longer than any group object can hold: no object would accept it.
-        ++_droppedInboundGroupEvents;
-        KNX_LOGD(TAG, "Dropping inbound group event for %d/%d/%d: %zu octets, longer than any group object",
-                 destination.main(), destination.middle(), destination.sub(), data.size());
-        return false;
-    }
-
     if (_inboundGroupEventCount == _inboundGroupEvents.size()) {
         ++_droppedInboundGroupEvents;
         KNX_LOGW(TAG, "Dropping inbound group event for %d/%d/%d: queue full",
@@ -745,7 +737,8 @@ bool GroupRuntime::enqueueInboundGroupEvent(MessageKind kind,
         _inboundGroupEvents[(_inboundGroupEventHead + _inboundGroupEventCount) % _inboundGroupEvents.size()];
     event.kind = kind;
     event.destination = destination;
-    (void)event.data.assign(data);
+    event.cut = data.size() > config::MAX_GROUP_OBJECT_PAYLOAD_BYTES;
+    (void)event.data.assign(event.cut ? data.first(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES) : data);
     ++_inboundGroupEventCount;
 
     notifyWorkAvailableIfTransitioned();
@@ -787,7 +780,7 @@ void GroupRuntime::processInboundGroupEvents()
                                     : application::GroupObject::ValueSource::Response;
             _associationTable.forEachGroupObject(addressIdx, [&](GroupObjectIndex objectIndex) {
                 auto* obj = _groupObjectTable.getGroupObject(objectIndex);
-                if (obj == nullptr) {
+                if (obj == nullptr || (event.cut && !obj->dpt().format.isVariable())) {
                     return;
                 }
                 // The object's communication flags decide whether this service

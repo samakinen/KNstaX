@@ -97,7 +97,7 @@ Most-adjusted values, with defaults:
 
 | Option | Default | Notes |
 |---|---|---|
-| `KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES` | 16 | Costs ~2× per object; 16 covers every catalogued DPT |
+| `KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES` | 16 | Largest group object value; a port with a wider type (up to 86) does not compile |
 | `KNX_RX_TASK_STACK_SIZE` | 3072 | Frame reception task |
 | `KNX_ENABLE_SECURITY` | n | KNX Secure; selects the extended property and memory services, function properties and group object diagnostics |
 | `KNX_ADDRESS_TABLE_ENTRIES` | 256 (`tp1-small`: 128) | Group address table capacity |

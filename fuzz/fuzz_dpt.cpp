@@ -19,13 +19,13 @@ void check(std::span<const uint8_t> payload)
 {
     typename Codec::Value value{};
     if (Codec::decode(payload, value).isError()) return;
-    std::array<uint8_t, 32> buffer{};
+    std::array<uint8_t, 256> buffer{};
     const auto encoded = Codec::encode(value, buffer);
     if (encoded.isError()) return;
-    FUZZ_CHECK(encoded.value() == Codec::kFormat.octets());
+    FUZZ_CHECK(encoded.value() >= Codec::kFormat.minOctets() && encoded.value() <= Codec::kFormat.octets());
     FUZZ_CHECK(Codec::decode(std::span<const uint8_t>(buffer).first(encoded.value()), value).isOk());
     // A buffer that is one octet short is refused, not overrun.
-    std::vector<uint8_t> small(Codec::kFormat.octets() - 1u);
+    std::vector<uint8_t> small(encoded.value() - 1u);
     FUZZ_CHECK(Codec::encode(value, small).isError());
 }
 
@@ -43,7 +43,7 @@ constexpr Check checkOf()
 }
 
 constexpr Check kChecks[] = {
-#define KNX_DPT_CATALOG_ENTRY(symbol, mainNumber, subNumber, codecType, shortName, description) checkOf<codecType>(),
+#define KNX_DPT_CATALOG_ENTRY(symbol, mainNumber, subNumber, name, unit, ...) checkOf<__VA_ARGS__>(),
 #include "knx/application/dpt_catalog.inc"
 #undef KNX_DPT_CATALOG_ENTRY
 };

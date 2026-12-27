@@ -20,7 +20,7 @@ enum class PolicyPort : uint16_t {
 using PolicyTemperaturePort = StatePort<PolicyPort::Temperature,
                                         "temperature",
                                         "Temperature",
-                                        dpt::Temperature,
+                                        dpt::ValueTemp,
                                         true>;
 
 constexpr auto kPolicyDefinition =
@@ -54,7 +54,7 @@ void assertQueuedTemperature(const PolicyRuntime& runtime, float expected)
     TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(PolicyPort::Temperature),
                              static_cast<uint16_t>(action->logicalId));
     // DPT 9 has steps of 0.02 here.
-    TEST_ASSERT_TRUE(std::fabs(dpt::Temperature::decode(action->value()).value() - expected) < 0.0101f);
+    TEST_ASSERT_TRUE(std::fabs(dpt::ValueTemp::decode(action->value()).value() - expected) < 0.0101f);
 }
 
 } // namespace

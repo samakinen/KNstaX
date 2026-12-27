@@ -54,17 +54,17 @@ enum class RuntimeThermostatPort : uint16_t {
 using RuntimeSetpointPort = StateInOutPort<RuntimeThermostatPort::Setpoint,
                                            "setpoint_temperature",
                                            "Setpoint temperature",
-                                           dpt::Temperature,
+                                           dpt::ValueTemp,
                                            true>;
 using RuntimeMeasuredTemperaturePort = StatePort<RuntimeThermostatPort::MeasuredTemperature,
                                                  "measured_temperature",
                                                  "Measured temperature",
-                                                 dpt::Temperature,
+                                                 dpt::ValueTemp,
                                                  false>;
 using RuntimeHvacModePort = StateInOutPort<RuntimeThermostatPort::HvacMode,
                                            "hvac_mode",
                                            "HVAC mode",
-                                           dpt::HvacMode,
+                                           dpt::HVACMode,
                                            true>;
 
 constexpr auto kRuntimeThermostatDefinition =
@@ -135,7 +135,7 @@ constexpr auto kPumpDefinition =
     makeEndpointDefinition<PumpPort,
                            StateInOutPort<PumpPort::Status, "status", "Status", PumpStatusDpt>,
                            StatePort<PumpPort::Running, "running", "Running", dpt::State>,
-                           CommandPort<PumpPort::Speed, "speed", "Speed", dpt::Percent>>(
+                           CommandPort<PumpPort::Speed, "speed", "Speed", dpt::Scaling>>(
         ProductIdentity{.productKey = "pump", .manufacturerId = ManufacturerId(0x00FA)},
         PersistencePolicy{.namespacePrefix = "pump"});
 
@@ -211,7 +211,7 @@ void test_product_runtime_core_derives_read_response_and_state_writes_from_bindi
 {
     float setpoint = 0.0f;
     float measuredTemperature = 21.5f;
-    Dpt20Mode mode = Dpt20Mode::Auto;
+    application::value::HVACMode mode = application::value::HVACMode::Auto;
 
     auto bindings = EndpointBindings<decltype(kRuntimeThermostatDefinition)>{}
                         .onStateWrite<RuntimeThermostatPort::Setpoint>([&](float value) {
@@ -220,7 +220,7 @@ void test_product_runtime_core_derives_read_response_and_state_writes_from_bindi
                         .provideState<RuntimeThermostatPort::MeasuredTemperature>([&]() {
                             return measuredTemperature;
                         })
-                        .onCommand<RuntimeThermostatPort::HvacMode>([&](Dpt20Mode value) {
+                        .onCommand<RuntimeThermostatPort::HvacMode>([&](application::value::HVACMode value) {
                             mode = value;
                         });
 
@@ -236,14 +236,14 @@ void test_product_runtime_core_derives_read_response_and_state_writes_from_bindi
     TEST_ASSERT_TRUE(runtime.handleIncomingWrite<RuntimeThermostatPort::Setpoint>(23.5f).isOk());
     TEST_ASSERT_TRUE(std::fabs(setpoint - 23.5f) < 0.001f);
 
-    TEST_ASSERT_TRUE(runtime.handleIncomingWrite<RuntimeThermostatPort::HvacMode>(Dpt20Mode::Comfort).isOk());
-    TEST_ASSERT_EQUAL(static_cast<int>(Dpt20Mode::Comfort), static_cast<int>(mode));
+    TEST_ASSERT_TRUE(runtime.handleIncomingWrite<RuntimeThermostatPort::HvacMode>(application::value::HVACMode::Comfort).isOk());
+    TEST_ASSERT_EQUAL(static_cast<int>(application::value::HVACMode::Comfort), static_cast<int>(mode));
 
     TEST_ASSERT_TRUE(runtime.requestReadResponse<RuntimeThermostatPort::MeasuredTemperature>().isOk());
     const auto* readResponseAction = runtime.pendingActionAt(0u);
     TEST_ASSERT_NOT_NULL(readResponseAction);
     TEST_ASSERT_EQUAL_UINT16(1u, readResponseAction->slot);
-    TEST_ASSERT_TRUE(std::fabs(dpt::Temperature::decode(readResponseAction->value()).value() - measuredTemperature) < 0.001f);
+    TEST_ASSERT_TRUE(std::fabs(dpt::ValueTemp::decode(readResponseAction->value()).value() - measuredTemperature) < 0.001f);
 
     const auto publishSetpoint = runtime.publish<RuntimeThermostatPort::Setpoint>(setpoint);
     TEST_ASSERT_TRUE(publishSetpoint.isOk());
@@ -253,7 +253,7 @@ void test_product_runtime_core_derives_read_response_and_state_writes_from_bindi
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PendingBusActionKind::Publish),
                            static_cast<unsigned int>(publishAction->kind));
     TEST_ASSERT_EQUAL_UINT16(0u, publishAction->slot);
-    TEST_ASSERT_TRUE(std::fabs(dpt::Temperature::decode(publishAction->value()).value() - setpoint) < 0.001f);
+    TEST_ASSERT_TRUE(std::fabs(dpt::ValueTemp::decode(publishAction->value()).value() - setpoint) < 0.001f);
 }
 
 void test_product_runtime_core_reports_missing_state_provider_as_not_ready(void)
@@ -431,7 +431,7 @@ void test_publish_by_run_time_id_wants_the_ports_value_type(void)
     TEST_ASSERT_TRUE(runtime.publish(PumpPort::Status, true).error() == util::ErrorCode::InvalidParameter);
     TEST_ASSERT_TRUE(runtime.publish(static_cast<PumpPort>(99), true).error() == util::ErrorCode::InvalidParameter);
     // The port exists but does not send.
-    TEST_ASSERT_TRUE(runtime.publish(PumpPort::Speed, uint8_t{1}).error() == util::ErrorCode::AccessDenied);
+    TEST_ASSERT_TRUE(runtime.publish(PumpPort::Speed, application::value::Scaling::of(1)).error() == util::ErrorCode::AccessDenied);
     TEST_ASSERT_EQUAL_UINT32(2u, static_cast<uint32_t>(runtime.pendingActionCount()));
 }
 

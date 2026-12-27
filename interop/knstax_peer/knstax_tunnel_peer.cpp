@@ -409,9 +409,9 @@ int main(int argc, char** argv)
     try { std::cerr << "PEER(tunnel): bau started with own=" << args.own << "\n"; } catch(...) {}
 
     // Any other type is carried as raw octets.
-    const application::DptDescriptor dpt = args.dptType == 1 ? application::dpt::Bool::descriptor
+    const application::DptDescriptor dpt = args.dptType == 1 ? application::dpt::Bit::descriptor
         : args.dptType == 5                                  ? application::dpt::Unsigned8::descriptor
-        : args.dptType == 9                                  ? application::dpt::Float2Byte::descriptor
+        : args.dptType == 9                                  ? application::dpt::Float16::descriptor
                                                              : application::DptDescriptor{args.dptType};
     const knx::GroupObjectIndex idx = bau.addGroupObject(ga,
                                                          dpt,
@@ -443,12 +443,12 @@ int main(int argc, char** argv)
         // For DPT1/DPT5 we use the byte form; for DPT9 we support an explicit float.
         util::Result<void> initRes = util::Result<void>::ok();
         if (args.dptType == 1) {
-            initRes = bau.groupObject(idx)->set<application::dpt::Bool>(args.initByte != 0);
+            initRes = bau.groupObject(idx)->set<application::dpt::Bit>(args.initByte != 0);
         } else if (args.dptType == 5) {
             initRes = bau.groupObject(idx)->set<application::dpt::Unsigned8>(args.initByte);
         } else if (args.dptType == 9) {
             const float v = args.initFloatSet ? args.initFloat : static_cast<float>(args.initByte);
-            initRes = bau.groupObject(idx)->set<application::dpt::Float2Byte>(v);
+            initRes = bau.groupObject(idx)->set<application::dpt::Float16>(v);
         }
 
         if (initRes.isError()) {

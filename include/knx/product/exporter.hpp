@@ -115,7 +115,7 @@ std::string exportDescriptorToJson(const DescT& d, std::string_view extraMembers
         o << "\"displayName\":\"" << c.displayName << "\",";
         o << "\"defaultAddress\":" << c.defaultAddress.value() << ",";
         o << "\"dpt_main\":" << c.dpt.main << ",";
-        o << "\"dpt_sub\":" << c.dpt.sub << ",";
+        if (!c.dpt.isGeneral()) o << "\"dpt_sub\":" << c.dpt.sub << ",";
         o << "\"payloadBits\":" << c.payloadBits << ",";
         o << "\"readable\":" << c.readable << ",";
         o << "\"writable\":" << c.writable << ",";
@@ -204,7 +204,7 @@ std::string exportDescriptorToKaenxXml(const DescT& d)
     o << "        <DefaultAddressEncoded>" << c.defaultAddress.value() << "</DefaultAddressEncoded>\n";
     o << "        <DefaultAddressFormatted>" << static_cast<int>(c.defaultAddress.part0()) << "/" << static_cast<int>(c.defaultAddress.part1()) << "/" << static_cast<int>(c.defaultAddress.part2()) << "</DefaultAddressFormatted>\n";
     o << "        <DPT>" << c.dpt.main;
-    if (c.dpt.sub != 0u) o << "." << c.dpt.sub;
+    if (!c.dpt.isGeneral()) o << "." << c.dpt.sub;
     o << "</DPT>\n";
     o << "        <PayloadBits>" << c.payloadBits << "</PayloadBits>\n";
     o << "        <Readable>" << (c.readable ? "true" : "false") << "</Readable>\n";

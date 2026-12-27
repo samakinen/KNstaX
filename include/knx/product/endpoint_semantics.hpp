@@ -37,39 +37,39 @@ using SwitchStateInOut =
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
 using PercentCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::Percent, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::Scaling, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using PercentState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Percent, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::Scaling, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
 using RelativeDimmingCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::Dimming, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::ControlDimming, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using TemperatureState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Temperature, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ValueTemp, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using TemperatureStateInOut =
-    StateInOutPort<LogicalId, Key, DisplayName, application::dpt::Temperature, Persisted>;
+    StateInOutPort<LogicalId, Key, DisplayName, application::dpt::ValueTemp, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using HvacModeStateInOut =
-    StateInOutPort<LogicalId, Key, DisplayName, application::dpt::HvacMode, Persisted>;
+    StateInOutPort<LogicalId, Key, DisplayName, application::dpt::HVACMode, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using HumidityState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Humidity, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ValueHumidity, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using Co2State =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::CO2, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ValueAirQuality, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using IlluminanceState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Illuminance, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ValueLux, Persisted>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shutter / blind
@@ -92,20 +92,20 @@ using ShutterStopCommand =
 /// Absolute curtain position, 0 % = fully open.
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
 using ShutterPositionCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::Percent, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::Scaling, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using ShutterPositionState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Percent, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::Scaling, Persisted>;
 
 /// Slat/lamella angle as a percentage of the full tilt range.
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
 using SlatAngleCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::Percent, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::Scaling, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using SlatAngleState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Percent, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::Scaling, Persisted>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Scenes
@@ -131,12 +131,12 @@ using SceneNumberCommand =
 /// temperature in Kelvin: the product decides the step size.
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using SetpointShiftCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::CounterPulsesSigned, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::Value1Count, Persisted>;
 
 /// Absolute setpoint shift in Kelvin (DPT 9.002), the alternative encoding.
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using SetpointShiftKelvinStateInOut =
-    StateInOutPort<LogicalId, Key, DisplayName, application::dpt::TemperatureDelta, Persisted>;
+    StateInOutPort<LogicalId, Key, DisplayName, application::dpt::ValueTempd, Persisted>;
 
 /// Heating/cooling changeover (DPT 1.100: 0 = cool, 1 = heat).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
@@ -170,7 +170,7 @@ using AlarmState =
 /// Alarm acknowledgement input (DPT 1.016).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
 using AlarmAckCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::AlarmAck, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::Ack, Persisted>;
 
 /// Momentary trigger input (DPT 1.017) — value carries no meaning, only arrival.
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
@@ -184,7 +184,7 @@ using TriggerCommand =
 /// Active electrical energy in Wh (DPT 13.010).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using EnergyState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Energy, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ActiveEnergy, Persisted>;
 
 /// Active power in kW (DPT 9.024).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
@@ -194,7 +194,7 @@ using PowerState =
 /// Generic 16-bit pulse counter (DPT 7.001).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using CounterState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Counter16, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::Value2Ucount, Persisted>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Environment
@@ -203,17 +203,17 @@ using CounterState =
 /// Barometric or differential pressure in Pa (DPT 9.006).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using PressureState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Pressure, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ValuePres, Persisted>;
 
 /// Wind speed in m/s (DPT 9.005).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
 using WindSpeedState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::WindSpeed, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ValueWsp, Persisted>;
 
 /// Volume flow in l/h (DPT 9.025).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = false>
 using VolumeFlowState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::VolumeFlow, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ValueVolumeFlow, Persisted>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Lighting
@@ -222,20 +222,20 @@ using VolumeFlowState =
 /// Absolute colour temperature in Kelvin (DPT 7.600), for tunable white.
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using ColorTemperatureCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::ColorTemperature, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::AbsoluteColourTemperature, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using ColorTemperatureState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::ColorTemperature, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::AbsoluteColourTemperature, Persisted>;
 
 /// RGB colour (DPT 232.600).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using RgbColorCommand =
-    CommandPort<LogicalId, Key, DisplayName, application::dpt::RgbColor, Persisted>;
+    CommandPort<LogicalId, Key, DisplayName, application::dpt::ColourRGB, Persisted>;
 
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using RgbColorState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::RgbColor, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::ColourRGB, Persisted>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Time / date / text
@@ -254,6 +254,6 @@ using DateCommand =
 /// 14-character text label (DPT 16.001).
 template <auto LogicalId, FixedString Key, FixedString DisplayName = Key, bool Persisted = true>
 using TextState =
-    StatePort<LogicalId, Key, DisplayName, application::dpt::Label, Persisted>;
+    StatePort<LogicalId, Key, DisplayName, application::dpt::String88591, Persisted>;
 
 } // namespace knx::product::endpoint::semantics

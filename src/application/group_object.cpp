@@ -403,8 +403,7 @@ util::Result<void> GroupObject::storeValue(std::span<const uint8_t> data)
 bool GroupObject::takesOctets(size_t octets) const noexcept
 {
     const DptFormat format = dpt().format;
-    const size_t width = groupObjectValueBytes(format);
-    return format.bits() != 0u ? octets == width : octets <= width;
+    return octets >= format.minOctets() && octets <= groupObjectValueBytes(format);
 }
 
 GroupSendOptions GroupObject::sendOptions() const noexcept {
@@ -442,6 +441,10 @@ util::Result<void> GroupObject::receiveValue(std::span<const uint8_t> data, Valu
         return util::ErrorCode::AccessDenied;
     }
 
+    if (const DptFormat format = dpt().format; format.isVariable() && data.size() > format.octets()) {
+        // "If the text is too long, the receiver shall cut it" to what it has room for.
+        data = data.first(format.octets());
+    }
     auto storeResult = storeValue(data);
     if (storeResult.isError()) {
         return storeResult;

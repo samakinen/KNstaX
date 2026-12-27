@@ -124,6 +124,9 @@ void forEachType(Check&& check)
     failures.clear();
     size_t count = 0;
     for (const DptInfo& info : dptCatalogue()) {
+        if (info.dpt.format.octets() > config::MAX_GROUP_OBJECT_PAYLOAD_BYTES) {
+            continue;  // no product of this configuration can have it
+        }
         setUp();
         const auto object = device->addGroupObject(GroupAddress(0, 1, 1), info.dpt, true, true, true, true);
         TEST_ASSERT_TRUE(object.isValid());
@@ -205,6 +208,9 @@ void test_every_type_is_received_and_answered(void)
 void test_every_type_refuses_a_value_of_another_size(void)
 {
     forEachType([](const DptInfo& info, GroupObjectIndex) {
+        if (info.dpt.format.isVariable()) {
+            return;
+        }
         const bool compact = info.dpt.format.bits() <= 6u;
         const Octets value = pattern(info.dpt.format, false);
         const Octets answer = telegram(kDevice, 1, kResponse, value, compact);
@@ -224,6 +230,30 @@ void test_every_type_refuses_a_value_of_another_size(void)
             expect(received.empty(), info.name, "a value that is too short reached the application");
         }
     });
+}
+
+// A text of variable length has the octets it needs; of one that is too long the
+// receiver takes what it has room for.
+void test_text_of_variable_length(void)
+{
+    const auto object = device->addGroupObject(GroupAddress(0, 1, 1), dpt::UTF8::descriptor, true, true, true, true);
+    TEST_ASSERT_TRUE(device->groupObject(object)->set<dpt::UTF8>("hello").isOk());
+    TEST_ASSERT_TRUE(readBack() == telegram(kDevice, 1, kResponse, {'h', 'e', 'l', 'l', 'o', 0}, false));
+
+    receive(telegram(kPeer, 1, kWrite, {'h', 'i', 0}, false));
+    TEST_ASSERT_TRUE(readBack() == telegram(kDevice, 1, kResponse, {'h', 'i', 0}, false));
+    TEST_ASSERT_TRUE(device->groupObject(object)->get<dpt::UTF8>().value().view() == "hi");
+
+    if constexpr (config::MAX_APDU_LENGTH > config::MAX_GROUP_OBJECT_PAYLOAD_BYTES + 2u) {
+        received.clear();
+        receive(telegram(kPeer, 1, kWrite, Octets(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES + 1u, 'x'), false));
+        TEST_ASSERT_TRUE(readBack() == telegram(kDevice, 1, kResponse,
+                                                Octets(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES, 'x'), false));
+        TEST_ASSERT_EQUAL_UINT32(1u, received.size());
+        TEST_ASSERT_TRUE(received[0] == Octets(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES, 'x'));
+        TEST_ASSERT_EQUAL_UINT32(config::MAX_GROUP_OBJECT_PAYLOAD_BYTES - 1u,
+                                 device->groupObject(object)->get<dpt::UTF8>().value().size());
+    }
 }
 
 // "Unused data bits shall be set to zero" (03/03/07 §3.1.3); a sender that does
@@ -252,6 +282,7 @@ int main(void)
     RUN_TEST(test_every_type_is_sent_in_its_form);
     RUN_TEST(test_every_type_is_received_and_answered);
     RUN_TEST(test_every_type_refuses_a_value_of_another_size);
+    RUN_TEST(test_text_of_variable_length);
     RUN_TEST(test_unused_bits_are_dropped_on_reception);
     return UNITY_END();
 }

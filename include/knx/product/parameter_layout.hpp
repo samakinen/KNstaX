@@ -113,33 +113,16 @@ constexpr int32_t toInteger(V value)
     }
 }
 
-/// KNX DPT 9 encoding of a float: 0.01 × mantissa × 2^exponent, mantissa in
-/// 12-bit two's complement. Usable in constant expressions, which the shared
-/// run-time codec is not.
+/// The DPT 9 octets of a parameter; a value outside the range is stored as invalid.
 constexpr uint16_t encodeDpt9(float value)
 {
-    const float scaled = value * 100.0f;
-    auto mantissa = static_cast<int32_t>(scaled < 0.0f ? scaled - 0.5f : scaled + 0.5f);
-    uint32_t exponent = 0;
-    while ((mantissa < -2048 || mantissa > 2047) && exponent < 15u) {
-        mantissa >>= 1;
-        ++exponent;
-    }
-    return static_cast<uint16_t>(((mantissa < 0) ? 0x8000u : 0u) | (exponent << 11u)
-                                 | (static_cast<uint32_t>(mantissa) & 0x07FFu));
+    return static_cast<uint16_t>(
+        application::dpt_detail::float16Encoded(value).value_or(application::dpt_detail::kFloat16Invalid));
 }
 
 inline float decodeDpt9(uint16_t raw) noexcept
 {
-    int32_t mantissa = static_cast<int32_t>(raw & 0x07FFu);
-    if ((raw & 0x8000u) != 0u) {
-        mantissa -= 2048;
-    }
-    const uint32_t exponent = (raw >> 11u) & 0x0Fu;
-    // Divided by 100, not multiplied by 0.01f: the division is correctly
-    // rounded, so a value with two decimals reads back as the same float the
-    // literal in the source gives (0.3 as 0.3f, not one bit below it).
-    return static_cast<float>(mantissa * (int32_t{1} << exponent)) / 100.0f;
+    return application::dpt_detail::float16Decoded(raw);
 }
 
 template <ParameterValue V>

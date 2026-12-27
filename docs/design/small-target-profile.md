@@ -834,7 +834,7 @@ were already within the margin.
 - **The threshold is still a `double` with `KNX_DPT_FLOAT`.** §6.2's idea of an integer threshold in
   the datapoint's raw units is not done: it would change what ETS parameters mean for float
   datapoints. Without `KNX_DPT_FLOAT` it is already `uint32_t` and no soft-float is linked
-  (the gate forbids `Dpt9::` and `dptValueAsScalar`).
+  (the gate forbids the float codecs by name).
 
 ### S3/S4 status
 

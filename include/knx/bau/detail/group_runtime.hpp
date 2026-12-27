@@ -168,9 +168,11 @@ private:
      */
     struct PendingInboundGroupEvent {
         MessageKind kind{MessageKind::Unknown};
+        // A group object holds at most MAX_GROUP_OBJECT_PAYLOAD_BYTES. Of a
+        // longer value only the beginning is kept, for a text of variable
+        // length; no other object takes it.
+        bool cut{false};
         GroupAddress destination{};
-        // A group object holds at most MAX_GROUP_OBJECT_PAYLOAD_BYTES, and only a
-        // value an object accepts reaches anything, so a slot needs no more.
         util::FixedVector<uint8_t, config::MAX_GROUP_OBJECT_PAYLOAD_BYTES> data;
     };
 

@@ -161,13 +161,10 @@ constexpr size_t PENDING_ACTION_CAPACITY = CONFIG_KNX_PENDING_ACTION_CAPACITY;
  * extended APDU spends ~500 bytes of RAM each to carry payloads that are
  * almost always one or two bytes.
  *
- * 16 covers every datapoint type in the catalog — the widest is DPT 16 at 14
- * octets — and group_object.hpp static_asserts that against the catalog, so a
- * future wide DPT cannot silently outgrow it.
- *
- * Raise this only for a product that uses group objects as opaque transport
- * for larger blobs; oversized payloads are rejected with BufferTooSmall, never
- * truncated.
+ * 16 covers the datapoint types that fit in a standard frame and a few more.
+ * Raise it for a product with a wider one (up to 86 octets, DPT 284; its port
+ * does not compile otherwise), and for longer texts of variable length (DPT 24,
+ * 28 and 267), which are as long as this allows.
  */
 /// Interface objects a product can add (addInterfaceObject()).
 #ifdef CONFIG_KNX_PRODUCT_INTERFACE_OBJECTS

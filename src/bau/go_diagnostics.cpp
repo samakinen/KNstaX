@@ -83,16 +83,6 @@ uint16_t readU16(std::span<const uint8_t> data)
     return static_cast<uint16_t>((static_cast<uint16_t>(data[0]) << 8) | data[1]);
 }
 
-/// Payload width the object's datapoint type calls for, in whole octets.
-/// Sub-octet datapoints occupy one octet on this path — the six-bit form is a
-/// property of the APCI encoding, not of the value handed to the GO server.
-size_t expectedValueOctets(const application::GroupObject& object)
-{
-    const uint8_t octets = object.dpt().format.octets();
-    // Unknown datapoint: accept whatever the object is already carrying.
-    return octets == 0u ? object.getRawValue().size() : octets;
-}
-
 } // namespace
 
 util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnostics(
@@ -195,8 +185,8 @@ util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnost
                 (void)result.data.push_back(object->valueFieldType());
                 (void)result.data.push_back(static_cast<uint8_t>(dpt.main >> 8));
                 (void)result.data.push_back(static_cast<uint8_t>(dpt.main & 0xFFu));
-                (void)result.data.push_back(static_cast<uint8_t>(dpt.sub >> 8));
-                (void)result.data.push_back(static_cast<uint8_t>(dpt.sub & 0xFFu));
+                (void)result.data.push_back(static_cast<uint8_t>(dpt.subOrZero() >> 8));
+                (void)result.data.push_back(static_cast<uint8_t>(dpt.subOrZero() & 0xFFu));
                 return result;
             }
 
@@ -224,7 +214,7 @@ util::Result<FunctionPropertyResult> DeviceManagement::handleGroupObjectDiagnost
             const auto value = serviceInfo.subspan(2);
             // §4.8.1.3.2: a missing Data field is a size mismatch, and so is a
             // value at least one octet too short or too long.
-            if (value.empty() || value.size() != expectedValueOctets(*object)) {
+            if (value.empty() || !object->takesOctets(value.size())) {
                 return answer(FunctionPropertyReturnCode::GdGoSizeMismatch);
             }
             // "This command shall be handled as an accepted A_GroupValue_Write

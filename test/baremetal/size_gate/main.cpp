@@ -264,10 +264,10 @@ void publishOnce(AppT& app) {
     using size_gate::Port;
     (void)app.template publish<Port::SwState1>(true);
     (void)app.template publish<Port::SwIo1>(false);
-    (void)app.template publish<Port::ValueIn1>(static_cast<uint8_t>(50u));
-    (void)app.template publish<Port::DimIn1>(knx::application::Dpt3Value{});
-    (void)app.template publish<Port::SceneCtl1>(knx::application::Dpt18Value{});
-    (void)app.template publish<Port::SceneNum1>(knx::application::Dpt17Value{});
+    (void)app.template publish<Port::ValueIn1>(knx::application::value::Scaling::of(50));
+    (void)app.template publish<Port::DimIn1>(knx::application::value::ControlledStep{});
+    (void)app.template publish<Port::SceneCtl1>(knx::application::value::SceneControl{});
+    (void)app.template publish<Port::SceneNum1>(knx::application::value::SceneNumber{});
 }
 
 }  // namespace

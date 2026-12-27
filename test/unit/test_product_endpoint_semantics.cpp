@@ -84,16 +84,16 @@ void test_product_endpoint_semantics_compose_common_ports_without_device_factori
                            static_cast<unsigned int>(kCompiledDimmer.runtime.communicationObjects[0].direction));
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PortDirection::StateOut),
                            static_cast<unsigned int>(kCompiledDimmer.runtime.communicationObjects[3].direction));
-    TEST_ASSERT_TRUE(kCompiledDimmer.runtime.communicationObjects[2].dpt == dpt::Dimming::descriptor);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[0].dpt == dpt::Temperature::descriptor);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[1].dpt == dpt::Humidity::descriptor);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[2].dpt == dpt::CO2::descriptor);
-    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[3].dpt == dpt::Illuminance::descriptor);
+    TEST_ASSERT_TRUE(kCompiledDimmer.runtime.communicationObjects[2].dpt == dpt::ControlDimming::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[0].dpt == dpt::ValueTemp::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[1].dpt == dpt::ValueHumidity::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[2].dpt == dpt::ValueAirQuality::descriptor);
+    TEST_ASSERT_TRUE(kCompiledSensor.runtime.communicationObjects[3].dpt == dpt::ValueLux::descriptor);
 }
 
 void test_product_endpoint_helpers_bind_and_publish_by_logical_port(void)
 {
-    uint8_t status = 42u;
+    const auto status = application::value::Scaling::fromRaw(42);
 
     auto bindings = makeEndpointBindings(kDimmerDefinition)
                         .provideState<DimmerPort::Status>([&]() {
@@ -126,7 +126,7 @@ void test_product_endpoint_helpers_bind_and_publish_by_logical_port(void)
                            static_cast<unsigned int>(action->logicalId));
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PendingBusActionKind::Publish),
                            static_cast<unsigned int>(action->kind));
-    TEST_ASSERT_EQUAL_UINT(42u, dpt::Percent::decode(action->value()).value());
+    TEST_ASSERT_EQUAL_UINT(42u, dpt::Scaling::decode(action->value()).value().raw());
 }
 
 int main(void)

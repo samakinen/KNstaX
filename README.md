@@ -51,8 +51,9 @@ develop or validate them against.
   flags (C/R/W/T/U/I) and per-object priority are enforced by the inbound
   dispatch path before a value is touched or a read is answered, and they are
   exported to the product file, so what ETS shows is what the device does.
-- **Datapoint types with the right sub-type.** Main types 1–20, 232, 242, 243
-  and 244, across 84 catalogue entries. The named helpers pick the
+- **Every datapoint type of the standard.** All 475, under the standard's own
+  names, with named modes and flags and with units that cannot be mixed up. A
+  type that a product does not use is not in its firmware. The named helpers pick the
   KNX-standard sub-type per signal — a contact reported as 1.001 instead of
   1.019 works on the wire but shows up in ETS as a switch.
 - **Two TP1 physical layers** behind a medium-neutral MAC engine: a

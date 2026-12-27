@@ -83,7 +83,7 @@ int main() {
     // Application state — in real firmware these come from sensors/actuators.
     float     roomTemp  = 21.0f;
     float     setpoint  = 0.0f;
-    Dpt20Mode hvacMode  = Dpt20Mode::Comfort;
+    value::HVACMode hvacMode = value::HVACMode::Comfort;
 
     auto appResult = startCommissionedProduct(
         platform,
@@ -99,7 +99,7 @@ int main() {
             .provideState<ThermostatPort::MeasuredTemperature>([&]() {
                 return roomTemp;
             })
-            .onStateWrite<ThermostatPort::HvacMode>([&](Dpt20Mode mode) {
+            .onStateWrite<ThermostatPort::HvacMode>([&](value::HVACMode mode) {
                 hvacMode = mode;
                 KNX_LOGI("Example.Thermostat", "HVAC mode: %d", static_cast<int>(hvacMode));
             })

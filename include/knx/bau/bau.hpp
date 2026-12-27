@@ -274,7 +274,7 @@ public:
 
     /// Set an object's value, as the octets of the bus. Sends nothing (see
     /// sendGroupValueForObject). For a value of a datapoint type:
-    /// `groupObject(index)->set<dpt::Temperature>(21.5f)`, and get<>() to read it.
+    /// `groupObject(index)->set<dpt::ValueTemp>(21.5f)`, and get<>() to read it.
     util::Result<void> setGroupObjectValue(GroupObjectIndex index, std::span<const uint8_t> value);
     util::Result<void> requestGroupObjectValue(GroupObjectIndex index);
 

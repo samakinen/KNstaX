@@ -676,8 +676,11 @@ menu "KNX Stack Configuration"
                 datapoint type; this bound applies to the widest value and to an
                 object whose datapoint type the stack does not know.
 
-                The default of 16 covers every datapoint type in the catalogue
-                (the widest is DPT 16 at 14 octets). Raise it only for a product
+                The default of 16 covers the datapoint types that fit in a
+                standard frame and a few more. The date-stamped and metering
+                ones are wider, up to 86 octets (DPT 284), and texts of variable
+                length (DPT 24, 28 and 267) are as long as this allows. A port
+                whose type does not fit does not compile. Raise it only for a product
                 that uses group objects as opaque transport for larger blobs.
                 Oversized payloads are rejected, never truncated.
     endmenu

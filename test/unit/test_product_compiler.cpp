@@ -56,17 +56,17 @@ enum class CompilerThermostatPort : uint16_t {
 using CompilerSetpointPort = StateInOutPort<CompilerThermostatPort::Setpoint,
                                             "setpoint_temperature",
                                             "Setpoint temperature",
-                                            dpt::Temperature,
+                                            dpt::ValueTemp,
                                             true>;
 using CompilerMeasuredTemperaturePort = StatePort<CompilerThermostatPort::MeasuredTemperature,
                                                   "measured_temperature",
                                                   "Measured temperature",
-                                                  dpt::Temperature,
+                                                  dpt::ValueTemp,
                                                   false>;
 using CompilerHvacModePort = StateInOutPort<CompilerThermostatPort::HvacMode,
                                             "hvac_mode",
                                             "HVAC mode",
-                                            dpt::HvacMode,
+                                            dpt::HVACMode,
                                             true>;
 using CompilerHeatingOutputPort = StatePort<CompilerThermostatPort::HeatingOutput,
                                             "heating_output",
@@ -139,7 +139,7 @@ void test_product_compiler_derives_runtime_descriptor_set_from_definition(void)
     TEST_ASSERT_EQUAL_UINT16(3u, kCompiledThermostat.runtime.communicationObjects[2].exportNumber);  // from 1
     TEST_ASSERT_EQUAL_UINT(static_cast<unsigned int>(PortDirection::StateInOut),
                            static_cast<unsigned int>(kCompiledThermostat.runtime.communicationObjects[2].direction));
-    TEST_ASSERT_TRUE(kCompiledThermostat.runtime.communicationObjects[2].dpt == dpt::HvacMode::descriptor);
+    TEST_ASSERT_TRUE(kCompiledThermostat.runtime.communicationObjects[2].dpt == dpt::HVACMode::descriptor);
 }
 
 void test_product_compiler_uses_one_compiled_source_for_runtime_and_export_metadata(void)
@@ -204,7 +204,7 @@ void test_port_table_is_the_source_of_slots_ranks_and_names(void)
     TEST_ASSERT_EQUAL_UINT(4u, kStatePortCount<decltype(kCompilerThermostatDefinition)>);
     // Both receiving ports are state in/out: they hold the first receive ranks.
     TEST_ASSERT_EQUAL_UINT(2u, kStateWritePortCount<decltype(kCompilerThermostatDefinition)>);
-    TEST_ASSERT_TRUE(table[2].dpt == dpt::HvacMode::descriptor);
+    TEST_ASSERT_TRUE(table[2].dpt == dpt::HVACMode::descriptor);
     TEST_ASSERT_EQUAL_UINT16(2u, findPortSlot(table.data(), table.size(), 90u));
     TEST_ASSERT_EQUAL_UINT16(kNoSlot, findPortSlot(table.data(), table.size(), 91u));
     TEST_ASSERT_EQUAL_STRING("hvac_mode", std::string(names[2].key).c_str());

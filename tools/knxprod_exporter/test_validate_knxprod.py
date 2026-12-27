@@ -160,7 +160,7 @@ def check_json_file(path, expected):
 
         actual_dpt = str(actual_object.get('dpt_main'))
         dpt_sub = actual_object.get('dpt_sub')
-        if dpt_sub not in (None, 0):
+        if dpt_sub is not None:
             actual_dpt += f'.{dpt_sub}'
         expect_equal(actual_dpt, expected_object['dpt'], f'DPT mismatch in {path} object #{index + 1}')
 
