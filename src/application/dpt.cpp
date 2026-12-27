@@ -40,6 +40,29 @@ uint32_t getBits(const uint8_t* data, unsigned position, unsigned width)
     return value;
 }
 
+util::Result<size_t> storeWord(uint32_t word, std::span<uint8_t> data, unsigned octets)
+{
+    if (data.size() < octets) {
+        return util::ErrorCode::BufferTooSmall;
+    }
+    for (unsigned i = octets; i-- > 0u; word >>= 8) {
+        data[i] = static_cast<uint8_t>(word);
+    }
+    return size_t{octets};
+}
+
+bool loadWord(std::span<const uint8_t> data, unsigned octets, uint32_t& word)
+{
+    word = 0;
+    if (data.size() != octets) {
+        return false;
+    }
+    for (const uint8_t octet : data) {
+        word = (word << 8) | octet;
+    }
+    return true;
+}
+
 void putText(uint8_t* data, unsigned octets, std::string_view text)
 {
     for (unsigned i = 0; i < octets; ++i) {
@@ -98,14 +121,14 @@ namespace value {
 StatusCommand StatusCommand::of(const StatusGen& status)
 {
     StatusCommand z;
-    (void)StatusGen::Layout::put(status, &z.octet, 0);  // flags have no value that is refused
+    (void)StatusGen::Layout::encode(status, std::span(&z.octet, 1));  // flags have no value that is refused
     return z;
 }
 
 StatusGen StatusCommand::status() const
 {
     StatusGen status;
-    (void)StatusGen::Layout::get(&octet, 0, status);
+    (void)StatusGen::Layout::decode(std::span(&octet, 1), status);
     return status;
 }
 

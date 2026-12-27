@@ -2054,11 +2054,13 @@ public:
         }
         return result;
     }
-    static bool put(const Value& value, uint8_t* data, unsigned position) { return Fields::put(Holder{value}, data, position); }
-    static bool get(const uint8_t* data, unsigned position, Value& value)
+    template <typename Out>
+    static bool put(const Value& value, Out& out) { return Fields::put(Holder{value}, out); }
+    template <typename In>
+    static bool get(In& in, Value& value)
     {
         Holder holder;
-        const bool ok = Fields::get(data, position, holder);
+        const bool ok = Fields::get(in, holder);
         value = holder.text;
         return ok;
     }

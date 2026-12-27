@@ -146,6 +146,49 @@ namespace dpt_detail {
 void putBits(uint8_t* data, unsigned position, unsigned width, uint32_t value);
 uint32_t getBits(const uint8_t* data, unsigned position, unsigned width);
 
+/// The last @p octets octets (up to 4) of @p word, into @p data.
+util::Result<size_t> storeWord(uint32_t word, std::span<uint8_t> data, unsigned octets);
+/// The word that @p octets octets are; false if @p data has another size.
+bool loadWord(std::span<const uint8_t> data, unsigned octets, uint32_t& word);
+
+// What fields are written to and read from, one after the other, up to 32 bits
+// at a time. A layout of up to 32 bits is put together in a register, which
+// takes a fraction of the code; a longer one goes to the octets directly.
+struct WordWriter {
+    uint32_t word{0};
+    void put(unsigned width, uint32_t value)
+    {
+        word = width >= 32u ? value : (word << width) | (value & ((uint32_t{1} << width) - 1u));
+    }
+};
+struct WordReader {
+    uint32_t word;
+    unsigned left;  ///< bits not read yet
+    uint32_t get(unsigned width)
+    {
+        left -= width;
+        return width >= 32u ? word : (word >> left) & ((uint32_t{1} << width) - 1u);
+    }
+};
+struct OctetWriter {
+    uint8_t* data;
+    unsigned position{0};
+    void put(unsigned width, uint32_t value)
+    {
+        putBits(data, position, width, value);
+        position += width;
+    }
+};
+struct OctetReader {
+    const uint8_t* data;
+    unsigned position{0};
+    uint32_t get(unsigned width)
+    {
+        position += width;
+        return getBits(data, position - width, width);
+    }
+};
+
 /// @p text, and NULs up to @p octets.
 void putText(uint8_t* data, unsigned octets, std::string_view text);
 /// The length of the text in @p octets octets, up to the first NUL.
@@ -280,8 +323,8 @@ struct Field {
     static_assert(!kFloat || Bits == 16u || Bits == 32u, "a float is 16 or 32 bits");
     static_assert(kFloat || Bits <= sizeof(type) * 8u, "the member is too narrow for the field");
 
-    template <typename V>
-    static bool put(const V& value, uint8_t* data, unsigned position)
+    template <typename V, typename Out>
+    static bool put(const V& value, Out& out)
     {
         uint32_t bits = 0;
         if constexpr (kFloat) {
@@ -301,22 +344,22 @@ struct Field {
                 return false;
             }
             if constexpr (Bits == 64u) {
-                dpt_detail::putBits(data, position, 32u, static_cast<uint32_t>(static_cast<uint64_t>(number) >> 32));
-                dpt_detail::putBits(data, position + 32u, 32u, static_cast<uint32_t>(number));
+                out.put(32u, static_cast<uint32_t>(static_cast<uint64_t>(number) >> 32));
+                out.put(32u, static_cast<uint32_t>(number));
                 return true;
             }
             bits = static_cast<uint32_t>(number);
         }
-        dpt_detail::putBits(data, position, Bits < 32u ? Bits : 32u, bits);
+        out.put(Bits < 32u ? Bits : 32u, bits);
         return true;
     }
 
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V& value)
+    template <typename V, typename In>
+    static bool get(In& in, V& value)
     {
-        const uint32_t bits = dpt_detail::getBits(data, position, Bits < 32u ? Bits : 32u);
+        const uint32_t bits = in.get(Bits < 32u ? Bits : 32u);
         if constexpr (Bits == 64u) {
-            value.*Member = static_cast<type>((uint64_t{bits} << 32) | dpt_detail::getBits(data, position + 32u, 32u));
+            value.*Member = static_cast<type>((uint64_t{bits} << 32) | in.get(32u));
         } else if constexpr (kFloat) {
             if constexpr (Bits == 16u) {
                 value.*Member = dpt_detail::float16Value(bits);
@@ -399,20 +442,20 @@ template <auto Member, unsigned Bits, uint32_t Base>
 struct OffsetField {
     using type = typename dpt_detail::MemberOf<Member>::type;
     static constexpr unsigned kBits = Bits;
-    template <typename V>
-    static bool put(const V& value, uint8_t* data, unsigned position)
+    template <typename V, typename Out>
+    static bool put(const V& value, Out& out)
     {
         const uint32_t number = value.*Member;
         if (number < Base || ((number - Base) >> Bits) != 0u) {
             return false;
         }
-        dpt_detail::putBits(data, position, Bits, number - Base);
+        out.put(Bits, number - Base);
         return true;
     }
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V& value)
+    template <typename V, typename In>
+    static bool get(In& in, V& value)
     {
-        value.*Member = static_cast<type>(Base + dpt_detail::getBits(data, position, Bits));
+        value.*Member = static_cast<type>(Base + in.get(Bits));
         return true;
     }
     static constexpr void notation(dpt_detail::Notation& out) { out.add('U', Bits); }
@@ -422,22 +465,26 @@ struct OffsetField {
 template <auto Member, unsigned Digits>
 struct DigitsField {
     static constexpr unsigned kBits = Digits * 4u;
-    template <typename V>
-    static bool put(const V& value, uint8_t* data, unsigned position)
+    static_assert(kBits <= 32u);
+    template <typename V, typename Out>
+    static bool put(const V& value, Out& out)
     {
         uint32_t number = value.*Member;
-        for (unsigned end = position + kBits; end > position; end -= 4u) {
-            dpt_detail::putBits(data, end - 4u, 4u, number % 10u);
+        uint32_t digits = 0;
+        for (unsigned shift = 0; shift < kBits; shift += 4u) {
+            digits |= (number % 10u) << shift;
             number /= 10u;
         }
+        out.put(kBits, digits);
         return number == 0u;
     }
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V& value)
+    template <typename V, typename In>
+    static bool get(In& in, V& value)
     {
+        const uint32_t digits = in.get(kBits);
         uint32_t number = 0;
-        for (const unsigned end = position + kBits; position < end; position += 4u) {
-            const uint32_t digit = dpt_detail::getBits(data, position, 4u);
+        for (unsigned shift = kBits; shift != 0u; shift -= 4u) {
+            const uint32_t digit = (digits >> (shift - 4u)) & 0xFu;
             if (digit > 9u) {
                 return false;
             }
@@ -461,8 +508,8 @@ struct TextField {
     using type = typename dpt_detail::MemberOf<Member>::type;
     static constexpr unsigned kBits = Octets * 8u;
     static_assert(type::kCapacity <= Octets);
-    template <typename V>
-    static bool put(const V& value, uint8_t* data, unsigned position)
+    template <typename V, typename Out>
+    static bool put(const V& value, Out& out)
     {
         const std::string_view text = value.*Member;
         if constexpr (Ascii) {
@@ -472,14 +519,20 @@ struct TextField {
                 }
             }
         }
-        dpt_detail::putText(data + position / 8u, Octets, text);
+        for (size_t i = 0; i < Octets; ++i) {
+            out.put(8u, i < text.size() ? static_cast<uint8_t>(text[i]) : 0u);
+        }
         return true;
     }
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V& value)
+    template <typename V, typename In>
+    static bool get(In& in, V& value)
     {
-        const uint8_t* const text = data + position / 8u;
-        value.*Member = type(std::string_view(reinterpret_cast<const char*>(text), dpt_detail::textLength(text, Octets)));
+        std::array<uint8_t, Octets> text;
+        for (uint8_t& octet : text) {
+            octet = static_cast<uint8_t>(in.get(8u));
+        }
+        value.*Member = type(std::string_view(reinterpret_cast<const char*>(text.data()),
+                                              dpt_detail::textLength(text.data(), Octets)));
         return true;
     }
     static constexpr void notation(dpt_detail::Notation& out) { out.add('A', kBits); }
@@ -489,16 +542,16 @@ struct TextField {
 template <auto Member>
 struct InvertedFlag {
     static constexpr unsigned kBits = 1;
-    template <typename V>
-    static bool put(const V& value, uint8_t* data, unsigned position)
+    template <typename V, typename Out>
+    static bool put(const V& value, Out& out)
     {
-        dpt_detail::putBits(data, position, 1u, value.*Member ? 0u : 1u);
+        out.put(1u, value.*Member ? 0u : 1u);
         return true;
     }
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V& value)
+    template <typename V, typename In>
+    static bool get(In& in, V& value)
     {
-        value.*Member = dpt_detail::getBits(data, position, 1u) == 0u;
+        value.*Member = in.get(1u) == 0u;
         return true;
     }
     static constexpr void notation(dpt_detail::Notation& out) { out.add('B', 1u); }
@@ -509,15 +562,18 @@ struct InvertedFlag {
 template <unsigned Bits, bool Checked = false>
 struct Reserved {
     static constexpr unsigned kBits = Bits;
-    template <typename V>
-    static bool put(const V&, uint8_t*, unsigned)
+    static_assert(Bits <= 32u);
+    template <typename V, typename Out>
+    static bool put(const V&, Out& out)
     {
-        return true;  // encode() starts from zeroes
+        out.put(Bits, 0u);
+        return true;
     }
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V&)
+    template <typename V, typename In>
+    static bool get(In& in, V&)
     {
-        return !Checked || dpt_detail::getBits(data, position, Bits) == 0u;
+        const uint32_t bits = in.get(Bits);
+        return !Checked || bits == 0u;
     }
     static constexpr void notation(dpt_detail::Notation& out) { out.add('r', Bits); }
 };
@@ -527,15 +583,15 @@ template <auto Member, typename Codec>
 struct Nested {
     static constexpr bool kFloat = Codec::kFloat;
     static constexpr unsigned kBits = Codec::kBits;
-    template <typename V>
-    static bool put(const V& value, uint8_t* data, unsigned position)
+    template <typename V, typename Out>
+    static bool put(const V& value, Out& out)
     {
-        return Codec::put(value.*Member, data, position);
+        return Codec::put(value.*Member, out);
     }
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V& value)
+    template <typename V, typename In>
+    static bool get(In& in, V& value)
     {
-        return Codec::get(data, position, value.*Member);
+        return Codec::get(in, value.*Member);
     }
     static constexpr void notation(dpt_detail::Notation& out) { Codec::notation(out); }
 };
@@ -547,25 +603,23 @@ struct NestedArray {
     using array_type = typename dpt_detail::MemberOf<Member>::type;
     static constexpr size_t kCount = std::tuple_size_v<array_type>;
     static constexpr unsigned kBits = static_cast<unsigned>(kCount) * Codec::kBits;
-    template <typename V>
-    static bool put(const V& value, uint8_t* data, unsigned position)
+    template <typename V, typename Out>
+    static bool put(const V& value, Out& out)
     {
         for (const auto& element : value.*Member) {
-            if (!Codec::put(element, data, position)) {
+            if (!Codec::put(element, out)) {
                 return false;
             }
-            position += Codec::kBits;
         }
         return true;
     }
-    template <typename V>
-    static bool get(const uint8_t* data, unsigned position, V& value)
+    template <typename V, typename In>
+    static bool get(In& in, V& value)
     {
         for (auto& element : value.*Member) {
-            if (!Codec::get(data, position, element)) {
+            if (!Codec::get(in, element)) {
                 return false;
             }
-            position += Codec::kBits;
         }
         return true;
     }
@@ -599,49 +653,64 @@ struct DptFields : dpt_detail::FamilyOf<Fields...> {
 
     static util::Result<size_t> encode(const Value& value, std::span<uint8_t> data)
     {
-        if (data.size() < kFormat.octets()) {
-            return util::ErrorCode::BufferTooSmall;
+        if constexpr (kBits <= 32u) {
+            dpt_detail::WordWriter out;
+            if (!put(value, out)) {
+                return util::ErrorCode::InvalidParameter;
+            }
+            return dpt_detail::storeWord(out.word, data, kFormat.octets());
+        } else {
+            if (data.size() < kFormat.octets()) {
+                return util::ErrorCode::BufferTooSmall;
+            }
+            dpt_detail::OctetWriter out{data.data()};
+            if (!put(value, out)) {
+                return util::ErrorCode::InvalidParameter;
+            }
+            return size_t{kFormat.octets()};
         }
-        for (size_t i = 0; i < kFormat.octets(); ++i) {
-            data[i] = 0u;
-        }
-        if (!put(value, data.data(), kFormat.octets() * 8u - kBits)) {
-            return util::ErrorCode::InvalidParameter;
-        }
-        return size_t{kFormat.octets()};
     }
 
     /// @p value is only changed if the whole of @p data is valid.
     static util::Result<void> decode(std::span<const uint8_t> data, Value& value)
     {
-        if (data.size() != kFormat.octets()) {
-            return util::ErrorCode::SizeMismatch;
-        }
         Value decoded{};
-        if (!get(data.data(), kFormat.octets() * 8u - kBits, decoded)) {
+        bool ok = false;
+        if constexpr (kBits <= 32u) {
+            dpt_detail::WordReader in{0, kBits};
+            if (!dpt_detail::loadWord(data, kFormat.octets(), in.word)) {
+                return util::ErrorCode::SizeMismatch;
+            }
+            ok = get(in, decoded);
+        } else {
+            if (data.size() != kFormat.octets()) {
+                return util::ErrorCode::SizeMismatch;
+            }
+            dpt_detail::OctetReader in{data.data()};
+            ok = get(in, decoded);
+        }
+        if (!ok) {
             return util::ErrorCode::InvalidParameter;
         }
         value = decoded;
         return util::Result<void>::ok();
     }
 
-    static bool put(const Value& value, uint8_t* data, unsigned position)
+    template <typename Out>
+    static bool put(const Value& value, Out& out)
     {
         if constexpr (kNormalised) {
             Value normalised = value;
-            return normalised.normalise() && putFields(normalised, data, position);
+            return normalised.normalise() && putFields(normalised, out);
         } else {
-            return putFields(value, data, position);
+            return putFields(value, out);
         }
     }
 
-    static bool get(const uint8_t* data, unsigned position, Value& value)
+    template <typename In>
+    static bool get(In& in, Value& value)
     {
-        const bool ok = ([&] {
-            const bool fieldOk = Fields::get(data, position, value);
-            position += Fields::kBits;
-            return fieldOk;
-        }() && ...);
+        const bool ok = (Fields::get(in, value) && ...);
         if constexpr (kNormalised) {
             return ok && value.normalise();
         } else {
@@ -656,13 +725,10 @@ private:
         { value.normalise() } -> std::same_as<bool>;
     };
 
-    static bool putFields(const Value& value, uint8_t* data, unsigned position)
+    template <typename Out>
+    static bool putFields(const Value& value, Out& out)
     {
-        return ([&] {
-            const bool ok = Fields::put(value, data, position);
-            position += Fields::kBits;
-            return ok;
-        }() && ...);
+        return (Fields::put(value, out) && ...);
     }
 };
 
@@ -703,14 +769,16 @@ public:
         }
         return result;
     }
-    static bool put(const Value& value, uint8_t* data, unsigned position)
+    template <typename Out>
+    static bool put(const Value& value, Out& out)
     {
-        return Fields::put(Holder{value}, data, position);
+        return Fields::put(Holder{value}, out);
     }
-    static bool get(const uint8_t* data, unsigned position, Value& value)
+    template <typename In>
+    static bool get(In& in, Value& value)
     {
         Holder holder;
-        const bool ok = Fields::get(data, position, holder);
+        const bool ok = Fields::get(in, holder);
         value = holder.value;
         return ok;
     }
