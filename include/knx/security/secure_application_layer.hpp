@@ -162,6 +162,10 @@ public:
                                          std::span<const uint8_t> plainTpdu,
                                          std::span<uint8_t> secureOut);
 
+    /// Sends the S-A_Sync_Response that had to wait for the one-per-second
+    /// limit, once it may go. Call periodically.
+    void processBackgroundWork();
+
     /**
      * @brief While this exists, a broadcast is the device's own and leaves in
      *        plain, not as an answer protected like the last request.
@@ -265,6 +269,15 @@ private:
                                      const SecurityControlField& scf,
                                      std::span<const uint8_t> tpdu);
 
+    /// A verified S-A_Sync_Request, as much of it as the answer needs.
+    struct SyncRequest {
+        SecureFrameInfo info{};
+        SecurityControlField scf{};
+        uint64_t sequence{0};  ///< SeqNrlocal, the next number the peer will use
+        std::array<uint8_t, kChallengeSize> challenge{};
+    };
+    void respondToSync(const SyncRequest& request);
+
     void rememberPeer(const IndividualAddress& peer, bool toolAccess, bool confidentiality);
     [[nodiscard]] const PeerContext* findPeer(const IndividualAddress& peer) const;
 
@@ -283,9 +296,13 @@ private:
     size_t _nextPeerSlot{0};
 
     /// millis() of the last S-A_Sync_Response; §5.3.2 requires at most one per
-    /// second so a flood of requests cannot be used to spin the device.
+    /// second.
     uint32_t _lastSyncResponseMs{0};
     bool _syncResponded{false};
+    /// The latest request that came sooner than that. ETS asks again within
+    /// half a second when it reconnects, and without an answer it goes on with
+    /// a number of its own, which this device may have to refuse as too old.
+    std::optional<SyncRequest> _waitingSync{};
 };
 
 } // namespace security

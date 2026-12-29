@@ -128,13 +128,15 @@ std::vector<uint8_t> tpduOf(const std::vector<uint8_t>& frame) {
 
 /// Secure a plain TPDU the way a peer holding @p key does (03/03/07 §5.1):
 /// 03 F1 | SCF | SeqNr(6) | ENC(APDU) | ENC(MAC). Connectionless, so TPCI 0.
+/// An S-A_Sync_Request has the KNX serial number, @p serial, after the SeqNr.
 std::vector<uint8_t> secureTpdu(const security::SecureApplicationLayer::Key& key,
                                 uint8_t scf,
                                 uint64_t sequence,
                                 IndividualAddress source,
                                 uint16_t destination,
                                 bool group,
-                                std::span<const uint8_t> plainTpdu) {
+                                std::span<const uint8_t> plainTpdu,
+                                std::span<const uint8_t> serial = {}) {
     security::SecureBlockContext ctx;
     ctx.srcIa = source;
     ctx.dstRaw = destination;
@@ -147,6 +149,7 @@ std::vector<uint8_t> secureTpdu(const security::SecureApplicationLayer::Key& key
     std::array<uint8_t, 16> block0{};
     const bool confidential = (scf & 0x10u) != 0u;
     std::vector<uint8_t> associated{scf};
+    associated.insert(associated.end(), serial.begin(), serial.end());
     const std::span<const uint8_t> payload = confidential ? plainTpdu : std::span<const uint8_t>{};
     if (!confidential) {
         associated.insert(associated.end(), plainTpdu.begin(), plainTpdu.end());
@@ -165,6 +168,7 @@ std::vector<uint8_t> secureTpdu(const security::SecureApplicationLayer::Key& key
     std::vector<uint8_t> tpdu{security::DataSecureSession::APCI_SEC_HIGH,
                               security::DataSecureSession::APCI_SEC_LOW, scf};
     tpdu.insert(tpdu.end(), nonce.begin(), nonce.end());
+    tpdu.insert(tpdu.end(), serial.begin(), serial.end());
     if (confidential) {
         tpdu.insert(tpdu.end(), enciphered.begin() + 4, enciphered.end());   // payload first
     } else {
@@ -528,6 +532,27 @@ void test_plain_writes_without_a_negative_answer_are_ignored(void) {
     TEST_ASSERT_TRUE(tpduOf(takeAcknowledgedFrame()) == expected);
 }
 
+// ETS synchronises again within half a second when it reconnects. The limit of
+// one answer per second delays the second answer, but does not lose it.
+void test_two_sync_requests_within_a_second_both_get_an_answer(void) {
+    constexpr uint8_t kScfToolSyncRequest = 0x92;
+    constexpr uint8_t kScfToolSyncResponse = 0x93;
+    const std::array<uint8_t, 6> noSerial{};
+    const auto request = [&](uint64_t sequence, uint8_t challenge) {
+        const std::array<uint8_t, 6> octets{challenge, 2, 3, 4, 5, 6};
+        inject(tp1Frame(kPeer, kDevice.raw, false,
+                        secureTpdu(kToolKey, kScfToolSyncRequest, sequence, kPeer, kDevice.raw, false, octets, noSerial)));
+    };
+    request(0x10u, 1u);
+    TEST_ASSERT_EQUAL_HEX8(kScfToolSyncResponse, tpduOf(takeAcknowledgedFrame())[2]);
+
+    request(0x20u, 7u);
+    driver->clearSentFrames();
+    TEST_ASSERT_FALSE(runDeviceUntil([] { return driver->sentFrameCount() > 0u; }, 700u));
+    TEST_ASSERT_EQUAL_HEX8(kScfToolSyncResponse, tpduOf(takeAcknowledgedFrame())[2]);
+    TEST_ASSERT_EQUAL_UINT64(0x1Fu, device->securityObject().getToolAccessSequence());
+}
+
 #if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
 using Tpdu = std::vector<uint8_t>;
 constexpr uint8_t kScfToolAuthOnly = 0x80;
@@ -699,6 +724,7 @@ int main(void) {
     RUN_TEST(test_plain_management_writes_get_the_negative_answer_of_their_service);
     RUN_TEST(test_plain_reads_get_the_negative_answer_of_their_service);
     RUN_TEST(test_plain_writes_without_a_negative_answer_are_ignored);
+    RUN_TEST(test_two_sync_requests_within_a_second_both_get_an_answer);
 #if KNX_FEATURE_PROPERTY_EXT && KNX_FEATURE_FUNCTION_PROPERTIES
     RUN_TEST(test_security_failures_log_as_in_the_conformance_tests);
     RUN_TEST(test_security_report_as_in_the_conformance_tests);

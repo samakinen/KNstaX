@@ -571,6 +571,11 @@ void BusAccessStackPort::processBackgroundWork()
     if (_application) {
         _application->processBackgroundWork();
     }
+#if KNX_SECURE_ENABLED
+    if (_secureAl) {
+        _secureAl->processBackgroundWork();
+    }
+#endif
 }
 
 util::Result<void> BusAccessStackPort::sendDataLinkFrame(const datalink::LDataFrame& frame)

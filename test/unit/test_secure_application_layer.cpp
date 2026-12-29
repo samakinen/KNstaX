@@ -261,7 +261,7 @@ void test_sync_request_raises_stored_sequence_but_not_our_own(void) {
     TEST_ASSERT_EQUAL_UINT64(2u, harness.securityObject.getSendingSequenceThreadSafe());
 }
 
-void test_second_sync_request_within_one_second_is_ignored(void) {
+void test_second_sync_request_within_one_second_is_answered_after_it(void) {
     Harness harness;
     harness.securityObject.setSendingSequence(2u);
     harness.securityObject.setToolAccessSequence(3u);
@@ -270,10 +270,59 @@ void test_second_sync_request_within_one_second_is_ignored(void) {
     (void)harness.sal->processIncoming(specSyncRequestInfo(), specSyncRequest(), plain);
     TEST_ASSERT_TRUE(harness.sent);
 
+    const auto answer = harness.sentTpdu;
+
+    // ETS closes its connection and asks again on a new one, 0.4 s later.
     harness.sent = false;
-    harness.securityObject.setToolAccessSequence(3u);
+    harness.nowMs += 400u;
     (void)harness.sal->processIncoming(specSyncRequestInfo(), specSyncRequest(), plain);
+    harness.nowMs += 599u;
+    harness.sal->processBackgroundWork();
     TEST_ASSERT_FALSE(harness.sent);  // must not answer twice inside one second
+    harness.nowMs += 1u;
+    harness.sal->processBackgroundWork();
+    TEST_ASSERT_TRUE(harness.sent);
+    TEST_ASSERT_TRUE(harness.sentTpdu == answer);
+
+    harness.sent = false;
+    harness.nowMs += 5000u;
+    harness.sal->processBackgroundWork();
+    TEST_ASSERT_FALSE(harness.sent);  // once
+}
+
+void test_waiting_sync_response_is_dropped_with_its_connection(void) {
+    Harness harness;
+    std::array<uint8_t, 64> plain{};
+    (void)harness.sal->processIncoming(specSyncRequestInfo(), specSyncRequest(), plain);
+    harness.sent = false;
+    (void)harness.sal->processIncoming(specSyncRequestInfo(), specSyncRequest(), plain);
+
+    harness.responseTpci6 = 0;  // no connection any more
+    harness.nowMs += 1000u;
+    harness.sal->processBackgroundWork();
+    TEST_ASSERT_FALSE(harness.sent);
+
+    // It does not come back, and does not hold up the next request.
+    harness.responseTpci6 = 0x10;
+    harness.sal->processBackgroundWork();
+    TEST_ASSERT_FALSE(harness.sent);
+    (void)harness.sal->processIncoming(specSyncRequestInfo(), specSyncRequest(), plain);
+    TEST_ASSERT_TRUE(harness.sent);
+}
+
+void test_forged_sync_request_does_not_replace_the_waiting_one(void) {
+    Harness harness;
+    std::array<uint8_t, 64> plain{};
+    (void)harness.sal->processIncoming(specSyncRequestInfo(), specSyncRequest(), plain);
+    harness.sent = false;
+    (void)harness.sal->processIncoming(specSyncRequestInfo(), specSyncRequest(), plain);
+    auto forged = specSyncRequest();
+    forged.back() ^= 1u;
+    (void)harness.sal->processIncoming(specSyncRequestInfo(), forged, plain);
+    TEST_ASSERT_EQUAL_UINT32(1u, harness.securityObject.failureCount(objects::SecurityFailure::Cryptographic));
+    harness.nowMs += 1000u;
+    harness.sal->processBackgroundWork();
+    TEST_ASSERT_TRUE(harness.sent);
 }
 
 void test_broadcast_sync_request_for_another_serial_is_ignored(void) {
@@ -752,7 +801,9 @@ int main(void) {
     RUN_TEST(test_tampered_data_apdu_is_rejected);
     RUN_TEST(test_spec_c14_sync_response_matches_specification);
     RUN_TEST(test_sync_request_raises_stored_sequence_but_not_our_own);
-    RUN_TEST(test_second_sync_request_within_one_second_is_ignored);
+    RUN_TEST(test_second_sync_request_within_one_second_is_answered_after_it);
+    RUN_TEST(test_waiting_sync_response_is_dropped_with_its_connection);
+    RUN_TEST(test_forged_sync_request_does_not_replace_the_waiting_one);
     RUN_TEST(test_broadcast_sync_request_for_another_serial_is_ignored);
     RUN_TEST(test_broadcast_sync_request_without_serial_number_is_ignored);
     RUN_TEST(test_uncommissioned_device_answers_broadcast_sync_request);

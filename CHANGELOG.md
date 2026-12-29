@@ -185,6 +185,12 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- **ETS could not download again to some secured devices** ("Device is secured
+  with a key not known within this project"). ETS synchronises the Data Secure
+  sequence numbers twice within half a second, and the second request was
+  dropped, as a device answers one per second at most. That went unnoticed until
+  the number the device had stored was ahead of the one ETS uses, for example
+  after a download by another tool. The answer now waits for the second to pass.
 - **A telegram received while the device was sending is answered.** One that
   ended while a telegram of the device's own was on its way was handed up from
   inside that send, where its acknowledgement and its answer found the link busy

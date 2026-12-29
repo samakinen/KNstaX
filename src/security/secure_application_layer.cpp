@@ -472,12 +472,6 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
         return {SecureRxDisposition::Rejected, 0};
     }
 
-    // §5.3.2 step 1: at most one response per second.
-    const uint32_t now = _clock ? _clock() : 0u;
-    if (_syncResponded && static_cast<uint32_t>(now - _lastSyncResponseMs) < 1000u) {
-        return {SecureRxDisposition::Consumed, 0};
-    }
-
     const uint8_t* cursor = tpdu.data() + kSecureApciSize + kScfSize;
     const uint64_t seqLocal = readSecureU48BE(std::span<const uint8_t, 6>(cursor, 6));
     cursor += kSequenceSize;
@@ -507,20 +501,19 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
                  info.source.raw, scf.toolAccess ? "tool" : "P2P");
         return {SecureRxDisposition::Consumed, 0};
     }
-    const Key key = keyResult.value();
 
     std::array<uint8_t, 6> nonce{};
     writeSecureU48BE(std::span<uint8_t, 6>(nonce), seqLocal);
 
-    std::array<uint8_t, kChallengeSize> challenge{};
-    auto decResult = ccmDecrypt(key,
+    SyncRequest request{info, scf, seqLocal, {}};
+    auto decResult = ccmDecrypt(keyResult.value(),
                                 blockContext(info),
                                 std::span<const uint8_t, 6>(nonce),
                                 scf.encode(),
                                 serial,
                                 std::span<const uint8_t>(cursor, kChallengeSize),
                                 std::span<const uint8_t, kMacSize>(cursor + kChallengeSize, kMacSize),
-                                challenge);
+                                request.challenge);
     if (decResult.isError()) {
         // §5.3.2 step 3: any verification error means no answer at all.
         KNX_LOGW(TAG, "S-A_Sync_Request from 0x%04X failed verification", info.source.raw);
@@ -528,31 +521,38 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
         return {SecureRxDisposition::Consumed, 0};
     }
 
-    // §5.3.2 step 4: SeqNrlocal is the *next* number the peer will use, while we
-    // store the last one we accepted — hence the -1 / +1 around the comparison.
-    const uint64_t storedLocal = scf.toolAccess ? _securityObject.getToolAccessSequence()
-                                                : _securityObject.getPeerSequence(info.source);
-    const uint64_t candidate = seqLocal - 1u;
-    const uint64_t newStoredLocal = std::max(candidate, storedLocal);
-    if (scf.toolAccess) {
-        _securityObject.setToolAccessSequence(newStoredLocal);
-    } else if (_securityObject.setPeerSequence(info.source, newStoredLocal).isError()) {
-        // No room to remember the partner's number: no answer, as for any
-        // request that cannot be served (§5.3.2 step 3).
-        return {SecureRxDisposition::Consumed, 0};
+    // §5.3.2 step 1: at most one response per second. A verified request that
+    // comes sooner is answered when the second is over; the latest one counts,
+    // as its sender has given up on the one before.
+    _waitingSync = request;
+    processBackgroundWork();
+    return {SecureRxDisposition::Consumed, 0};
+}
+
+void SecureApplicationLayer::processBackgroundWork()
+{
+    if (!_waitingSync) {
+        return;
     }
-
-    // SeqNrremote is the number we will use ourselves next. Sending a sync
-    // response must not consume it (NOTE 44).
-    const uint64_t seqRemote = _securityObject.getSendingSequenceThreadSafe() + 1u;
-
-    std::array<uint8_t, kChallengeSize> random{};
-    if (_randomSource) {
-        _randomSource(random);
+    const uint32_t now = _clock ? _clock() : 0u;
+    if (_syncResponded && static_cast<uint32_t>(now - _lastSyncResponseMs) < 1000u) {
+        return;
     }
+    const SyncRequest request = *_waitingSync;
+    _waitingSync.reset();
+    respondToSync(request);
+}
 
-    SecurityControlField responseScf = scf;
-    responseScf.service = SecureService::SyncResponse;
+void SecureApplicationLayer::respondToSync(const SyncRequest& request)
+{
+    const SecureFrameInfo& info = request.info;
+    const SecurityControlField& scf = request.scf;
+
+    // Looked up again: ETS may have written a new key since the request.
+    const auto keyResult = selectKey(info, info.source, scf.toolAccess);
+    if (keyResult.isError()) {
+        return;
+    }
 
     SecureFrameInfo outgoing;
     outgoing.source = _ownAddress;
@@ -569,7 +569,36 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
         // The response travels with our own send sequence number, so the TPCI
         // the MAC covers has to come from the transport, not from the request.
         outgoing.tpci6 = _tpciResolver(outgoing);
+        if (outgoing.tpci6 == 0) {
+            return;  // the connection was closed while the answer waited
+        }
     }
+
+    // §5.3.2 step 4: SeqNrlocal is the *next* number the peer will use, while we
+    // store the last one we accepted — hence the -1 / +1 around the comparison.
+    const uint64_t storedLocal = scf.toolAccess ? _securityObject.getToolAccessSequence()
+                                                : _securityObject.getPeerSequence(info.source);
+    const uint64_t candidate = request.sequence - 1u;
+    const uint64_t newStoredLocal = std::max(candidate, storedLocal);
+    if (scf.toolAccess) {
+        _securityObject.setToolAccessSequence(newStoredLocal);
+    } else if (_securityObject.setPeerSequence(info.source, newStoredLocal).isError()) {
+        // No room to remember the partner's number: no answer, as for any
+        // request that cannot be served (§5.3.2 step 3).
+        return;
+    }
+
+    // SeqNrremote is the number we will use ourselves next. Sending a sync
+    // response must not consume it (NOTE 44).
+    const uint64_t seqRemote = _securityObject.getSendingSequenceThreadSafe() + 1u;
+
+    std::array<uint8_t, kChallengeSize> random{};
+    if (_randomSource) {
+        _randomSource(random);
+    }
+
+    SecurityControlField responseScf = scf;
+    responseScf.service = SecureService::SyncResponse;
 
     std::array<uint8_t, 2 * kSequenceSize> payload{};
     writeSecureU48BE(std::span<uint8_t, 6>(payload.data(), 6), seqRemote);
@@ -580,10 +609,10 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
     response[1] = DataSecureSession::APCI_SEC_LOW;
     response[2] = responseScf.encode();
     for (size_t i = 0; i < kChallengeSize; ++i) {
-        response[3 + i] = static_cast<uint8_t>(challenge[i] ^ random[i]);
+        response[3 + i] = static_cast<uint8_t>(request.challenge[i] ^ random[i]);
     }
 
-    auto encResult = ccmEncrypt(key,
+    auto encResult = ccmEncrypt(keyResult.value(),
                                 blockContext(outgoing),
                                 std::span<const uint8_t, 6>(random),
                                 responseScf.encode(),
@@ -593,10 +622,10 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
     if (encResult.isError()) {
         KNX_LOGE(TAG, "Failed to build S-A_Sync_Response: %s",
                  util::errorCodeToString(encResult.error()));
-        return {SecureRxDisposition::Consumed, 0};
+        return;
     }
 
-    _lastSyncResponseMs = now;
+    _lastSyncResponseMs = _clock ? _clock() : 0u;
     _syncResponded = true;
     rememberPeer(info.source, scf.toolAccess, true);
 
@@ -612,8 +641,6 @@ SecureRxResult SecureApplicationLayer::handleSyncRequest(const SecureFrameInfo& 
                      static_cast<unsigned long long>(newStoredLocal + 1u));
         }
     }
-
-    return {SecureRxDisposition::Consumed, 0};
 }
 
 util::Result<size_t> SecureApplicationLayer::processOutgoing(const SecureFrameInfo& info,
