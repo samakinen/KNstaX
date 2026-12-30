@@ -12,7 +12,11 @@
 #include "esp_random.h"
 #include "esp_mac.h"
 #include "esp_log.h"
+#include "knx/config.hpp"
 #include "knx/util/log.hpp"
+#if defined(CONFIG_KNX_ENABLE_SECURITY) && defined(CONFIG_KNX_AES_BACKEND_ESP_HW)
+#include "knx/security/aes_block.hpp"
+#endif
 #include <cstdlib>
 #include <cstring>
 
@@ -28,7 +32,15 @@ Esp32Platform::Esp32Platform()
 {
     std::memset(_macAddress, 0, sizeof(_macAddress));
     initSerialNumber();
-    
+
+#if defined(CONFIG_KNX_ENABLE_SECURITY) && defined(CONFIG_KNX_AES_BACKEND_ESP_HW)
+    // The first AES context makes ESP-IDF allocate the peripheral's interrupt,
+    // in a critical section measured at 150 µs on an ESP32-C6. Here nothing is
+    // on the bus yet; at the first secured telegram it costs the bit-bang
+    // receiver whatever arrives meanwhile.
+    { [[maybe_unused]] const security::Aes128BlockCipher allocateAesInterrupt; }
+#endif
+
     KNX_LOGD(TAG, "ESP32 Platform initialized");
     KNX_LOGD(TAG, "Serial Number: 0x%08X", static_cast<unsigned int>(_serialNumber));
 }

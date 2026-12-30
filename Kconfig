@@ -265,6 +265,22 @@ menu "KNX Stack Configuration"
                 service is global: the IRAM requirement applies to every GPIO ISR handler
                 the application attaches, not just KNstaX's.
 
+        config KNX_TP1_BITBANG_RTOS_IN_IRAM
+            bool "Run FreeRTOS from internal RAM"
+            depends on KNX_TP1_BITBANG
+            default y
+            select FREERTOS_IN_IRAM
+            help
+                Selects ESP-IDF's FREERTOS_IN_IRAM (ESP-IDF 6; earlier versions do this
+                unless told otherwise).
+
+                FreeRTOS masks the TP1 interrupts in its critical sections. From flash,
+                such a section also waits for every instruction the cache does not hold,
+                and lasts tens of microseconds instead of a few: enough to lose a bit or
+                a character of a telegram that is being received. Costs some 10 KiB of
+                internal RAM. Leave it on unless that RAM is needed and the interrupt
+                latency has been measured (docs/reference/board_bringup_guide.md, Step 5).
+
         config KNX_TP1_BITBANG_TIMING_STATS
             bool "Enable ISR timing statistics (development only)"
             depends on KNX_TP1_BITBANG

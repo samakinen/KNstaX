@@ -155,6 +155,29 @@ Watch the driver's counters:
   DL-ACK is late. Measure the latency with `CONFIG_KNX_TP1_BITBANG_TIMING_STATS`
   (`bitbang_timing_stats.hpp`: timer jitter and the TX echo delay) and set
   `CONFIG_KNX_TP1_BITBANG_REACTION_LATENCY_US` to compensate.
+- **checksum errors** in the log ("Checksum mismatch", with a telegram that is
+  a few octets short or has a shifted bit), at a steady interval or together
+  with another activity of the device: something masks the TP1 interrupts for
+  more than about 30 µs. The sender repeats the telegram, so nothing else shows
+  it. The usual cause is a driver whose critical section runs from flash. The
+  stack takes care of FreeRTOS (`CONFIG_KNX_TP1_BITBANG_RTOS_IN_IRAM`) and of
+  its own AES use; drivers the application uses are the application's. For the
+  I²C master, a linker fragment in the application (`LDFRAGMENTS` of
+  `idf_component_register`) places it in internal RAM:
+
+  ```
+  [mapping:app_i2c_driver]
+  archive: libesp_driver_i2c.a
+  entries:
+      i2c_master (noflash)
+
+  [mapping:app_i2c_hal]
+  archive: libesp_hal_i2c.a
+  entries:
+      i2c_hal (noflash)
+  ```
+
+  (ESP-IDF 5 has the second object in `libhal.a`.)
 
 ## Step 6: validate against the virtual bus
 

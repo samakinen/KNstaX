@@ -300,6 +300,20 @@ The tightest margin in the driver is the start-bit re-read. The dominant pulse
 lasts 35 µs, so edge-ISR entry latency plus alarm lateness plus `v` must stay
 below it. `linkCounters().startValidationRejects` counts misses.
 
+With `v` = 5 µs that leaves about 30 µs for everything that masks level-3
+interrupts, and a data bit tolerates bit − s = 52 µs. A critical section that
+runs from flash exceeds both once its code has left the cache. Measured on an
+ESP32-C6 with ESP-IDF 6.1 and a 10 kHz probe timer at the same priority:
+
+| Critical section | From flash | Remedy |
+|---|---|---|
+| allocating the AES interrupt, at the first AES operation | 127–150 µs, once | `Esp32Platform` does it before the bus opens |
+| I²C master, start of a transaction after a pause | up to 58 µs | the driver in IRAM, in the application (bring-up guide, Step 5) |
+| FreeRTOS, task notification | 31 µs | `KNX_TP1_BITBANG_RTOS_IN_IRAM` |
+| NVS commit | not seen | — |
+
+With the three remedies the longest was 23 µs.
+
 ### 4.3 One hardware compare for two timelines
 
 RX and TX each keep a deadline (`_rxAlarmUs`, `_txAlarmUs`, 0 = none).

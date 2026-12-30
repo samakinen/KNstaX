@@ -185,6 +185,13 @@ change the API, and **Changed** and **Removed** say what to do about it.
 
 ### Fixed
 
+- **Telegrams damaged now and then in reception on ESP-IDF 6** (bit-bang
+  backend). FreeRTOS runs from flash there, and so do its critical sections,
+  which held the bit timing up for tens of microseconds; the backend now selects
+  `FREERTOS_IN_IRAM` (`KNX_TP1_BITBANG_RTOS_IN_IRAM`, some 10 KiB of RAM). The
+  AES peripheral's interrupt is allocated before the bus opens and no longer at
+  the first secured telegram. What an application has to do about its own
+  drivers is in the bring-up guide, Step 5.
 - **ETS could not download again to some secured devices** ("Device is secured
   with a key not known within this project"). ETS synchronises the Data Secure
   sequence numbers twice within half a second, and the second request was
