@@ -23,8 +23,8 @@ What has been proven on hardware against ETS6:
 
 | Hardware | Bus interface | Proven with ETS6 |
 |---|---|---|
-| ESP32-C6 ([Habinari](https://github.com/samakinen/habinari-firmware) room controller) | Software bit-bang TP1 (STKNX transceiver) | Discovery, individual address, application download, group communication; **KNX Data Secure**: secure commissioning, secured download, secured group communication |
-| GD32F103 (STM32F103-compatible Cortex-M3, 128 KiB flash / 20 KiB RAM; [H8i8o](https://github.com/samakinen/h8i8o) 8-in/8-out module) | Siemens TP-UART2 | Product import, individual address, application and parameter download, group communication, configuration kept in flash across restarts and power cuts; **KNX Data Secure**: secure commissioning with the device certificate, secured download, secured group communication in both directions |
+| ESP32-C6 ([Habinari](https://github.com/samakinen/habinari-firmware) room controller) | Software bit-bang TP1 (STKNX transceiver) | Discovery, individual address by programming button or serial number, full and partial download, group communication; **KNX Data Secure**: secure commissioning, secured download, secured group communication, refusal of plain access |
+| GD32F103 (STM32F103-compatible Cortex-M3, 128 KiB flash / 20 KiB RAM; [H8i8o](https://github.com/samakinen/h8i8o) 8-in/8-out module) | Siemens TP-UART2 | The same, with the configuration and the Data Secure state kept in the MCU's own flash across restarts and power cuts |
 | ESP32-C6 (Habinari, KNX IP variant) | KNXnet/IP routing over Wi-Fi | Discovery and commissioning as a KNX IP device on an unsecured backbone |
 
 KNXnet/IP tunnelling, KNX IP Secure tunnelling and Data Secure over IP are
@@ -53,7 +53,8 @@ develop or validate them against.
   exported to the product file, so what ETS shows is what the device does.
 - **Every datapoint type of the standard.** All 475, under the standard's own
   names, with named modes and flags and with units that cannot be mixed up. A
-  type that a product does not use is not in its firmware. The named helpers pick the
+  type that a product does not use is not in its firmware, and a product can add
+  its own. The named helpers pick the
   KNX-standard sub-type per signal — a contact reported as 1.001 instead of
   1.019 works on the wire but shows up in ETS as a switch.
 - **Two TP1 physical layers** behind a medium-neutral MAC engine: a
@@ -224,17 +225,17 @@ stronger claim, kept in its own column on purpose.
 |---|---|---|
 | TP1, bit-bang (ESP32) | Yes | **Yes** — download and group communication on a live bus |
 | TP1, TP-UART2 (bare-metal Cortex-M) | Yes | **Yes** — download and group communication on a live bus (GD32F103) |
-| TP1, NCN5120 / NCN5130 | No — the TP-UART backend is structured for the family; the differences are not coded | — |
-| Bus power-fail warning (TP-UART2 `SAVE`, bit-bang `KNX_OK`) | Yes, debounced; the stack saves the Data Secure sequence state on the loss, and an early-warning interrupt can call `requestPowerFailSave()` sooner | **Partly** — the warning pin was read and timed on a GD32F103 (about 120 ms of supply after it); the save itself is host-tested |
+| TP1, NCN5120 / NCN5130 | No — the TP-UART backend has a place for the family's differences | — |
+| Bus power-fail warning (TP-UART2 `SAVE`, bit-bang `KNX_OK`) | Yes, debounced; the stack saves the Data Secure sequence state on the loss, and an early-warning interrupt can call `requestPowerFailSave()` sooner | **Partly** — bus power cuts on both backends lost no state; the hold-up time after the warning was measured on the GD32F103 board (about 120 ms) |
 | Flash persistence (`FlashLogPersistence`) | Yes | **Yes** — power cut at random moments on a GD32F103, every record whole |
-| KNX Data Secure | Yes — fixed-capacity key tables, persistent sequence numbers, FDSK/device-certificate helpers | **Yes** on both TP1 backends (ESP32-C6 bit-bang, GD32F103 TP-UART2) — secure commissioning, secured download, secured group communication |
+| KNX Data Secure | Yes — fixed-capacity key tables, persistent sequence numbers, FDSK/device-certificate helpers | **Yes** on both TP1 backends (ESP32-C6 bit-bang, GD32F103 TP-UART2) — secure commissioning, full and partial secured downloads, secured group communication, sequence numbers across a power cut, refusal of plain access |
 | KNXnet/IP routing (multicast), KNX IP medium | Yes | **Yes** — commissioned from ETS6 on an ESP32-C6 over Wi-Fi (unsecured backbone); also tested against `xknx` in CI |
 | KNXnet/IP tunnelling (unicast) | Yes, client and interface server | **No** — tested on the wire against `xknx` in CI |
 | KNXnet/IP Secure Tunnelling | Yes, ECDH + `.knxkeys` import | **No** — tested on the wire against `xknx` in CI |
 | KNXnet/IP Device Management | Yes, version 1, for products on KNXnet/IP routing: over UDP and TCP, plain or in a KNXnet/IP Secure session | **No** — host-tested end to end; commissioning a secured backbone from ETS has not been tried |
 | KNX Secure Routing | Yes, opt-in; needs a provisioned backbone key | **No** |
 | Couplers / Router Object | Yes, opt-in via `configureRouterRole()` | **No** — the routing actions have not run on a real two-line installation |
-| Serial-number commissioning | Yes | **No** |
+| Serial-number commissioning | Yes | **Yes** — on both TP1 backends, with Data Secure |
 | RF, Powerline | No, and not planned | — |
 
 | Platform | Status |
@@ -255,16 +256,17 @@ the certificate. The H8i8o firmware shows the whole flow — key generation at
 first start, storage that survives a factory reset, and the certificate in the
 boot log and on a label.
 
-Budget for it: on the Cortex-M3 reference device Data Secure adds about 20 KB
-of flash and 2.3 KB of RAM (see [Footprint](#footprint-and-capacity)), and a
+Budget for it: on the Cortex-M3 reference device Data Secure adds about 23 KB
+of flash and 1.8 KB of RAM (see [Footprint](#footprint-and-capacity)), and a
 secured telegram needs about 1.6 KiB of stack in the CCM path, so plan a stack
 of about 5 KiB on bare metal. Set `CONFIG_KNX_MAX_APDU_LENGTH=55` on a
 TP-UART2 board, the largest APDU a 64-octet frame carries and what ETS needs to
 write a key table entry in one frame.
 
-The [conformance status](docs/reference/knx_conformance_status.md#knx-secure)
-describes the access policies, sequence-number persistence and what remains
-open.
+[Data Secure](docs/reference/data_secure.md) has the options, the key table sizes
+and how sequence numbers survive a restart; the
+[conformance status](docs/reference/knx_conformance_status.md#knx-secure) has the
+access policies and what remains open.
 
 ## Footprint and capacity
 
@@ -275,17 +277,17 @@ fails if flash or RAM exceeds its budget in `budgets/`:
 
 | Reference device | KNstaX flash | KNstaX RAM (static + heap) |
 |---|---:|---:|
-| `tp1-small`, Cortex-M3 | 74.6 KB | 7.0 KB |
-| `tp1-small`, Cortex-M0+ | 78.1 KB | 7.0 KB (linked, not run) |
-| `tp1-standard`, Cortex-M4 | 88.5 KB | 10.7 KB |
-| `tp1-small` + Data Secure (software AES, 55-octet APDU), Cortex-M3 | 96.8 KB | 8.8 KB |
+| `tp1-small`, Cortex-M3 | 74.8 KB | 7.0 KB |
+| `tp1-small`, Cortex-M0+ | 78.4 KB | 7.0 KB (linked, not run) |
+| `tp1-standard`, Cortex-M4 | 89.1 KB | 10.7 KB |
+| `tp1-small` + Data Secure (software AES, 55-octet APDU), Cortex-M3 | 97.5 KB | 8.8 KB |
 
 Budgets only move down unless an increase is justified; a pull request shows
 the change against its base. The plain Cortex-M3 budget also checks that the
 whole device — KNstaX plus reservations for application, board support,
 persistence and stack — fits a 128 KiB / 20 KiB part. For a real Data Secure
-product on that part, see the H8i8o: its complete image is about 118 KB of a
-120 KiB image region.
+product on that part, see the H8i8o: its complete image is 114 kB of a 120 KiB
+(123 kB) image region.
 
 - The device is **one object** that a product can keep in static storage
   (`CommissionedProductStorage`), as these reference devices do: the linker
@@ -312,7 +314,8 @@ Table capacities are Kconfig options, set per profile:
 These are this stack's defaults, **not** KNX protocol ceilings. A product
 overrides them in its own defconfig fragment; the constraint to check is the
 device's memory, not the specification.
-[Small-target profile](docs/design/small-target-profile.md) has the details.
+[Build configuration](docs/reference/configuration.md) lists every capacity by
+profile.
 
 ## Authoring surface
 
@@ -412,8 +415,8 @@ compiled and not exposed to ETS, and a product that uses it fails to build.
 `-DKNX_HOST_PROFILE=host-minimal` runs the host suite with the `tp1-small`
 feature set, and `host-tp1` does so without KNXnet/IP.
 
-The older CMake options (`-DKNX_FEATURE_NETIP=OFF`, `-DKNX_SECURE_ENABLED=OFF`
-and the like) still work as overrides over the profile, but are deprecated.
+[Build configuration](docs/reference/configuration.md) has the values of each
+profile.
 
 ### Requirements
 
@@ -425,8 +428,8 @@ and the like) still work as overrides over the profile, but are deprecated.
   board provides three C interfaces: a UART (`include/knx/physical/uart_hal.h`),
   flash for persistence, and a millisecond tick.
   [ports/gd32f1](ports/gd32f1/README.md) implements them and explains how to
-  port them; [Cortex-M and TP-UART2](docs/design/cortex-m-tpuart2-support.md)
-  has the background.
+  port them; [TP-UART2 backend](docs/reference/tpuart2_backend.md) describes the
+  chip's protocol and timing.
 
 ### Using it as an ESP-IDF component
 
@@ -467,6 +470,10 @@ lists what stands between the stack and a certifiable device.
 | [ETS export guide](docs/reference/ets_export_guide.md) | Product definition → ETS product file, parameter UI, the load procedure |
 | [Board bring-up guide](docs/reference/board_bringup_guide.md) | Getting a new bit-bang TP1 board onto the bus without taking the line down |
 | [GD32F1 reference port](ports/gd32f1/README.md) | Bare-metal Cortex-M with a TP-UART2, and porting it to another MCU |
+| [Build configuration](docs/reference/configuration.md) | Profiles, features, table sizes, heap policy, the size gate |
+| [Data Secure](docs/reference/data_secure.md) | What a secure product supplies, key tables, AES backends, sequence numbers and flash wear |
+| [TP-UART2 backend](docs/reference/tpuart2_backend.md) | Protocol, acknowledge deadline, flash erases, the board interface |
+| [Bit-bang receiver](docs/reference/tp1_bitbang_isr.md) | State machine, timing schedule and interrupt tolerance |
 | [Troubleshooting](docs/reference/troubleshooting.md) | ETS commissioning and bus-level failures, by symptom |
 | [Conformance status](docs/reference/knx_conformance_status.md) | Service-by-service inventory; what is missing and why |
 | [Architecture](ARCHITECTURE.md) | Internal structure and invariants |
@@ -477,11 +484,6 @@ lists what stands between the stack and a certifiable device.
 | [Development guidelines](DEVELOPMENT_GUIDELINES.md) | Contributing |
 | [Bench checklist](docs/reference/bench_checklist.md) | What to run on hardware before a release |
 | [Releasing](docs/reference/releasing.md) | Version numbers, the release steps, repository rules |
-
-[Design records](docs/design/README.md) explain why the bare-metal platform,
-the small-target profile, the parameter model, the software AES and Data Secure
-on small parts are built the way they are, with the measurements taken at the
-time. They are history; the documents above describe the current state.
 
 ## Contributing
 

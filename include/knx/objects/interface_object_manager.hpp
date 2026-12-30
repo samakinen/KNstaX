@@ -136,7 +136,7 @@ public:
 
     /// Reserved persistence key holding the Data Secure sending ceiling: no
     /// sending sequence number above it has been used, and every number up to
-    /// it may have been (docs/design/data-secure-sequence-persistence.md).
+    /// it may have been (docs/reference/data_secure.md).
     /// Not a property, so outside every PID of object type 17 like the key
     /// above, and not banked: a master reset does not influence the Sequence
     /// Number Sending (03/03/07 §5).

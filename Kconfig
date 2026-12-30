@@ -115,9 +115,8 @@ menu "KNX Stack Configuration"
                 tolerance for a late sampling alarm is therefore
                 (serial bit time − this offset), and the tolerance for an early
                 one is this offset. Mid-cell (52 µs of a 104 µs cell) splits
-                them evenly; the previous 78 µs default left only 26 µs of late
-                margin, which measured interrupt latency on a busy ESP32-C6 can
-                exceed, silently shifting bits into the wrong position.
+                them evenly. A sample later than its margin silently shifts bits
+                into the wrong position.
 
         config KNX_TP1_BITBANG_START_BIT_VALIDATION_US
             int "Start bit validation pulse duration (µs)"
@@ -129,8 +128,13 @@ menu "KNX Stack Configuration"
                 before the start bit is confirmed. The validation timer fires at
                 this offset from the edge and reads the bus level. If the bus has
                 already returned recessive, the edge is treated as a glitch and
-                discarded. Values of 15-20 µs are recommended. Must be less than
-                the zero-active time and the RX sample offset.
+                discarded. Must be less than the zero-active time and the RX
+                sample offset.
+
+                The start bit is dominant for 35 µs, so interrupts may be held
+                up for (35 µs - this value) before a character is lost. The
+                default of 15 rejects longer glitches; a lower value, such as
+                5, leaves more time on a device with much else to do.
 
         config KNX_TP1_BITBANG_ACCESS_FAIRNESS
             bool "Spread bus accesses at random (fairness)"
@@ -468,7 +472,7 @@ menu "KNX Stack Configuration"
                 at most this many numbers, which the 48-bit counter can afford.
 
                 Larger values mean fewer writes. See
-                docs/design/data-secure-sequence-persistence.md.
+                docs/reference/data_secure.md.
 
         config KNX_SECURE_REPLAY_CHECKPOINT_S
             int "Replay state checkpoint interval (s)"
@@ -516,7 +520,7 @@ menu "KNX Stack Configuration"
         # Capacities of the Security Interface Object. Each table is a fixed
         # array in its wire format, so the RAM is taken whether ETS fills it or
         # not, and a write past it gets a negative response, never an
-        # allocation (data-secure-small-target.md D3). A product's
+        # allocation. A product's
         # SecurityPolicy must not declare more than these.
 
         config KNX_SECURITY_GROUP_KEYS
@@ -704,8 +708,7 @@ menu "KNX Stack Configuration"
     menu "Capacities"
 
         # Not conditional on a medium: every build defines these, so config.hpp
-        # has no fallback for any of them. The defaults are the values the stack
-        # had before they were configurable. A capacity is a promise: when the
+        # has no fallback for any of them. A capacity is a promise: when the
         # table or queue is full the stack answers with an error (and the KNX
         # negative response where one exists), never an overwrite.
 

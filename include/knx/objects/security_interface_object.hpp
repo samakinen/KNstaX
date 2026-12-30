@@ -242,7 +242,7 @@ public:
     // A Data Secure sending number must never be used twice, across any reset.
     // Rather than storing the counter with every telegram, the device stores a
     // ceiling `window` numbers ahead and uses the numbers up to it freely
-    // (docs/design/data-secure-sequence-persistence.md §3.1). With no writer
+    // (docs/reference/data_secure.md). With no writer
     // installed (no persistence) there is no ceiling and the counter is
     // unlimited, as before.
 

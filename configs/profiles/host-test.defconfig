@@ -1,13 +1,11 @@
-# Host build for the test suite: every medium and every tool on, as the
-# standalone CMake options defaulted before profiles existed.
+# Host build for the test suite: every medium and every tool on.
 CONFIG_KNX_STANDALONE_PLATFORM_AUTO=y
 CONFIG_KNX_BUILD_TP1=y
 CONFIG_KNX_BUILD_NETIP=y
 CONFIG_KNX_ENABLE_TUNNELING=y
 CONFIG_KNX_ENABLE_COUPLER=y
 CONFIG_KNX_ENABLE_SECURITY=y
-# AES from mbedTLS, as before the backend was a choice (host-small runs the
-# suite on the software one).
+# AES from mbedTLS; host-small runs the suite on the software backend.
 CONFIG_KNX_AES_BACKEND_MBEDTLS=y
 CONFIG_KNX_BUILD_VIRTUAL_BUS=y
 CONFIG_KNX_BUILD_ETS_TOOLING=y

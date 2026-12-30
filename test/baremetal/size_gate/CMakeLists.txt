@@ -3,7 +3,7 @@
 
 # Bare-metal size gate: links the KNstaX share of a TP1 end device and leaves
 # an ELF for scripts/ci/knstax_size_gate.py. One reference device per profile
-# and core (small-target-profile.md section 7):
+# and core (docs/reference/configuration.md):
 #
 #   cmake -S test/baremetal/size_gate -B build/size_gate -G Ninja \
 #         -DCMAKE_TOOLCHAIN_FILE=<KNstaX>/cmake/toolchains/arm-none-eabi.cmake \

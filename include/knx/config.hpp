@@ -247,7 +247,7 @@ constexpr uint16_t RESTART_PROCESS_TIME_S = CONFIG_KNX_RESTART_PROCESS_TIME_S;
 #endif
 
 // Data Secure sequence state in persistent storage
-// (docs/design/data-secure-sequence-persistence.md). Both symbols depend on
+// (docs/reference/data_secure.md). Both symbols depend on
 // KNX_ENABLE_SECURITY, so a build without it takes the fallback, unused.
 #ifdef CONFIG_KNX_SECURE_SEQ_RESERVE
     constexpr uint64_t SECURE_SEQ_RESERVE = CONFIG_KNX_SECURE_SEQ_RESERVE;
@@ -264,7 +264,7 @@ constexpr uint16_t RESTART_PROCESS_TIME_S = CONFIG_KNX_RESTART_PROCESS_TIME_S;
 #endif
 
 // Security failures log: entries kept, and the longest wait before a changed
-// log is stored (docs/design/data-secure-sequence-persistence.md §3.6).
+// log is stored (docs/reference/data_secure.md).
 #ifdef CONFIG_KNX_SECURITY_FAILURE_LOG_ENTRIES
     constexpr size_t SECURITY_FAILURE_LOG_ENTRIES = CONFIG_KNX_SECURITY_FAILURE_LOG_ENTRIES;
 #else
@@ -280,7 +280,7 @@ constexpr uint16_t RESTART_PROCESS_TIME_S = CONFIG_KNX_RESTART_PROCESS_TIME_S;
 #endif
 
 // Capacities of the Security Interface Object (Kconfig "Security
-// Configuration"; data-secure-small-target.md D3). They depend on
+// Configuration"; docs/reference/data_secure.md). They depend on
 // KNX_ENABLE_SECURITY, so a build without it takes the fallbacks, which are
 // the Kconfig defaults and unused.
 #ifdef CONFIG_KNX_SECURITY_GROUP_KEYS

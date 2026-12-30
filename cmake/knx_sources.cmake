@@ -240,8 +240,8 @@ set(KNX_SOURCES_PLATFORM_COOPERATIVE
 
 # --- Optional features (Kconfig menu "Optional Features" and friends) ----
 # A feature that is off is absent: its sources are not in the build, which the
-# size gate checks with its forbid list (docs/design/small-target-profile.md
-# 3.3, rule 4). knx_optional_sources() adds the groups for the features the
+# size gate checks with its forbid list (docs/reference/configuration.md,
+# "Rules"). knx_optional_sources() adds the groups for the features the
 # configuration enables; both build modes call it, so they cannot disagree.
 
 # The router role of a line or backbone coupler (CONFIG_KNX_ENABLE_COUPLER).

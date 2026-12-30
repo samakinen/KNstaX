@@ -3,7 +3,7 @@
 
 /**
  * @file virtual_tpuart_chip.hpp
- * @brief Host-only TP-UART2 simulator and the character-level TP1 bus it sits on (K4)
+ * @brief Host-only TP-UART2 simulator and the character-level TP1 bus it sits on
  *
  * Three pieces, all driven by one microsecond clock that the bus owns:
  *
@@ -15,8 +15,8 @@
  *     their turn in the order they were asked for.
  *   - VirtualTpUartChip: the chip's host protocol on a UartHalVirtual, as the
  *     Siemens TP-UART2 technical manual (A6V11933793, June 2024) describes it
- *     and as the H8i8o's chip showed it (design note
- *     docs/design/cortex-m-tpuart2-support.md §3.8). It clocks host octets in
+ *     and as a chip on a live line showed it
+ *     (docs/reference/tpuart2_backend.md). It clocks host octets in
  *     and out at the UART's octet time, passes every bus octet to the host as
  *     it arrives (its own frames too), acknowledges on the bus by its own
  *     address evaluation or as U_AckInformation tells it (if that arrives
@@ -157,7 +157,7 @@ struct VirtualTpUartChipConfig {
     /// address-type octet (manual §3.2.3.1.8).
     uint32_t ackInformationDeadlineUs{1700u};
     /// Whether U_AckInformation with the addressed bit clear withdraws the
-    /// chip's own acknowledgement. The manual does not say (design note §3.9).
+    /// chip's own acknowledgement. The manual does not say.
     bool clearedAddressedBitWithdraws{true};
     /// Busy mode lasts this long unless ended earlier (manual §3.2.3.1.5).
     uint32_t busyModeUs{700000u};

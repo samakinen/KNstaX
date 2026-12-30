@@ -1,16 +1,11 @@
 # The same device with errors logged: for bring-up and field diagnosis.
-# Capacities arrive with the small-target profile's later work items; this
-# fragment only selects what is built.
 CONFIG_KNX_STANDALONE_PLATFORM_BAREMETAL=y
 CONFIG_KNX_BUILD_TP1=y
 CONFIG_KNX_BUILD_NETIP=n
 CONFIG_KNX_ENABLE_TUNNELING=n
 CONFIG_KNX_ENABLE_COUPLER=n
-# Data Secure is meant to be on in this profile. It builds with the software
-# AES (the size gate measures it on tp1-small, variant secure), but the
-# Security Interface Object still allocates during a secure download, which the
-# locked heap of this profile refuses: switch it on with the fixed-capacity
-# tables (data-secure-small-target.md D3-D5).
+# Off here. A product switches it on in its own fragment, with the capacities
+# of the key tables (docs/reference/data_secure.md).
 # CONFIG_KNX_ENABLE_SECURITY is not set
 CONFIG_KNX_BUILD_VIRTUAL_BUS=n
 CONFIG_KNX_BUILD_ETS_TOOLING=n
@@ -29,7 +24,7 @@ CONFIG_KNX_SEND_PIPELINE_DEPTH=4
 CONFIG_KNX_PENDING_ACTION_CAPACITY=16
 CONFIG_KNX_CALLBACK_CAPTURE_BYTES=8
 # Optional features: the standard end device. No coupler, no run-time DPT
-# catalogue; Secure and the management services ETS uses are on.
+# catalogue; the management services ETS uses are on.
 CONFIG_KNX_ENABLE_FUNCTION_PROPERTIES=y
 CONFIG_KNX_ENABLE_PROPERTY_EXT=y
 CONFIG_KNX_ENABLE_MEMORY_EXT=y

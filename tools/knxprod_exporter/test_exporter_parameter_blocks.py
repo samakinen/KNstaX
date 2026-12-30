@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2025-2026 Sami Mäkinen
-"""Parameter blocks in the product file (docs/design/parameter-model.md §3.8).
+"""Parameter blocks in the product file (docs/reference/ets_export_guide.md).
 
 A product with a parameter layout exports `parameterBlocks`: blocks with a
 base, a stride and a repeat count. These tests check what the exporter makes

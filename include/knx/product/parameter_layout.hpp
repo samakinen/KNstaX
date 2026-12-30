@@ -4,7 +4,7 @@
  * @file parameter_layout.hpp
  * @brief ETS parameters as a byte image with a compile-time layout
  *
- * The parameter model of docs/design/parameter-model.md. A product takes it
+ * The parameter model (docs/reference/ets_export_guide.md). A product takes it
  * with makeCommissionedProduct<kParameters>(...); parameter_layout_export.hpp
  * writes it for the knxprod exporter.
  *

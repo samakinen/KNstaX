@@ -21,8 +21,7 @@ tests read. `EndpointRuntime<Definition, Capacity>` is a thin shell over `Produc
 (`src/product/product_port_core.cpp`), which works on ports by slot: group-object registration, address
 binding, transmit policy, bus-write dispatch, state providers, publish and the pending-action queue. The
 typed API (`publish<Id>(v)`, `onCommand<Id>(fn)`) is inline wrappers that pass the port's slot, and bindings
-are type-erased entries kept only for the ports that can use them. See
-`docs/design/small-target-profile.md` (§6.1).
+are type-erased entries kept only for the ports that can use them.
 
 RF is not part of the current repository architecture.
 
@@ -124,7 +123,7 @@ The decision to acknowledge a telegram is made by the physical layer's own match
 
 On the cooperative platform the receive filter, the stack's loop and the publication run in one context, so the swap of pointer and count is a plain store at a point where no frame is being filtered. A device on a platform with a receive task filters in `loop()` as well (see "One owner, and the receive task"), so the same holds there.
 
-The layer filters and acknowledges on the table in force, so an address removed by an ETS Unload or a smaller download is no longer accepted or acknowledged.
+The layer filters and acknowledges on the table in force, so an address removed by an ETS Unload or a smaller download is neither accepted nor acknowledged.
 
 #### The group tables and their load segments
 
@@ -173,8 +172,7 @@ Medium health is medium-neutral vocabulary, defined in `knx/physical/link_state.
 | --- | --- |
 | TP1 bitbang | transceiver bus-health output (STKNX `KNX_OK`) |
 | TP1 TP-UART | transceiver `SAVE` output, plus the chip's own health (`U_State`, resets) |
-| KNXnet/IP tunneling | interface up plus a live tunnel connection (not yet wired) |
-| KNXnet/IP routing | interface up plus multicast group joined (not yet wired) |
+| KNXnet/IP tunnelling and routing | none; the state is `Unknown` |
 
 A backend reports it through `getLinkState()`, the `supportsLinkStateIndication` capability, and `Tp1RxEventType::LinkStateChanged`. All three default to "no indication" (`LinkState::Unknown`), and `Unknown` never changes stack behaviour — backends that cannot tell need no changes.
 
@@ -210,7 +208,7 @@ enforces that document.
 
 ### Other TP1 backends
 
-`TpUartMediumBackend` (`src/physical/tpuart_medium_backend.cpp`) is a second `Tp1MediumBackend`, for a transceiver with its own MAC on a host UART (the Siemens TP-UART2; an NCN5120 differs in a few requests and is not coded yet). It talks to the board through the C interface `knx_uart_hal_t` (`include/knx/physical/uart_hal.h`).
+`TpUartMediumBackend` (`src/physical/tpuart_medium_backend.cpp`) is a second `Tp1MediumBackend`, for a transceiver with its own MAC on a host UART (the Siemens TP-UART2; an NCN5120 differs in a few requests and is not implemented). It talks to the board through the C interface `knx_uart_hal_t` (`include/knx/physical/uart_hal.h`).
 
 - The chip owns bit timing, bus access, sending the L2 acknowledge, observing the acknowledge of our own frame and repetition. The backend therefore reports `Tp1CapabilityProfile::transceiverRepeats`, and `Tp1DataLinkLayer` makes exactly one attempt per frame and takes the chip's `L_Data.con` as the final outcome. A negative confirmation does not say whether the peer answered NACK, BUSY or nothing, so for a group frame it is treated as "nobody listening" (sent), as the bit-bang path treats an unanswered group frame after its repetitions.
 - The acknowledge decision for group addresses (and assumed individual addresses) is made in the UART receive interrupt, which writes `U_AckInformation` as soon as the destination is known; the chip acknowledges the own individual address itself. The interrupt reads the address table's storage itself, under the table's generation (see the group address view above): a frame that arrives while the list changes is not acknowledged, and its sender repeats it.
@@ -219,13 +217,12 @@ enforces that document.
 
 - `VirtualTpUartChip` (`include/knx/physical/virtual_tpuart_chip.hpp`, host only) simulates the chip on a character-level TP1 line with scripted partners and fault injection; `-L tpuart` runs the backend and the stack over it.
 
-Design, protocol values and status: `docs/design/cortex-m-tpuart2-support.md` §3.
+Protocol values, timing rules and what has been seen on a chip: [docs/reference/tpuart2_backend.md](docs/reference/tpuart2_backend.md).
 
 ## Platform boundary
 
 `platform::Platform` provides system, timing, memory, tasking, synchronization, and hardware service access.
 
-Current state:
 - `Tp1DataLinkLayer` RX tasking is routed through platform abstractions.
 - Lower TP1 physical code uses platform abstractions instead of direct FreeRTOS APIs.
 - Narrow service interfaces such as `TimingPlatform`, `QueuePlatform`, `MutexPlatform`, and `TaskingPlatform` are preferred over broad `Platform` dependencies.
@@ -242,7 +239,7 @@ What follows for a product:
 
 - Received frames are handled when `loop()` runs, one per medium and call. `ownerWorkHint()` counts a waiting frame as immediate work, and the work-available callback fires for each one, on the receive task: it must only wake the owner.
 - `loop()` may block while a response is sent and acknowledged.
-- The owner's stack carries the management and Data Secure paths; the receive task's no longer does.
+- The owner's stack carries the management and Data Secure paths; the receive task's does not.
 
 The media synchronise what the sender and the receive task share inside the physical layer. A `Tp1DataLinkLayer` used on its own, without `deliverOnOwner`, still calls its receive callback on the receive task. The `thread-sanitizer` CI job runs the test suite against this rule.
 
@@ -256,7 +253,7 @@ A target without an RTOS builds with `-DKNX_PLATFORM=baremetal` (standalone CMak
 - No default `ObjectPersistence`. The product registers one with `objects::setPersistenceFactory()`, normally `objects::FlashLogPersistence` over a `FlashLog` on its internal flash (`knx/objects/flash_log.hpp`; the board implements the C `knx_flash_hal_t`). Saves only program; the main loop calls `FlashLog::service()`, which erases one page or compacts per call.
 - No system-clock fallback in `util::nowMs()` / `util::delayMs()`: time comes from the platform, which `BusAccessStackPort` also hands to `Tp1MacPhysical`.
 
-The bit-bang backend is not built in this mode; the product passes a `Tp1MediumBackend`, normally `TpUartMediumBackend` over its board's UART. `test/baremetal/size_gate` links a reference device in this configuration and checks it against flash and RAM budgets (`test/baremetal/size_gate/run_gate.sh`). Status of the bare-metal work and the measured sizes: `docs/design/cortex-m-tpuart2-support.md`.
+The bit-bang backend is not built in this mode; the product passes a `Tp1MediumBackend`, normally `TpUartMediumBackend` over its board's UART. `test/baremetal/size_gate` links a reference device in this configuration and checks it against flash and RAM budgets (`test/baremetal/size_gate/run_gate.sh`).
 
 ## Execution model
 
@@ -265,15 +262,15 @@ TP1 receive processing uses a common async service model:
 - the data-link RX worker drains available frames
 - callbacks observe completed frames, not backend-local byte transitions
 
-Host tests are expected to follow the same high-level semantics as embedded builds. Tests must not rely on deleted legacy behavior or assume immediate in-call completion after frame injection.
+Host tests are expected to follow the same high-level semantics as embedded builds. Tests must not assume immediate in-call completion after frame injection.
 
 ## Configuration model
 
 `Kconfig` is the one configuration schema. ESP-IDF resolves it with its own tooling
 (`sdkconfig.h`). A standalone CMake build (host tests, bare metal) resolves it at configure
 time with the vendored Kconfiglib (`tools/kconfig/knx_genconfig.py`), from a **profile**, a
-defconfig fragment under `configs/profiles/` (`host-test`, `host-small`, `full`, `tp1-small`,
-`tp1-standard`, `host-minimal`), plus the product's own override fragments. The result is the generated
+defconfig fragment under `configs/profiles/` (`host-test`, `host-small`, `host-minimal`, `host-tp1`, `full`, `tp1-small`,
+`tp1-standard`), plus the product's own override fragments. The result is the generated
 `knx/autoconf.h`, which carries the same `CONFIG_KNX_*` macros as `sdkconfig.h`; `config.hpp`
 includes whichever exists. The resolved configuration is also written as `knx.config` in
 `<build>/knx-config/`, and as `knx_config.cmake` for CMake to choose source groups from.
@@ -286,19 +283,18 @@ is one medium.
 
 A product calls `knx_configure(PROFILE <name> OVERRIDES <files>...)` before
 `add_subdirectory(KNstaX)`; a build that does not gets `tp1-small` on bare metal and `host-test`
-otherwise. The older `-DKNX_FEATURE_*` options still work as overrides. See
-[docs/design/small-target-profile.md](docs/design/small-target-profile.md).
+otherwise. The profiles, their values and the rules the options follow are in
+[docs/reference/configuration.md](docs/reference/configuration.md).
 
 **Capacities** (Kconfig menu "Capacities", defined in every build, no fallback in `config.hpp`):
-`KNX_MAX_APDU_LENGTH`, `KNX_TP1_RX_QUEUE_FRAMES`, `KNX_TRANSPORT_RX_QUEUE`,
+`KNX_MAX_APDU_LENGTH`, `KNX_TP1_RX_QUEUE_FRAMES`,
 `KNX_ADDRESS_TABLE_ENTRIES`, `KNX_ASSOCIATION_TABLE_ENTRIES`, `KNX_ADDITIONAL_INDIVIDUAL_ADDRESSES`,
 `KNX_MEMORY_REGIONS` (the regions `A_Memory_*` reaches, each with the RAM behind it), `KNX_AUTHORIZED_PARTNERS`
 (the `A_Authorize` levels held at once), `KNX_TRANSPORT_CONNECTIONS` (one, as the standard gives a device),
 `KNX_SEND_PIPELINE_DEPTH`, `KNX_MAX_GROUP_OBJECT_PAYLOAD_BYTES`, `KNX_PENDING_ACTION_CAPACITY` (the product
 runtime's queue of publishes made before start; 0 means twice the port count) and `KNX_CALLBACK_CAPTURE_BYTES`
-(a cap on the inline capture of the stack's `util::InplaceFunction` callbacks; 0 keeps their 32 or 64 bytes). Their defaults are the values the
-stack had before they were options (254, 32, 8, 256, 512, 16, 8, 16, 1, 8, 16, 0, 0), so ESP-IDF and the `full` and
-`host-test` profiles are unchanged; `tp1-small` and `tp1-standard` set smaller ones. A value below what the
+(a cap on the inline capture of the stack's `util::InplaceFunction` callbacks; 0 keeps their 32 or 64 bytes). ESP-IDF and the
+`full` profile use the defaults; `tp1-small` and `tp1-standard` set smaller values. A value below what the
 stack itself needs (4 memory regions, 5 with the coupler; one authorised partner per transport connection)
 fails to compile. Buffers derive from
 them: the longest TP1 frame is the APDU length plus 8 octets for standard frames only (23 for 15) or
@@ -330,28 +326,28 @@ extended property, extended memory and network parameter services, and the DPT f
 remove its declarations (so using it is a compile error, and a datapoint family that is off stops the build
 with a message naming the symbol), and the size gate checks the linked image for its symbols. `host-minimal`
 is the host profile with the `tp1-small` features; a test that needs an absent feature is not registered
-(`knx_add_test(... NEEDS <feature>)`). See `docs/design/small-target-profile.md`.
+(`knx_add_test(... NEEDS <feature>)`).
 
 ## Standards and configuration plane
 
-The current live standards/configuration path is split across four concrete layers:
+The standards and configuration path has four layers:
 
 - `objects::InterfaceObjectManager` owns authoritative standards-facing interface-object state, property dispatch, and persistence-backed save/load behavior.
 - `application::PropertyServices` owns KNX property-value and property-description service handling at the application-layer boundary.
 - `application::ApplicationLayer` is the semantic registration seam where higher layers register property objects and bind live property read/write/description providers.
 - the internal runtime stack bridge owns the connection from lower stack engines into interface-object inventory and property-service registration.
 
-Current configuration inputs also come from two distinct sources:
+Configuration comes from two sources:
 
 - product-declared static configuration in `include/knx/product/`, `include/knx/product/export_descriptor.hpp`, and the product exporter path
-- ETS-derived binary/import configuration in `include/knx/ets/ets_config_loader.hpp` and the related importer/migration tests
+- ETS-derived binary/import configuration in `include/knx/ets/ets_config_loader.hpp` and the related importer tests
 
-These two sources are not yet one unified commissioning model. The maintained product-facing export path is described in [docs/reference/ets_export_guide.md](docs/reference/ets_export_guide.md).
+The product-facing export path is described in [docs/reference/ets_export_guide.md](docs/reference/ets_export_guide.md).
 
 ## Security and IP scope
 
 - Data Secure is wired through the Security Interface Object and the runtime transport/application flow. ETS6 commissions it (it downloads the key tables and switches Security Mode); the product supplies the per-device FDSK. Validated on hardware over both TP1 backends. The key tables are fixed arrays sized by the `KNX_SECURITY_*` capacities, so a secure download does not allocate.
-- Data Secure sequence numbers survive resets with few writes: the sending number through a stored ceiling a window ahead (`KNX_SECURE_SEQ_RESERVE`), the partners' numbers through a checkpoint written only when changed (`KNX_SECURE_REPLAY_CHECKPOINT_S`) and on `requestPowerFailSave()`. See [docs/design/data-secure-sequence-persistence.md](docs/design/data-secure-sequence-persistence.md).
+- Data Secure sequence numbers survive resets with few writes: the sending number through a stored ceiling a window ahead (`KNX_SECURE_SEQ_RESERVE`), the partners' numbers through a checkpoint written only when changed (`KNX_SECURE_REPLAY_CHECKPOINT_S`) and on `requestPowerFailSave()`. See [docs/reference/data_secure.md](docs/reference/data_secure.md).
 - IP Secure Tunneling is supported through a dedicated physical adapter with ECDH session management, gated by `KNX_SECURE_IP_TUNNELING` so a routing-only device does not compile the session machinery it cannot use.
 - Secure Routing is wired in `IpRoutingPhysical` and applied from a `PID_BACKBONE_KEY` download at runtime, which is how ETS enables it; it is not the default routing configuration.
 
@@ -368,9 +364,11 @@ transport for the TP1 stack:
   the ROUTING_BUSY back-off as clock arithmetic, so both are testable at
   simulated time.
 - `CoreServerResponder` answers discovery and self-description on that same
-  socket. Core is mandatory for Device Class C. The KNX IP end device has no Device
-  Management or Tunnelling server; a tunnelling server exists only in the
-  TP1/IP interface role (`examples/tp1_ip_interface`).
+  socket. Core is mandatory for Device Class C.
+- `DeviceManagementServer` serves KNXnet/IP Device Management version 1 on the
+  routing socket and, with Data Secure built in, over TCP and in KNXnet/IP Secure
+  sessions. A tunnelling server exists only in the TP1/IP interface role
+  (`examples/tp1_ip_interface`).
 - `netip/system_broadcast.hpp` decides which broadcasts belong to the
   system-broadcast domain, which on IP is a service type rather than a control
   field bit.
@@ -383,12 +381,16 @@ The repository uses:
 - interop tests through the Python harness
 - TP1-specific regression labeling and CI guardrails
 
-Tests must validate the canonical architecture and current runtime behavior, not preserve deleted legacy paths.
+Tests must validate the canonical architecture and current runtime behavior.
 
 ## Reference documentation
 
 - Product authoring: [docs/reference/product_authoring_guide.md](docs/reference/product_authoring_guide.md)
 - ETS export workflow: [docs/reference/ets_export_guide.md](docs/reference/ets_export_guide.md)
+- Build configuration: [docs/reference/configuration.md](docs/reference/configuration.md)
+- Data Secure: [docs/reference/data_secure.md](docs/reference/data_secure.md)
+- TP-UART2 backend: [docs/reference/tpuart2_backend.md](docs/reference/tpuart2_backend.md)
+- Bit-bang receiver: [docs/reference/tp1_bitbang_isr.md](docs/reference/tp1_bitbang_isr.md)
 - KNX conformance status: [docs/reference/knx_conformance_status.md](docs/reference/knx_conformance_status.md)
 - Board bring-up: [docs/reference/board_bringup_guide.md](docs/reference/board_bringup_guide.md)
 - Troubleshooting: [docs/reference/troubleshooting.md](docs/reference/troubleshooting.md)

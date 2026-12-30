@@ -5,7 +5,7 @@
  * @brief A parameter layout as JSON for the knxprod exporter (host tools only)
  *
  * Writes the three sections tools/knxprod_exporter/exporter.py reads for a
- * product with a parameter layout (docs/design/parameter-model.md §3.8):
+ * product with a parameter layout (docs/reference/ets_export_guide.md):
  *
  *   "parameterImage":  size, fingerprint and default content (hex) of the image
  *   "optionTypes":     every option list once, however many parameters use it

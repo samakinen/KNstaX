@@ -312,7 +312,9 @@ ESP32-C6 with ESP-IDF 6.1 and a 10 kHz probe timer at the same priority:
 | FreeRTOS, task notification | 31 µs | `KNX_TP1_BITBANG_RTOS_IN_IRAM` |
 | NVS commit | not seen | — |
 
-With the three remedies the longest was 23 µs.
+With the three remedies the longest was 25 µs. In a load test on that part, with
+the line 89 % busy for 5 minutes and the sensors read as usual, none of 3,318
+telegrams was damaged.
 
 ### 4.3 One hardware compare for two timelines
 
@@ -561,12 +563,12 @@ test of §3.5 passes on an idle bus.
   scheduled exactly 13 bit times apart, but each start bit is driven by a
   timer interrupt, and the standard allows +5 µs (§4.4). Critical sections
   elsewhere in the firmware that mask level-3 interrupts for longer break it.
-- **Bus timing is not measured on a bench.** The backend commissions and
-  runs with ETS6 on ESP32 hardware, but bus free detection, the
-  early-edge rule of §3.4 and the latency compensation are covered on the
-  virtual bus only, which has no transceiver delay and no echo. The checks to
-  run on a bench are 08_02_02 §8.2 (delay stepping) and §10.1.2 (50 and 53
-  bit times).
+- **Bus timing is not measured against the standard on a bench.** The backend
+  commissions and runs with ETS6 on ESP32 hardware, with and without Data Secure.
+  Bus free detection, the early-edge rule of §3.4 and the latency compensation are
+  covered on the virtual bus only, which has no transceiver delay and no echo. The
+  checks to run are 08_02_02 §8.2 (delay stepping) and §10.1.2 (50 and 53 bit
+  times).
 - **CSMA polling.** A frame waiting behind a reception polls the bus once per
   bit time. Each poll is a short TX interrupt that can delay an RX edge or
   sample by its own duration.

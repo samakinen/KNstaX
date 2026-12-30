@@ -9,7 +9,7 @@
  * acknowledge, observing the acknowledge of our own frame, and repetition.
  * The backend owns the host protocol over a knx_uart_hal_t, the acknowledge
  * decision for group addresses (made from the UART receive interrupt), and
- * the chip's lifecycle and health. Design: docs/design/cortex-m-tpuart2-support.md §3.
+ * the chip's lifecycle and health. See docs/reference/tpuart2_backend.md.
  *
  * Concurrency model
  * -----------------
@@ -55,8 +55,8 @@
  * U_State.req.
  *
  * Protocol values: Siemens TP-UART2 technical manual, cross-checked against
- * thelsing/knx (tpuart_data_link_layer.cpp). The table in the design note
- * lists them. Items still to confirm on a real chip are in §3.8 there.
+ * thelsing/knx (tpuart_data_link_layer.cpp). docs/reference/tpuart2_backend.md
+ * lists them, and says which have been seen on a chip.
  */
 
 #pragma once

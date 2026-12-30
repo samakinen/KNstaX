@@ -1082,7 +1082,6 @@ else()
         # Tests that need more than the tp1-small capacities (a 15-octet APDU, 4 receive
         # frames, no additional individual addresses) carry needs-full-capacity;
         # the host-small run excludes them: ctest -LE needs-full-capacity.
-        # Reasons are listed under "C2 status" in docs/design/small-target-profile.md.
         foreach(_full_capacity_test
                 test_product_commissioned_surface test_knx_stack_e2e test_tp1_ip_interface_bridge
                 test_tp1_ip_interface test_interface_object_manager_persistence test_interface_object_manager

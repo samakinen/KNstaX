@@ -125,7 +125,7 @@ Full runbook in [troubleshooting.md](docs/reference/troubleshooting.md).
 | Symptom | Look at first |
 |---|---|
 | ETS cannot find the device | Is exactly one device in programming mode? |
-| Download dies partway | DL-ACK timing (`SAMPLE_OFFSET_US`), or dropped repeated frames |
+| Download dies partway | DL-ACK timing (interrupt latency), or dropped repeated frames |
 | Device ignores group writes | The object's C and W flags — they are enforced |
 | Device never answers reads | The R flag; objects without it stay silent by design |
 | Device sends nothing | T flag, `Operational` state, or the transmit policy suppressing it |

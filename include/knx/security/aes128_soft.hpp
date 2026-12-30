@@ -12,7 +12,7 @@
  * state is held as four 32-bit columns and the round keys are derived on the
  * fly from the cipher key, so the object is the 16-octet key and there is no
  * expanded key schedule. One 256-octet S-box, built at compile time, is the only
- * table. See docs/design/software-aes.md (variant V3): about 800 octets of flash
+ * table: about 800 octets of flash
  * and 1 500 instructions per block on a Cortex-M3.
  *
  * Loads and stores are by octet: no alignment requirement and no dependence on

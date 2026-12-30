@@ -27,8 +27,7 @@
  *     RAM, and either masks interrupts meanwhile (the medium then makes the
  *     bus repeat what it misses: FlashLog::setEraseGuard()) or keeps its
  *     vector table and every handler that can fire in RAM (KNX_ISR_RAM).
- *     Measured on the H8i8o; see docs/design/cortex-m-tpuart2-support.md
- *     §7.2 and §7.3.
+ *     See docs/reference/tpuart2_backend.md, "Flash erases".
  *   - program(addr, data, len): addr and len are multiples of write_unit, and
  *     the range lies inside one page. Blocking.
  *   - read(addr, out, len): any address and length inside the region. Reading

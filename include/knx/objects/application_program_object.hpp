@@ -72,7 +72,7 @@ enum class ProgramControl : uint8_t {
 };
 
 /**
- * @brief The product's parameter image (docs/design/parameter-model.md §3.4)
+ * @brief The product's parameter image (docs/reference/ets_export_guide.md)
  *
  * The one buffer the ETS parameters live in. The product runtime owns it and
  * binds it before BusAccessUnit::init(). ETS memory writes land in it, the

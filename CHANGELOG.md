@@ -10,10 +10,11 @@ change the API, and **Changed** and **Removed** say what to do about it.
 ### Added
 
 - **The complete datapoint type catalogue**: all 475 types of 03/07/02 and ETS.
-  New are, among others, the HVAC types 200 to 224, the metering and
-  date-stamped types 256 to 284, forecasts (273, 274), the HSV and HSVW colours,
-  and texts of variable length (24.001, 28.001, 267.001). A test compares each
-  layout and name with the standard's.
+  New are, among others, 64-bit energy (29), the HVAC types 200 to 224, tunable
+  white and RGBW (249 to 254), the metering and date-stamped types 256 to 284,
+  forecasts (273, 274), the HSV and HSVW colours, and texts of variable length
+  (24.001, 28.001, 267.001). A test compares each layout and name with the
+  standard's.
 - **Bare-metal Cortex-M** without an RTOS or a crypto library
   (`KNX_PLATFORM=baremetal`, `CooperativePlatform`), with a reference port for
   the GD32F103 in `ports/gd32f1`.
@@ -27,7 +28,7 @@ change the API, and **Changed** and **Removed** say what to do about it.
   numbers that are never reused after a reset or a power cut.
 - KNX IP devices: KNXnet/IP Device Management (version 1) over UDP and TCP,
   plain or in a KNXnet/IP Secure session, so that a secured backbone can be
-  commissioned. Not yet run against ETS.
+  commissioned. Not validated against ETS.
 - ETS parameters as a `constexpr` layout read in place from the downloaded
   image, and the ETS product file built with the firmware from the same
   definition and configuration.
@@ -51,10 +52,6 @@ change the API, and **Changed** and **Removed** say what to do about it.
 - `examples/custom_product`: a product with a datapoint type, an interface
   object, storage and a bus driver of its own, on the installed library. CI
   builds and runs it.
-- The datapoint catalogue has every sub-type of 03/07/02 whose layout the
-  stack knows, over 300, and new codecs: DPT 23, 25, 26, 27, 29 (64-bit
-  energy), 30, 206, 217, 219, 221, 222, 225, 235, 238, 249 to 254 (tunable
-  white, RGBW, relative colour control) and 255.
 - **The security failures log and report** of Data Secure as the standard
   describes them: `PID_SECURITY_FAILURES_LOG` counts failures by type, keeps
   the latest ones and can be cleared; `PID_SECURITY_REPORT` flags them, and
@@ -109,16 +106,14 @@ change the API, and **Changed** and **Removed** say what to do about it.
     `InterfaceObject` is not deleted through its base.
   - After a failed `EndpointRuntime::start()`, call `stop()` before the next.
 - One error type, `util::ErrorCode`, in every `Result`.
-- **Datapoint types are C++ types**, `application::dpt::Temperature`. A port
+- **Datapoint types are C++ types**, `application::dpt::ValueTemp`. A port
   names only that, and its value type follows: drop the value type argument of
   `CommandPort`, `StatePort` and `StateInOutPort`, and write `dpt::X` for
   `dptids::X`. `dpttags`, `DptTraits`, `DptMainType`, `DptValue` and
   `encodeDptValue()` / `decodeDptValue()` are gone. `DptId` is two plain
   numbers. A group object of its own takes `dpt::X::descriptor` and is read and
   written with `get<dpt::X>()` and `set<dpt::X>(value)`. In object views, `dpt`
-  is a descriptor too. `dpt::HvacMode` is 20.102, `dpt::TimeOfDay` 10.001,
-  `dpt::Date` 11.001 and so on: the names that meant a main type with one
-  sub-type now mean that sub-type, which ETS shows.
+  is a descriptor too.
 - The export JSON has `payloadBits` instead of `valueType`.
 - **A received frame is passed up without a wrapper and without a second
   queue.** `network::NDataFrame` is gone: the network layer's interface uses

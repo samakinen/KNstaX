@@ -185,7 +185,7 @@ public:
      * voltage detector), then wake the context that runs loop(). The next loop() writes the partner and Tool
      * Access sequence numbers if they changed since the last checkpoint, before
      * anything else and without a full save. Without Data Secure it does
-     * nothing. See docs/design/data-secure-sequence-persistence.md §3.3.
+     * nothing. See docs/reference/data_secure.md, "Power failure".
      *
      * @thread_safety Only sets a flag: safe from any task or an interrupt
      */

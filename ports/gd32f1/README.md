@@ -90,10 +90,10 @@ the board.
 What to check on the hardware, in order:
 
 1. The UART: the chip answers `U_Reset.req` (01h) with `U_Reset.ind` (03h).
-   [docs/design/cortex-m-tpuart2-support.md](../../docs/design/cortex-m-tpuart2-support.md)
-   §3.2 and §3.9 describe what a TP-UART2 does on the wire.
-2. Time stamps: the acknowledge decision has to reach the chip within about
-   1.7 ms of the frame's last octet. Keep the UART interrupt above everything
+   [TP-UART2 backend](../../docs/reference/tpuart2_backend.md) describes what the
+   chip does on the wire.
+2. Time stamps: the acknowledge decision has to reach the chip within
+   1.7 ms of the address-type octet, the sixth octet of a standard frame. Keep the UART interrupt above everything
    but the tick.
 3. Persistence: an individual address set by ETS survives a power cycle.
 4. An ETS6 download, then group telegrams both ways.

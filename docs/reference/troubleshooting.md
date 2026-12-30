@@ -38,7 +38,7 @@ anything application-level. Check, in order:
    `CONFIG_KNX_TP1_BITBANG_TIMING_STATS` and compensate with
    `CONFIG_KNX_TP1_BITBANG_REACTION_LATENCY_US` (see the
    [bring-up guide](board_bringup_guide.md), Step 5). On a TP-UART2 the
-   acknowledge decision has to reach the chip within about 1.7 ms of the last
+   acknowledge decision has to reach the chip within 1.7 ms of the address-type
    octet: keep the UART interrupt at high priority.
 2. **Repeated frames.** A repeated connected request that the data link drops
    instead of passing up means the transport layer never retransmits, and ETS

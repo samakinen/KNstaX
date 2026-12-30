@@ -3,7 +3,7 @@
 
 /**
  * @file test_tpuart_chip_simulator.cpp
- * @brief TpUartMediumBackend over the simulated TP-UART2 on a virtual TP1 line (K4)
+ * @brief TpUartMediumBackend over the simulated TP-UART2 on a virtual TP1 line
  *
  * The chip simulator (VirtualTpUartChip) answers the host protocol with the
  * timing of a 19200 baud link and puts real frames, acknowledges and
@@ -12,8 +12,7 @@
  * idle hook advances it, and the main loop below services each device every
  * 100 us.
  *
- * Timings checked against the H8i8o's chip (design note
- * docs/design/cortex-m-tpuart2-support.md §3.8): U_Reset.ind 6.9 ms and
+ * Timings as observed on a chip (docs/reference/tpuart2_backend.md): U_Reset.ind 6.9 ms and
  * U_State.ind 1.4 ms after the request, repetitions 17.3 ms apart for a
  * 9-octet frame.
  */
@@ -401,7 +400,7 @@ void test_simulator_busy_mode_ends_after_700_ms_or_on_request(void)
 
 void test_simulator_ack_information_with_the_addressed_bit_clear_withdraws_the_chip_acknowledge(void)
 {
-    // The manual does not say whether it does (design note §3.9 item 1); the
+    // The manual does not say whether it does; the
     // simulator assumes it, configurably.
     World w;
     RawHost host;
@@ -562,8 +561,7 @@ void test_chip_acknowledges_group_frames_outside_the_table_once_its_address_is_s
 {
     // TP-UART2 manual §3.2.3.1.7: with an address set, "group-addressed
     // telegrams are now generally confirmed". The backend sends nothing for a
-    // group it does not listen to, so the chip acknowledges it (design note
-    // §3.9 item 1, open).
+    // group it does not listen to, so the chip acknowledges it.
     Fixture f;
     f.start();
     f.dev.ackGroups({GROUP_IN_TABLE});
@@ -788,7 +786,7 @@ struct Answering : Fixture {
 
 } // namespace
 
-// Seen on the H8i8o (27 December 2026): object 1's cyclic telegram was started
+// Object 1's cyclic telegram was started
 // while a request of a management connection came in. The request was delivered
 // from inside that send, so its T_ACK and its response found the link busy.
 void test_telegram_received_during_our_own_send_is_answered(void)

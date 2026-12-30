@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2025-2026 Sami Mäkinen
-"""Flash and RAM budget gate for a bare-metal KNstaX image (K7 step 7).
+"""Flash and RAM budget gate for a bare-metal KNstaX image.
 
 Reads the linker map of a linked Cortex-M image and splits what it contains
 into two shares:
@@ -25,7 +25,7 @@ Usage:
                       [--forbid-string TEXT]...
                       [--config knx.config] [--baseline earlier.json]
 
-Budgets ratchet (small-target-profile.md section 7). There is one budget file
+Budgets ratchet (docs/reference/configuration.md). There is one budget file
 per reference configuration (profile, variant and core), in test/baremetal/size_gate/budgets:
 
   {

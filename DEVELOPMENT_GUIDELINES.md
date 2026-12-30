@@ -490,9 +490,15 @@ For a TP1 change, additionally:
 | Architectural consequence | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | User-facing capability | [README.md](README.md) |
 | Anything a product notices when it upgrades | [CHANGELOG.md](CHANGELOG.md), under *Unreleased* |
+| A Kconfig option, a profile or the size gate | [docs/reference/configuration.md](docs/reference/configuration.md) |
+| Data Secure options, keys or persistence | [docs/reference/data_secure.md](docs/reference/data_secure.md) |
+| The bit-bang ISR or the TP-UART backend | [docs/reference/tp1_bitbang_isr.md](docs/reference/tp1_bitbang_isr.md), [docs/reference/tpuart2_backend.md](docs/reference/tpuart2_backend.md) |
 | Authoring surface or product API | [docs/reference/product_authoring_guide.md](docs/reference/product_authoring_guide.md) |
 | Exporter output or ETS workflow | [docs/reference/ets_export_guide.md](docs/reference/ets_export_guide.md) |
 | A new failure mode worth recognising | [docs/reference/troubleshooting.md](docs/reference/troubleshooting.md) |
+
+The documents describe the stack as it is. History belongs in the changelog and in
+commit messages.
 
 When in doubt: check the KNX specification, read ARCHITECTURE.md for the design
 decision, look at how a similar problem is already solved in the tree, and ask

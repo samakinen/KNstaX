@@ -634,7 +634,7 @@ public:
         return _bau->groupObjectTable().objectCount();
     }
 
-    /// The product's parameter image (docs/design/parameter-model.md §3.4).
+    /// The product's parameter image (docs/reference/ets_export_guide.md).
     /// Before start(): the stack then lets ETS write into it, stores it with
     /// its fingerprint and restores it.
     void bindParameterImage(const objects::ParameterImageBinding& binding)

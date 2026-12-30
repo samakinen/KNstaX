@@ -19,9 +19,8 @@
  * Group-object access is deliberately narrow. The core touches the BAU only
  * through registerGroupObjects() and the four calls `setGroupObjectValue`,
  * `sendGroupValueForObject` / `respondGroupValueForObject`, `groupObject()` and
- * `isGroupObjectLinked`, so a
- * more compact group-object representation (small-target-profile.md 6.2) only
- * has to replace those. PortDescriptor carries no GroupObject types.
+ * `isGroupObjectLinked`, so another group-object representation only has to
+ * replace those. PortDescriptor carries no GroupObject types.
  *
  * Concurrency: as the runtime it serves. Everything here runs in the owner
  * context (the thread that calls loop() and the typed API), except that

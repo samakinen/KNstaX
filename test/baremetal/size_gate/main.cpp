@@ -81,7 +81,7 @@ void semihost(int operation, const void* argument) {
 
 // Prints "heap_high_water=<n>" on the emulator's console and ends the run.
 // The figure is the peak after the stack has started and run a few loop
-// iterations: the init-time allocation the heap policy (K7 step 8) bounds.
+// iterations: the init-time allocation the heap policy bounds.
 std::size_t g_heapBeforeStart = 0;
 std::size_t g_heapAfterStart = 0;
 

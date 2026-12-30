@@ -587,7 +587,7 @@ void test_SecurityInterfaceObject_SecureDownloadAllocatesNothing() {
     TEST_ASSERT_TRUE(sec.getPeerSequence(IndividualAddress(1, 1, 8)) == 1008u);
 }
 
-// --- Sending sequence reserve (docs/design/data-secure-sequence-persistence.md)
+// --- Sending sequence reserve (docs/reference/data_secure.md)
 
 namespace {
 

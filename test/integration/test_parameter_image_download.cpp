@@ -10,7 +10,7 @@
  * connection: StartLoading on the application program, A_Memory_Write into
  * the code segment, LoadCompleted, A_Restart. It checks what the product
  * reads, when it is told, and what survives a restart
- * (docs/design/parameter-model.md §3.4).
+ * (docs/reference/ets_export_guide.md).
  *
  * CTest label: "integration"
  */

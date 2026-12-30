@@ -444,7 +444,7 @@ constexpr auto makeCommissionedProduct(EndpointDefinitionT endpointDefinition)
  *   inline constexpr auto kProduct = makeCommissionedProduct<kParameters>(makeEndpointDefinition<...>(...));
  * @endcode
  *
- * The runtime holds the parameter image (docs/design/parameter-model.md §3.4):
+ * The runtime holds the parameter image (docs/reference/ets_export_guide.md):
  * `parameters()` is a view over it, `onParametersChanged` tells the product
  * about a completed download.
  */

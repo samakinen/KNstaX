@@ -145,7 +145,7 @@ jobs:
 
   # Bare-metal size gate, one reference device per profile and core, and the
   # tp1-small device with Data Secure (variant secure: software AES, no crypto
-  # library); docs/design/small-target-profile.md section 7. Each run links the
+  # library); docs/reference/configuration.md, "Size gate". Each run links the
   # device with LTO, checks flash and static RAM against the ratcheting budget of
   # test/baremetal/size_gate/budgets/<profile>[-<variant>]-<core>.json and runs the forbid
   # list; the Cortex-M3 device is also run under QEMU for the heap high-water

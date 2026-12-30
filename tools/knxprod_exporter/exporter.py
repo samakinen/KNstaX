@@ -264,7 +264,7 @@ def _numeric_parameter_type(kind: int, size_in_bit: int, p):
 
 def _emit_parameter_blocks(static_elem, dynamic_channel, app_ref: str, rs_ref: str, json_obj):
     """Fill ParameterTypes/Parameters/ParameterRefs and the Dynamic section from
-    the `parameterBlocks` of the product (docs/design/parameter-model.md).
+    the `parameterBlocks` of the product (docs/reference/ets_export_guide.md).
 
     A block that repeats is written out once per instance: its parameters, and
     one ParameterBlock named after the instance. Every memory offset is

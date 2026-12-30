@@ -312,7 +312,7 @@ TpUartMediumBackend::~TpUartMediumBackend()
         _rxExpected = standard ? static_cast<uint16_t>((octet & STANDARD_LENGTH_MASK) + STANDARD_OVERHEAD)
                                : static_cast<uint16_t>(octet + EXTENDED_OVERHEAD);
         // The TP-UART2 passes our own frame back while it is on the bus
-        // (seen on the H8i8o, 15 November 2026). A frame from our own address
+        // (seen on a chip). A frame from our own address
         // while one of ours is with the chip is that echo: it is neither
         // acknowledged (the chip would acknowledge its own frame and confirm
         // positively whoever listens) nor delivered.
@@ -613,8 +613,8 @@ void TpUartMediumBackend::pumpTx()
     // One U_L_Data request pair per octet: Start/Continue carries the octet's
     // index, End (on the FCS) the index of the last octet. A few octets at a
     // time, and none while a received frame waits for its acknowledge
-    // decision, so the acknowledge from the RX interrupt finds the UART empty
-    // (design note §3.9).
+    // decision, so the acknowledge from the RX interrupt finds the UART
+    // empty.
     if (holdForAckDecision()) {
         return;
     }

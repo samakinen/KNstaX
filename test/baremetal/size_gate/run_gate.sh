@@ -9,7 +9,7 @@
 #   3. check the figures against the budget file of the configuration
 #      (scripts/ci/knstax_size_gate.py), printing the resolved knx.config first.
 #
-# The reference devices (small-target-profile.md section 7) and their budgets:
+# The reference devices (docs/reference/configuration.md) and their budgets:
 #
 #   profile       variant  core           budget file                         heap run
 #   tp1-small     -        cortex-m3      budgets/tp1-small-m3.json           QEMU mps2-an385

@@ -108,7 +108,7 @@ def _features(profile):
 
 def test_tp1_standard_differs_from_small_only_in_log_level_features_capacities_and_placement():
     diff = _without_capacities('tp1-small') ^ _without_capacities('tp1-standard')
-    # Secure joins tp1-standard with the portable AES backend (K6).
+    # Neither profile has Data Secure; a product switches it on.
     features = {f'#define CONFIG_{s} 1' for s in OPTIONAL_FEATURES
                 if s not in ('KNX_ENABLE_FUNCTION_PROPERTIES', 'KNX_ENABLE_REFERENCE_OBJECTS',
                              'KNX_ENABLE_DPT_CATALOGUE')}

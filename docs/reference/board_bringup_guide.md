@@ -86,11 +86,14 @@ The two worth attention:
 - **`START_BIT_VALIDATION_US`** — how long the line must stay dominant after the
   first falling edge before the driver accepts a real start bit. The validation
   timer fires at this offset and reads the bus level; if the line has already
-  gone recessive, the edge is discarded as a glitch. 15–20 µs is the
-  recommended band. It **must stay below both the zero-active time (35 µs) and
-  the sample offset** — raising it past either breaks decoding rather than
-  hardening it. Raise it within that band on electrically noisy installations;
-  lower it only if you are missing the start of frames.
+  gone recessive, the edge is discarded as a glitch. It **must stay below both the
+  zero-active time (35 µs) and the sample offset**.
+
+  The value trades noise rejection for interrupt tolerance. Interrupts may be held
+  up for 35 µs minus this value before a character is lost: 20 µs with the default
+  of 15, 30 µs with 5. On a device that does much else, such as Wi-Fi or sensor
+  buses, use a low value; Habinari runs with 5. Raise it only on an electrically
+  noisy installation.
 
 ## Step 3: link health signal (optional but recommended)
 

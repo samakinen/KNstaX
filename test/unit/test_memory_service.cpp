@@ -59,7 +59,7 @@ void test_AddressSpace_RejectZeroSize(void) {
     TEST_ASSERT_TRUE(space.addRegion(region).isError());
 }
 
-// A capacity is a promise (small-target-profile.md §3.3): the region after the
+// A capacity is a promise: the region after the
 // last one KNX_MEMORY_REGIONS allows is refused, and the table is unchanged.
 void test_AddressSpace_FullTableRefusesAnotherRegion(void) {
     AddressSpace space;

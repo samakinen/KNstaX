@@ -15,7 +15,7 @@
  * The runtime machinery that turns a table entry into behaviour is not
  * templated on the port: see ProductPortCore (impl/runtime/product_port_core.hpp).
  * The descriptor is therefore free of group-object types, which keeps the
- * registration of group objects replaceable (small-target-profile.md 6.2).
+ * registration of group objects replaceable.
  */
 
 #pragma once

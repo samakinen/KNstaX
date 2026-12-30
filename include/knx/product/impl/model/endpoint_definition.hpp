@@ -395,9 +395,8 @@ constexpr auto makeEndpointDefinition(ProductIdentity identity,
                                       SecurityPolicy security = {})
     -> EndpointDefinition<PortIdEnum, Ports...>
 {
-    // The value comes from the product, the ceiling from the configuration
-    // (small-target-profile.md §5). A `constexpr` product definition fails to
-    // compile here. One built at run time is refused by start() with
+    // The value comes from the product, the ceiling from the configuration.
+    // A `constexpr` product definition fails to compile here. One built at run time is refused by start() with
     // InvalidParameter, an error the product can report, rather than a crash.
     if (identity.maxApduLength > config::MAX_APDU_LENGTH) {
         if consteval {

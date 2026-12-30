@@ -85,8 +85,7 @@ both by the firmware and by the host exporter.
 
 Parameters are declared as a *parameter layout*: blocks of parameters, each
 block with its own id enum, a block optionally repeated. ETS downloads them
-into a memory-mapped image whose layout the C++ declaration decides
-([parameter-model.md](../design/parameter-model.md)).
+into a memory-mapped image whose layout the C++ declaration decides.
 
 ```cpp
 #include "knx/product/commissioned_product.hpp"
@@ -497,14 +496,14 @@ differently. A product with no serialisable parameters has no
 
 ## Current limitations
 
-What the exporter does not produce yet:
+What the exporter does not produce:
 
 - **English only.** A single `<Language Identifier="en-US">` block; no
   translations. A product sold outside one language market needs them.
 - **No channels.** Parameter pages and communication objects are not grouped
   into ETS `<Channel>` elements. A parameter layout gives one page per block
   instance, but the communication objects of a repeated function are still a
-  flat list ([parameter-model.md](../design/parameter-model.md) §3.7).
+  flat list.
   Objects can be hidden and given alternative datapoint types by a parameter
   (object views, above), but ports are declared one by one.
 - **The manufacturer name is taken from the product display name.** Fine for

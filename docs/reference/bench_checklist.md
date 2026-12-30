@@ -15,10 +15,10 @@ device log and the ETS group or bus monitor recording from the same minute.
       `tools/scripts/rtt_console.sh`. Send `s` now and at the end, and keep both outputs.
 - [ ] Habinari TP1: `tools/build_variants.sh knx`, then `idf.py -B build_knx flash monitor`.
 - [ ] Habinari IP: `tools/build_variants.sh knxip`, then `idf.py -B build_knxip flash monitor`.
-- [ ] Import the new product files into ETS (H8i8o application version 7, Habinari 13) and change
-      the application program of the devices in the project. Objects and parameters are the same.
-- [ ] First start on a device that was commissioned before: address, parameters and links are
-      still there. A routing count stored by older firmware reads as 6.
+- [ ] Import the product files of the release into ETS. If the application version has changed,
+      change the application program of the devices in the project.
+- [ ] First start on a device that is already commissioned: address, parameters and links are
+      still there, unless the changelog says that the release needs a new download.
 
 ## 1. Download and persistence
 
@@ -72,6 +72,7 @@ device log and the ETS group or bus monitor recording from the same minute.
 | 4.4 | Send to an address nobody has | Repeats, then a failed transmission; the device goes on |
 | 4.5 | Disconnect the bus for 5 s with the device on another supply (Habinari) | Link down, then up; group telegrams work again |
 | 4.6 | Requests back to back on one connection for a minute, while the device sends an object every 2 s | None lost |
+| 4.7 | Bit-bang: keep the line about 90 % busy for 5 minutes with telegrams to the device, with the rest of the product running as usual | No damaged telegram in the receive statistics |
 
 ## 5. Habinari on KNXnet/IP
 
@@ -79,7 +80,7 @@ device log and the ETS group or bus monitor recording from the same minute.
 |---|---|---|
 | 5.1 | ETS connection "KNXnet/IP Routing": address, full download | Completes, across the Wi-Fi reconnect |
 | 5.2 | Group telegrams in both directions | Work; no drops in the routing link log |
-| 5.3 | Secured backbone: ETS adds the device and writes the backbone key | **Never run against ETS before** |
+| 5.3 | Secured backbone: ETS adds the device and writes the backbone key | Completes. Not validated yet: note every step |
 | 5.4 | Group telegrams on the secured backbone, then after a restart | Work both times |
 
 ## 6. Endurance
@@ -91,28 +92,20 @@ device log and the ETS group or bus monitor recording from the same minute.
 
 ## Using BusForge
 
-[BusForge](https://github.com/busforge/busforge) (tried: v0.4.317) can run the TP1 device parts of
+[BusForge](https://github.com/busforge/busforge) can run the TP1 device parts of
 sections 1 to 3 through a KNXnet/IP or USB interface, from its page or its HTTP API. It is a
-second, independent tool; it does not replace ETS, whose own download is what lines 1.2, 3.1 and
-5.x check. After each write it restarts the device and compares it with the project octet by octet. It cannot test KNX IP Secure, and has never been shown with a KNX IP device.
+second, independent tool. It does not replace ETS, whose own download is what lines 1.2, 3.1 and
+5.x check. After each write it restarts the device and compares it with the project octet by
+octet. `knstax_device_peer` is a simulated KNstaX device for trying a session without hardware.
 
-Tried against a simulated KNstaX device (`knstax_device_peer`, with the product file its build
-makes): the import, a full download, partial downloads of parameters and of group addresses, the
-check after each restart, and group telegrams both ways all pass.
-
-Tried on hardware through a Weinzierl IP interface, on an H8i8o and a Habinari (TP1): address
-assignment through programming mode, full download, partial downloads, read-back of parameters,
-links and flags, and group telegrams all pass, as do lines 2.1 to 2.3 and 2.6 to 2.11.
-
-Data Secure, tried on the H8i8o: activation from the device certificate, full and parameter
-downloads, secured group telegrams both ways, and the refusals of lines 3.2, 3.5 and 3.6 pass.
-Lines 3.3 and 3.7 pass with a reset by the debug probe, which gives the firmware no warning, in
-place of the power cut; the failures log was read with a script, as BusForge does not read it.
-After a factory reset the Tool's sequence numbers still have to be newer than the last ones used.
-A device ETS left in Security Mode has to be reset first: BusForge does not have its Tool Key.
+It covers address assignment through programming mode, full and partial downloads, read-back,
+lines 2.1 to 2.3 and 2.6 to 2.11, and with Data Secure lines 3.1 to 3.7. It does not read the
+security failures log (3.7), which needs a script. It does not support KNX IP Secure.
 
 What to know when using it:
 
+- Reset a device that ETS left in Security Mode first: BusForge does not have its Tool Key. After a
+  factory reset, a tool's sequence numbers still have to be newer than the last ones used.
 - KNXnet/IP Secure is not supported: switch secure tunnelling off in the interface.
 - Changed flags and priorities are written by a full download only, not by the partial download of
   group addresses. "Revert" discards an edit that is not downloaded yet, no more.
